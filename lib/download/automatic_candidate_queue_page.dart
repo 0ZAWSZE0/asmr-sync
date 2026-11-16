@@ -252,7 +252,9 @@ class _PendingCandidateCard extends StatelessWidget {
                             ),
                           ),
                           Chip(
-                            label: Text(_candidateStatusLabel(item.status)),
+                            label: Text(
+                              automaticCandidateQueueStatusLabel(item.status),
+                            ),
                             visualDensity: VisualDensity.compact,
                             labelStyle: TextStyle(
                               color: _candidateStatusColor(theme, item.status),
@@ -309,7 +311,7 @@ class _PendingCandidateCard extends StatelessWidget {
             if (item.reason != null) ...[
               const SizedBox(height: 10),
               Text(
-                item.reason!,
+                localizedCandidateQueueReason(item.reason!),
                 key: Key('candidateReason-${item.queueId}'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: item.status == AutomaticCandidateQueueStatus.failed
@@ -490,7 +492,7 @@ class _SkippedCandidateCard extends StatelessWidget {
                         ),
                       ),
                       Chip(
-                        label: Text(_skipKindLabel(item.kind)),
+                        label: Text(automaticCandidateSkipKindLabel(item.kind)),
                         visualDensity: VisualDensity.compact,
                         labelStyle: TextStyle(color: theme.colorScheme.error),
                       ),
@@ -505,7 +507,7 @@ class _SkippedCandidateCard extends StatelessWidget {
                   Text(candidate.title, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 4),
                   Text(
-                    item.reason,
+                    localizedCandidateSkipReason(item),
                     key: Key(
                       'skippedReason-${candidate.sourceKey}-${candidate.workId}',
                     ),
@@ -548,7 +550,7 @@ class _SourceStatusWrap extends StatelessWidget {
             ),
             label: Text(
               '${source.sourceLabel.isEmpty ? automaticSourceLabel(source.kind) : source.sourceLabel}'
-              ' · ${_sourceStateLabel(source.state)}'
+              ' · ${automaticSourcePreviewStateLabel(source.state)}'
               ' · ${source.candidateCount}',
               style: theme.textTheme.bodySmall,
             ),
@@ -657,38 +659,6 @@ class _ErrorBanner extends StatelessWidget {
       ),
     );
   }
-}
-
-String _sourceStateLabel(AutomaticSourcePreviewState state) {
-  return switch (state) {
-    AutomaticSourcePreviewState.disabled => '已禁用',
-    AutomaticSourcePreviewState.ready => '可用',
-    AutomaticSourcePreviewState.loginRequired => '需要登录',
-    AutomaticSourcePreviewState.unavailable => '暂不可用',
-  };
-}
-
-String _skipKindLabel(AutomaticCandidateSkipKind kind) {
-  return switch (kind) {
-    AutomaticCandidateSkipKind.filtered => '已过滤',
-    AutomaticCandidateSkipKind.excluded => '排除后无音频',
-    AutomaticCandidateSkipKind.noAudioFormat => '无音频格式',
-    AutomaticCandidateSkipKind.duplicate => '重复',
-    AutomaticCandidateSkipKind.alreadyDownloaded => '已下载',
-    AutomaticCandidateSkipKind.libraryUnavailable => '无法检查媒体库',
-    AutomaticCandidateSkipKind.planningUnavailable => '规划失败',
-  };
-}
-
-String _candidateStatusLabel(AutomaticCandidateQueueStatus status) {
-  return switch (status) {
-    AutomaticCandidateQueueStatus.pending => '待处理',
-    AutomaticCandidateQueueStatus.active => '下载中',
-    AutomaticCandidateQueueStatus.finalizing => '正在提交',
-    AutomaticCandidateQueueStatus.completed => '已完成',
-    AutomaticCandidateQueueStatus.failed => '失败',
-    AutomaticCandidateQueueStatus.skipped => '已跳过',
-  };
 }
 
 Color _candidateStatusColor(

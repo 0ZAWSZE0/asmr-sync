@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../app/bridge_error_messages.dart';
 import '../ui/formatters.dart';
 
 class DownloadTaskCard extends StatelessWidget {
@@ -16,30 +17,6 @@ class DownloadTaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final active = switch (task.state) {
-      DownloadTaskState.queued ||
-      DownloadTaskState.preparing ||
-      DownloadTaskState.downloading ||
-      DownloadTaskState.finalizing => true,
-      DownloadTaskState.paused ||
-      DownloadTaskState.completed ||
-      DownloadTaskState.failed ||
-      DownloadTaskState.cancelling ||
-      DownloadTaskState.cancelled => false,
-    };
-    final canCleanup =
-        task.stagingPath != null &&
-        switch (task.state) {
-          DownloadTaskState.paused ||
-          DownloadTaskState.failed ||
-          DownloadTaskState.cancelled => true,
-          DownloadTaskState.queued ||
-          DownloadTaskState.preparing ||
-          DownloadTaskState.downloading ||
-          DownloadTaskState.finalizing ||
-          DownloadTaskState.cancelling ||
-          DownloadTaskState.completed => false,
-        };
     return Card(
       key: Key('downloadTask-${task.taskId}'),
       color: theme.colorScheme.surfaceContainerLowest,
@@ -115,7 +92,7 @@ class DownloadTaskCard extends StatelessWidget {
             if (task.errorMessage != null) ...[
               const SizedBox(height: 8),
               Text(
-                task.errorMessage!,
+                downloadFailureMessage(task.errorCode, task.errorMessage ?? ''),
                 key: Key('downloadTaskError-${task.taskId}'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: task.state == DownloadTaskState.failed
@@ -124,13 +101,17 @@ class DownloadTaskCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (active || canCleanup) ...[
+            if (task.canResume ||
+                task.canPause ||
+                task.canRetry ||
+                task.canCancel ||
+                task.canCleanupStaging) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  if (task.state == DownloadTaskState.paused)
+                  if (task.canResume)
                     FilledButton.icon(
                       key: Key('resumeDownloadTask-${task.taskId}'),
                       onPressed: () {
@@ -139,7 +120,7 @@ class DownloadTaskCard extends StatelessWidget {
                       icon: const Icon(Icons.play_arrow),
                       label: const Text('继续'),
                     )
-                  else if (active)
+                  else if (task.canPause)
                     OutlinedButton.icon(
                       key: Key('pauseDownloadTask-${task.taskId}'),
                       onPressed: () {
@@ -148,8 +129,7 @@ class DownloadTaskCard extends StatelessWidget {
                       icon: const Icon(Icons.pause),
                       label: const Text('暂停'),
                     ),
-                  if (task.state == DownloadTaskState.failed ||
-                      task.state == DownloadTaskState.cancelled)
+                  if (task.canRetry)
                     FilledButton.icon(
                       key: Key('retryDownloadTask-${task.taskId}'),
                       onPressed: () {
@@ -158,7 +138,7 @@ class DownloadTaskCard extends StatelessWidget {
                       icon: const Icon(Icons.refresh),
                       label: const Text('重试'),
                     ),
-                  if (active)
+                  if (task.canCancel)
                     TextButton.icon(
                       key: Key('cancelDownloadTask-${task.taskId}'),
                       onPressed: () {
@@ -167,7 +147,7 @@ class DownloadTaskCard extends StatelessWidget {
                       icon: const Icon(Icons.stop_circle_outlined),
                       label: const Text('取消'),
                     ),
-                  if (canCleanup)
+                  if (task.canCleanupStaging)
                     TextButton.icon(
                       key: Key('cleanupDownloadTask-${task.taskId}'),
                       onPressed: () {

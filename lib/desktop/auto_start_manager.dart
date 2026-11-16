@@ -1,6 +1,7 @@
 // ignore_for_file: prefer_initializing_formals
 
 import 'desktop_ports.dart';
+import '../app/bridge_error_messages.dart';
 
 class AutoStartManager {
   AutoStartManager({required AutoStartPort port}) : _port = port;
@@ -24,7 +25,10 @@ class AutoStartManager {
         desiredEnabled: desiredEnabled,
         effectiveEnabled: false,
         state: AutoStartEffectiveState.unavailable,
-        message: '无法读取 Windows 登录启动设置：$error',
+        message: unexpectedOperationMessage(
+          error,
+          fallback: '无法读取 Windows 登录启动设置，请稍后重试。',
+        ),
       );
     }
   }
@@ -46,7 +50,10 @@ class AutoStartManager {
         desiredEnabled: enabled,
         effectiveEnabled: false,
         state: AutoStartEffectiveState.unavailable,
-        message: '无法修改 Windows 登录启动设置：$error',
+        message: unexpectedOperationMessage(
+          error,
+          fallback: '无法修改 Windows 登录启动设置，请稍后重试。',
+        ),
       );
     }
   }

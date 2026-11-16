@@ -40,3 +40,71 @@ String downloadTaskStateLabel(DownloadTaskState state) {
     DownloadTaskState.cancelled => '已取消',
   };
 }
+
+String automaticSourcePreviewStateLabel(AutomaticSourcePreviewState state) {
+  return switch (state) {
+    AutomaticSourcePreviewState.disabled => '已禁用',
+    AutomaticSourcePreviewState.ready => '可用',
+    AutomaticSourcePreviewState.loginRequired => '需要登录',
+    AutomaticSourcePreviewState.unavailable => '暂不可用',
+  };
+}
+
+String automaticCandidateStatusLabel(AutomaticCandidateStatus status) {
+  return switch (status) {
+    AutomaticCandidateStatus.included => '匹配',
+    AutomaticCandidateStatus.filtered => '已过滤',
+    AutomaticCandidateStatus.excluded => '已排除',
+    AutomaticCandidateStatus.evaluationUnavailable => '排除未判断',
+  };
+}
+
+String automaticCandidateSkipKindLabel(AutomaticCandidateSkipKind kind) {
+  return switch (kind) {
+    AutomaticCandidateSkipKind.filtered => '已过滤',
+    AutomaticCandidateSkipKind.excluded => '排除后无可用音频',
+    AutomaticCandidateSkipKind.noAudioFormat => '无音频格式',
+    AutomaticCandidateSkipKind.duplicate => '重复或已在队列',
+    AutomaticCandidateSkipKind.alreadyDownloaded => '已下载',
+    AutomaticCandidateSkipKind.libraryUnavailable => '无法检查媒体库',
+    AutomaticCandidateSkipKind.planningUnavailable => '规划失败',
+  };
+}
+
+String automaticCandidateQueueStatusLabel(
+  AutomaticCandidateQueueStatus status,
+) {
+  return switch (status) {
+    AutomaticCandidateQueueStatus.pending => '待处理',
+    AutomaticCandidateQueueStatus.active => '下载中',
+    AutomaticCandidateQueueStatus.finalizing => '正在提交',
+    AutomaticCandidateQueueStatus.completed => '已完成',
+    AutomaticCandidateQueueStatus.failed => '失败',
+    AutomaticCandidateQueueStatus.skipped => '已跳过',
+  };
+}
+
+String localizedAutomaticSourceMessage(AutomaticSourceResult source) {
+  final message = source.message;
+  if (message != null && containsChinese(message)) {
+    return message;
+  }
+  final code = source.errorCode ?? 'automatic_source_unavailable';
+  return '${automaticSourceLabel(source.kind)}来源暂不可用，请稍后重试'
+      '（错误码：$code）。';
+}
+
+String localizedCandidateSkipReason(AutomaticCandidateSkip skip) {
+  if (containsChinese(skip.reason)) {
+    return skip.reason;
+  }
+  return '${automaticCandidateSkipKindLabel(skip.kind)}，请查看相关配置后重试。';
+}
+
+String localizedCandidateQueueReason(String reason) {
+  return containsChinese(reason) ? reason : '候选任务未完成，请查看下载详情。';
+}
+
+bool containsChinese(String value) {
+  return RegExp(r'[\u4e00-\u9fff]').hasMatch(value);
+}
