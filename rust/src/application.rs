@@ -143,6 +143,17 @@ impl ApplicationCore {
         self.downloads.subscribe(sink)
     }
 
+    pub(crate) fn start_selected_manual_download(
+        &self,
+        work: WorkDetail,
+        selected_paths: Vec<String>,
+    ) -> Result<DownloadTaskView, AppError> {
+        let plan = crate::download::plan_download_selection(&work, &selected_paths)?;
+        let selected_work =
+            crate::download::work_detail_for_selection(&work, &plan.selected_paths)?;
+        self.start_manual_download(selected_work)
+    }
+
     pub(crate) fn start_manual_download(
         &self,
         work: WorkDetail,

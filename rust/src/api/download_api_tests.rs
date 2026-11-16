@@ -170,6 +170,413 @@ fn relative_files(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn manual_selection_plan_rejects_empty_and_unknown_file_selections() {
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "known.mp3",
+        "known.mp3",
+        0,
+        false,
+        7,
+        Some("https://fixture.invalid/known.mp3".to_owned()),
+    )]);
+
+    let empty = fixture
+        .api
+        .plan_manual_download(work.clone(), Vec::new())
+        .expect_err("an empty selection must be rejected");
+    assert_eq!(empty.code, "empty_download_selection");
+
+    let unknown = fixture
+        .api
+        .plan_manual_download(work, vec!["outside.mp3".to_owned()])
+        .expect_err("a path absent from the Remote File Tree must be rejected");
+    assert_eq!(unknown.code, "invalid_download_selection");
+}
+
+#[test]
+fn audio_priority_falls_back_to_wav_then_flac_with_matching_variant_assets() {
+    let fixture = DownloadFixture::new();
+    let wav_and_flac = work(vec![
+        entry(
+            "track.wav",
+            "track.wav",
+            0,
+            false,
+            20,
+            Some("https://fixture.invalid/track.wav".to_owned()),
+        ),
+        entry(
+            "track.wav.vtt",
+            "track.wav.vtt",
+            0,
+            false,
+            2,
+            Some("https://fixture.invalid/track.wav.vtt".to_owned()),
+        ),
+        entry(
+            "track.flac",
+            "track.flac",
+            0,
+            false,
+            30,
+            Some("https://fixture.invalid/track.flac".to_owned()),
+        ),
+        entry(
+            "track.flac.txt",
+            "track.flac.txt",
+            0,
+            false,
+            3,
+            Some("https://fixture.invalid/track.flac.txt".to_owned()),
+        ),
+        entry(
+            "cover.jpg",
+            "cover.jpg",
+            0,
+            false,
+            5,
+            Some("https://fixture.invalid/cover.jpg".to_owned()),
+        ),
+    ]);
+    let wav_plan = fixture
+        .api
+        .plan_audio_priority_download(wav_and_flac)
+        .expect("WAV should be selected when MP3 is absent");
+    assert_eq!(
+        wav_plan.selected_paths,
+        vec![
+            "track.wav".to_owned(),
+            "track.wav.vtt".to_owned(),
+            "cover.jpg".to_owned(),
+        ]
+    );
+
+    let flac_only = work(vec![
+        entry(
+            "track.flac",
+            "track.flac",
+            0,
+            false,
+            30,
+            Some("https://fixture.invalid/track.flac".to_owned()),
+        ),
+        entry(
+            "track.flac.vtt",
+            "track.flac.vtt",
+            0,
+            false,
+            3,
+            Some("https://fixture.invalid/track.flac.vtt".to_owned()),
+        ),
+        entry(
+            "script.txt",
+            "script.txt",
+            0,
+            false,
+            4,
+            Some("https://fixture.invalid/script.txt".to_owned()),
+        ),
+    ]);
+    let flac_plan = fixture
+        .api
+        .plan_audio_priority_download(flac_only)
+        .expect("FLAC should be selected when MP3 and WAV are absent");
+    assert_eq!(
+        flac_plan.selected_paths,
+        vec![
+            "track.flac".to_owned(),
+            "track.flac.vtt".to_owned(),
+            "script.txt".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn audio_priority_rejects_a_work_without_supported_audio() {
+    let fixture = DownloadFixture::new();
+    let work = work(vec![
+        entry(
+            "cover.jpg",
+            "cover.jpg",
+            0,
+            false,
+            8,
+            Some("https://fixture.invalid/cover.jpg".to_owned()),
+        ),
+        entry(
+            "script.txt",
+            "script.txt",
+            0,
+            false,
+            4,
+            Some("https://fixture.invalid/script.txt".to_owned()),
+        ),
+    ]);
+
+    let error = fixture
+        .api
+        .plan_audio_priority_download(work)
+        .expect_err("audio priority needs one supported audio format");
+
+    assert_eq!(error.code, "no_audio_format_available");
+}
+
+#[test]
+fn audio_priority_selects_mp3_and_keeps_only_its_variant_and_independent_assets() {
+    let fixture = DownloadFixture::new();
+    let work = work(vec![
+        entry(
+            "cover.jpg",
+            "cover.jpg",
+            0,
+            false,
+            100,
+            Some("https://fixture.invalid/cover.jpg".to_owned()),
+        ),
+        entry("disc", "disc", 0, true, 0, None),
+        entry(
+            "disc/track.mp3",
+            "track.mp3",
+            1,
+            false,
+            10,
+            Some("https://fixture.invalid/disc/track.mp3".to_owned()),
+        ),
+        entry(
+            "disc/track.wav",
+            "track.wav",
+            1,
+            false,
+            20,
+            Some("https://fixture.invalid/disc/track.wav".to_owned()),
+        ),
+        entry(
+            "disc/track.flac",
+            "track.flac",
+            1,
+            false,
+            30,
+            Some("https://fixture.invalid/disc/track.flac".to_owned()),
+        ),
+        entry(
+            "disc/track.wav.vtt",
+            "track.wav.vtt",
+            1,
+            false,
+            1,
+            Some("https://fixture.invalid/disc/track.wav.vtt".to_owned()),
+        ),
+        entry(
+            "disc/track.wav.txt",
+            "track.wav.txt",
+            1,
+            false,
+            2,
+            Some("https://fixture.invalid/disc/track.wav.txt".to_owned()),
+        ),
+        entry(
+            "disc/track.mp3.vtt",
+            "track.mp3.vtt",
+            1,
+            false,
+            3,
+            Some("https://fixture.invalid/disc/track.mp3.vtt".to_owned()),
+        ),
+        entry(
+            "readme.txt",
+            "readme.txt",
+            0,
+            false,
+            4,
+            Some("https://fixture.invalid/readme.txt".to_owned()),
+        ),
+        entry(
+            "reading.pdf",
+            "reading.pdf",
+            0,
+            false,
+            5,
+            Some("https://fixture.invalid/reading.pdf".to_owned()),
+        ),
+    ]);
+
+    let plan = fixture
+        .api
+        .plan_audio_priority_download(work)
+        .expect("the Work has an MP3 variant");
+
+    assert_eq!(
+        plan.selected_paths,
+        vec![
+            "cover.jpg".to_owned(),
+            "disc/track.mp3".to_owned(),
+            "disc/track.mp3.vtt".to_owned(),
+            "readme.txt".to_owned(),
+            "reading.pdf".to_owned(),
+        ]
+    );
+    assert_eq!(plan.selected_count, 5);
+    assert_eq!(plan.selected_size_bytes, 122);
+}
+
+#[test]
+fn selected_manual_download_rejects_an_empty_selection_before_creating_a_task() {
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "track.mp3",
+        "track.mp3",
+        0,
+        false,
+        7,
+        Some("https://fixture.invalid/track.mp3".to_owned()),
+    )]);
+
+    let error = fixture
+        .api
+        .start_selected_manual_download(work, Vec::new())
+        .expect_err("an empty manual selection must not start");
+
+    assert_eq!(error.code, "empty_download_selection");
+    assert!(fixture.api.download_tasks().is_empty());
+    assert!(!fixture.work_root("RJ01700554").exists());
+}
+
+#[test]
+fn selected_manual_download_downloads_only_the_chosen_subset_without_subtitle_filtering() {
+    let server = MockServer::start();
+    let audio = server.mock(|when, then| {
+        when.method(GET).path("/disc/one.mp3");
+        then.status(200).body("audio-bytes");
+    });
+    let notes = server.mock(|when, then| {
+        when.method(GET).path("/notes.txt");
+        then.status(200)
+            .delay(Duration::from_millis(250))
+            .body("notes");
+    });
+    let unselected = server.mock(|when, then| {
+        when.method(GET).path("/skip.flac");
+        then.status(200).body("must-not-download");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let mut selected_work = work(vec![
+        entry("disc", "disc", 0, true, 0, None),
+        entry(
+            "disc/one.mp3",
+            "one.mp3",
+            1,
+            false,
+            11,
+            Some(format!("{}/disc/one.mp3", server.base_url())),
+        ),
+        entry(
+            "notes.txt",
+            "notes.txt",
+            0,
+            false,
+            5,
+            Some(format!("{}/notes.txt", server.base_url())),
+        ),
+        entry(
+            "skip.flac",
+            "skip.flac",
+            0,
+            false,
+            4,
+            Some(format!("{}/skip.flac", server.base_url())),
+        ),
+    ]);
+    selected_work.has_subtitle = false;
+
+    let started = fixture
+        .api
+        .start_selected_manual_download(
+            selected_work,
+            vec!["disc/one.mp3".to_owned(), "notes.txt".to_owned()],
+        )
+        .expect("a manual selection should not be blocked by subtitle state");
+    let target = fixture.work_root("RJ01700554");
+
+    let while_notes_downloads = wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+            && task.completed_files == 1
+            && task.current_file_path.as_deref() == Some("notes.txt")
+    });
+    assert!(
+        !target.exists(),
+        "Work Root must not appear before every selected file succeeds"
+    );
+    assert_eq!(while_notes_downloads.total_files, 2);
+    assert_eq!(while_notes_downloads.total_bytes, 16);
+
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(completed.completed_files, 2);
+    assert_eq!(completed.total_files, 2);
+    assert_eq!(
+        relative_files(&target),
+        vec![PathBuf::from("disc/one.mp3"), PathBuf::from("notes.txt")]
+    );
+    audio.assert_calls(1);
+    notes.assert_calls(1);
+    unselected.assert_calls(0);
+}
+
+#[test]
+fn manual_selection_plan_reports_known_files_once_with_their_total_size() {
+    let fixture = DownloadFixture::new();
+    let work = work(vec![
+        entry("disc", "disc", 0, true, 0, None),
+        entry(
+            "disc/one.mp3",
+            "one.mp3",
+            1,
+            false,
+            11,
+            Some("https://fixture.invalid/disc/one.mp3".to_owned()),
+        ),
+        entry(
+            "notes.txt",
+            "notes.txt",
+            0,
+            false,
+            5,
+            Some("https://fixture.invalid/notes.txt".to_owned()),
+        ),
+    ]);
+
+    let plan = fixture
+        .api
+        .plan_manual_download(
+            work,
+            vec![
+                "disc/one.mp3".to_owned(),
+                "notes.txt".to_owned(),
+                r"DISC\ONE.MP3".to_owned(),
+            ],
+        )
+        .expect("known selected files should form a valid plan");
+
+    assert_eq!(
+        plan.selected_paths,
+        vec!["disc/one.mp3".to_owned(), "notes.txt".to_owned()]
+    );
+    assert_eq!(plan.selected_count, 2);
+    assert_eq!(plan.selected_size_bytes, 16);
+}
+
+#[test]
 fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() {
     let server = MockServer::start();
     let first = server.mock(|when, then| {

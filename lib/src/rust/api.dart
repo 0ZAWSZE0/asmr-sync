@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -32,6 +32,15 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<DownloadTaskView> pauseDownload({required String taskId});
 
+  Future<DownloadSelectionPlan> planAudioPriorityDownload({
+    required WorkDetail work,
+  });
+
+  Future<DownloadSelectionPlan> planManualDownload({
+    required WorkDetail work,
+    required List<String> selectedPaths,
+  });
+
   Future<WorkDetail> resolveWork({required String input});
 
   Future<DownloadTaskView> restartDownload({required String taskId});
@@ -52,6 +61,11 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   Future<AppSnapshot> snapshot();
 
   Future<DownloadTaskView> startManualDownload({required WorkDetail work});
+
+  Future<DownloadTaskView> startSelectedManualDownload({
+    required WorkDetail work,
+    required List<String> selectedPaths,
+  });
 
   Future<Stream<DownloadTaskView>> subscribeDownloadTasks();
 }
@@ -127,6 +141,33 @@ class AppSnapshot {
           databasePath == other.databasePath &&
           settings == other.settings &&
           account == other.account;
+}
+
+class DownloadSelectionPlan {
+  final List<String> selectedPaths;
+  final int selectedCount;
+  final PlatformInt64 selectedSizeBytes;
+
+  const DownloadSelectionPlan({
+    required this.selectedPaths,
+    required this.selectedCount,
+    required this.selectedSizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      selectedPaths.hashCode ^
+      selectedCount.hashCode ^
+      selectedSizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadSelectionPlan &&
+          runtimeType == other.runtimeType &&
+          selectedPaths == other.selectedPaths &&
+          selectedCount == other.selectedCount &&
+          selectedSizeBytes == other.selectedSizeBytes;
 }
 
 class DownloadSettingsView {

@@ -12,7 +12,12 @@ abstract interface class DownloadGateway {
 
   Future<List<DownloadTaskView>> tasks();
 
-  Future<DownloadTaskView> start(WorkDetailView work);
+  Future<DownloadSelectionPlanView> planAudioPriority(WorkDetailView work);
+
+  Future<DownloadTaskView> start(
+    WorkDetailView work,
+    Set<String> selectedPaths,
+  );
 
   Future<DownloadTaskView> pause(String taskId);
 
@@ -31,7 +36,18 @@ class RustAppController extends AppController {
     AppState initialState = const AppState(),
   }) : this._(downloadGateway, initialState);
 
-  RustAppController._(this._downloadGateway, this._state);
+  RustAppController._(this._downloadGateway, this._state) {
+    final work = _state.selectedWork;
+    if (work != null && !_state.selectionReady) {
+      _state = _selectionState(
+        work,
+        work.tree
+            .where((entry) => !entry.isDirectory)
+            .map((entry) => entry.path)
+            .toSet(),
+      );
+    }
+  }
 
   AppState _state;
   bridge.ApplicationApi? _application;
@@ -310,10 +326,174 @@ class RustAppController extends AppController {
   }
 
   @override
+  void setFileSelected(String path, {required bool selected}) {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    final matching = work.tree
+        .where(
+          (entry) => !entry.isDirectory && _sameRemotePath(entry.path, path),
+        )
+        .firstOrNull;
+    if (matching == null) {
+      return;
+    }
+    final paths = {..._state.selectedPaths};
+    final existing = paths
+        .where((selectedPath) => _sameRemotePath(selectedPath, matching.path))
+        .firstOrNull;
+    if (selected) {
+      paths.add(matching.path);
+    } else if (existing != null) {
+      paths.remove(existing);
+    }
+    _setState(_selectionState(work, paths));
+  }
+
+  @override
+  void setDirectorySelected(String path, {required bool selected}) {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    final directory = work.tree
+        .where(
+          (entry) => entry.isDirectory && _sameRemotePath(entry.path, path),
+        )
+        .firstOrNull;
+    if (directory == null) {
+      return;
+    }
+    final paths = {..._state.selectedPaths};
+    final descendants = work.tree
+        .where(
+          (entry) =>
+              !entry.isDirectory &&
+              _isRemotePathDescendant(entry.path, directory.path),
+        )
+        .map((entry) => entry.path)
+        .toList(growable: false);
+    if (selected) {
+      paths.addAll(descendants);
+    } else {
+      final descendantKeys = descendants.map(_remotePathKey).toSet();
+      paths.removeWhere((selectedPath) {
+        return descendantKeys.contains(_remotePathKey(selectedPath));
+      });
+    }
+    _setState(_selectionState(work, paths));
+  }
+
+  @override
+  void setExtensionSelected(String extension, {required bool selected}) {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    final normalizedExtension = _normalizeExtension(extension);
+    if (normalizedExtension.isEmpty) {
+      return;
+    }
+    final paths = {..._state.selectedPaths};
+    final matching = work.tree
+        .where(
+          (entry) =>
+              !entry.isDirectory &&
+              _fileExtension(entry.name) == normalizedExtension,
+        )
+        .map((entry) => entry.path)
+        .toList(growable: false);
+    if (selected) {
+      paths.addAll(matching);
+    } else {
+      final matchingKeys = matching.map(_remotePathKey).toSet();
+      paths.removeWhere(
+        (selectedPath) => matchingKeys.contains(_remotePathKey(selectedPath)),
+      );
+    }
+    _setState(_selectionState(work, paths));
+  }
+
+  AppState _selectionState(WorkDetailView work, Set<String> requestedPaths) {
+    final requestedKeys = requestedPaths.map(_remotePathKey).toSet();
+    final selectedPaths = <String>{};
+    var selectedSizeBytes = 0;
+    for (final entry in work.tree) {
+      if (entry.isDirectory ||
+          !requestedKeys.contains(_remotePathKey(entry.path))) {
+        continue;
+      }
+      selectedPaths.add(entry.path);
+      selectedSizeBytes += entry.sizeBytes;
+    }
+    return _state.copyWith(
+      selectedPaths: Set.unmodifiable(selectedPaths),
+      selectionReady: true,
+      selectedFileCount: selectedPaths.length,
+      selectedSizeBytes: selectedSizeBytes,
+      clearSelectionError: true,
+    );
+  }
+
+  @override
+  Future<void> useAudioPrioritySelection() async {
+    final work = _state.selectedWork;
+    if (work == null || _state.selectionBusy) {
+      return;
+    }
+    final gateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
+    if (gateway == null) {
+      _setState(
+        _state.copyWith(
+          selectionError: '应用尚未成功初始化，无法按音频优先级选择。',
+          clearSelectionError: false,
+        ),
+      );
+      return;
+    }
+
+    _setState(_state.copyWith(selectionBusy: true, clearSelectionError: true));
+    try {
+      final plan = await gateway.planAudioPriority(work);
+      _setState(
+        _state.copyWith(
+          selectedPaths: Set.unmodifiable(plan.selectedPaths),
+          selectionReady: true,
+          selectionBusy: false,
+          selectedFileCount: plan.selectedCount,
+          selectedSizeBytes: plan.selectedSizeBytes,
+          clearSelectionError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          selectionBusy: false,
+          selectionError: _selectionMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          selectionBusy: false,
+          selectionError: '按音频优先级选择失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
   Future<void> startSelectedWorkDownload() async {
     final work = _state.selectedWork;
     if (work == null) {
       _setState(_state.copyWith(downloadError: '请先选择并打开一个作品。'));
+      return;
+    }
+    if (_state.selectedPaths.isEmpty) {
+      _setState(_state.copyWith(downloadError: '请至少选择一个文件后再下载。'));
       return;
     }
     if (_state.downloadStarting || (_state.downloadTask?.isActive ?? false)) {
@@ -337,7 +517,7 @@ class RustAppController extends AppController {
     );
     try {
       await _ensureDownloadEvents(gateway);
-      final started = await gateway.start(work);
+      final started = await gateway.start(work, _state.selectedPaths);
       final latest = _latestDownloadTask;
       final current = latest?.taskId == started.taskId ? latest! : started;
       _setState(
@@ -586,13 +766,19 @@ class RustAppController extends AppController {
   }) async {
     try {
       final work = await application.resolveWork(input: input);
+      final detail = _detailView(work);
+      final allFiles = detail.tree
+          .where((entry) => !entry.isDirectory)
+          .map((entry) => entry.path)
+          .toSet();
       _setState(
-        _state.copyWith(
+        _selectionState(detail, allFiles).copyWith(
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: clearResults ? const [] : _state.searchResults,
-          selectedWork: _detailView(work),
+          selectedWork: detail,
           clearDiscoveryError: true,
+          clearSelectionError: true,
         ),
       );
     } on bridge.AppError catch (error) {
@@ -702,6 +888,17 @@ class RustAppController extends AppController {
     };
   }
 
+  String _selectionMessageFor(bridge.AppError error) {
+    return switch (error.code) {
+      'empty_download_selection' => '请至少选择一个文件。',
+      'invalid_download_selection' => '选择中包含不属于该作品的文件，请重新选择。',
+      'no_audio_format_available' => '该作品没有 MP3、WAV 或 FLAC 音频可选。',
+      'invalid_remote_path' ||
+      'invalid_remote_tree' => '作品文件树包含不安全或重复的路径，无法制定下载计划。',
+      _ => error.message,
+    };
+  }
+
   String _downloadMessageFor(bridge.AppError error) {
     return _downloadFailureMessage(error.code, error.message);
   }
@@ -770,9 +967,27 @@ class RustDownloadGateway implements DownloadGateway {
   }
 
   @override
-  Future<DownloadTaskView> start(WorkDetailView work) async {
-    final task = await _application.startManualDownload(
+  Future<DownloadSelectionPlanView> planAudioPriority(
+    WorkDetailView work,
+  ) async {
+    final plan = await _application.planAudioPriorityDownload(
       work: _bridgeWork(work),
+    );
+    return DownloadSelectionPlanView(
+      selectedPaths: plan.selectedPaths,
+      selectedCount: plan.selectedCount,
+      selectedSizeBytes: int.parse(plan.selectedSizeBytes.toString()),
+    );
+  }
+
+  @override
+  Future<DownloadTaskView> start(
+    WorkDetailView work,
+    Set<String> selectedPaths,
+  ) async {
+    final task = await _application.startSelectedManualDownload(
+      work: _bridgeWork(work),
+      selectedPaths: selectedPaths.toList(growable: false),
     );
     return _mapDownloadTask(task);
   }
@@ -861,6 +1076,32 @@ DownloadTaskView _mapDownloadTask(bridge.DownloadTaskView task) {
     errorCode: task.errorCode,
     errorMessage: task.errorMessage,
   );
+}
+
+String _remotePathKey(String path) {
+  return path.replaceAll('\\', '/').toLowerCase();
+}
+
+bool _sameRemotePath(String left, String right) {
+  return _remotePathKey(left) == _remotePathKey(right);
+}
+
+String _normalizeExtension(String extension) {
+  return extension.trim().replaceFirst(RegExp(r'^\.+'), '').toLowerCase();
+}
+
+String? _fileExtension(String name) {
+  final separator = name.lastIndexOf('.');
+  if (separator <= 0 || separator == name.length - 1) {
+    return null;
+  }
+  return name.substring(separator + 1).toLowerCase();
+}
+
+bool _isRemotePathDescendant(String path, String directoryPath) {
+  final normalizedPath = _remotePathKey(path);
+  final prefix = '${_remotePathKey(directoryPath)}/';
+  return normalizedPath.startsWith(prefix);
 }
 
 bool _looksLikeWorkReference(String input) {
