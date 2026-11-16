@@ -28,7 +28,8 @@ ASMR Sync 是一个 Windows 桌面自动下载器。它从 ASMR.one 的热门、
 - HTTP：`reqwest`，支持 Range 续传
 - 数据库：SQLite，放在程序目录的 `data/`
 - 临时下载：程序目录的 `temp/`
-- 网络盘最终提交：`LibraryRoot.parent` 下的独立 finalize 目录，不能等于该父目录，也不能位于 Library Root 内
+- 网络盘最终提交：可选的 `LibraryRoot.parent` 下独立 finalize 目录，不能等于该父目录，也不能位于 Library Root 内；新 Work 与自动同步要求配置，已有 Work Root 的 Overlay Download 不要求
+- Overlay 替换暂存：`LibraryRoot.parent/.asmr-sync-overlay/<task-id>/`，必须与 Library Root 同卷、位于 Library Root 外，并在终态和重启时清理
 - 便携部署：程序目录不可写时拒绝启动
 
 参考 ADR：
@@ -57,7 +58,7 @@ ASMR Sync 是一个 Windows 桌面自动下载器。它从 ASMR.one 的热门、
 - 保存的搜索规则默认按“最新收录”增量扫描，可配置 Top N、发布日期或页码范围
 - 播放列表/收藏夹按站点顺序分页同步，可配置最大页数
 - 推荐来源需要登录；登录失效时推荐和账户来源暂停并通知，热门来源可继续
-- 所有来源按 Work ID 去重
+- 所有来源按通过来源筛选、队列/已下载检查和可用音频规划后的 accepted Work ID 去重；被过滤或未成功规划的观察不占用 Work ID
 - 不跨语言版本去重，每个 Work ID 独立处理
 
 ### 5.2 筛选
@@ -127,6 +128,7 @@ Overlay Download：
 - 每个文件在新下载完整后再替换，避免失败时破坏旧文件
 - 目标 Work Root 已存在时直接写回该目录，不要求 finalize 目录配置
 - 新目录不存在时，全部选中文件完成后才出现最终 Work Root
+- 替换临时文件必须位于 Library Root 外的同卷 `.asmr-sync-overlay/<task-id>/`，不得写入 Work Root
 
 ## 7. Staging 与最终提交
 
@@ -142,6 +144,7 @@ Overlay Download：
 - 取消后保留 staging，支持续传；提供显式清理操作
 - 同一 Work ID 的 `temp/RJxxxx` 由单个任务独占；需续传或清理时复用该任务，不能并发创建第二个任务
 - Overlay Download 直接写回已有 Work Root，但单文件替换必须等待该文件完整
+- Overlay 外部替换暂存在成功、失败、暂停、取消以及下次启动时清理；崩溃只会遗留 Library Root 外的应用暂存
 - 不写入 manifest 或其他库内状态文件
 
 ## 8. 认证与安全
@@ -174,7 +177,8 @@ Overlay Download：
 - 发现页：热门/推荐预览、筛选、预计大小
 - 下载页：队列、速度、进度、暂停、取消、重试
 - 规则页：来源、范围、过滤、排除、调度与预算
-- 设置页：账号、Library Root、finalize 路径、并发、限速、自启、日志
+- 设置页：账号、Library Root、可选 finalize 路径、并发、限速、自启、日志；finalize 留空时明确提示仅可 Overlay，新 Work/自动同步需要配置
+- 下载页：候选队列同时保留 pending、活动与历史/终态记录；“待处理”计数只统计 pending，活动和终态使用独立标签
 
 其他：
 
@@ -218,4 +222,6 @@ asmr-sync/
 - 暂停后可续传，取消后 staging 保留
 - 每日预算、持久队列和续传计数符合规则
 - 选定播放列表/收藏夹和保存搜索规则能产生自动候选
+- 被来源过滤的候选不会吞掉后续来源接受的同一 Work；多个 accepted 来源仍按首次来源去重
+- Downloads 的待处理数量只统计 pending，终态记录不会标成待处理
 - 自启、托盘和通知开关可用

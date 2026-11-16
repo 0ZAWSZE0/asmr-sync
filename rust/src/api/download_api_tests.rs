@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -80,6 +81,10 @@ impl DownloadFixture {
 
     fn work_root(&self, work_id: &str) -> PathBuf {
         self.library_root.join(work_id)
+    }
+
+    fn overlay_staging_root(&self) -> PathBuf {
+        self._program_dir.path().join(".asmr-sync-overlay")
     }
 }
 
@@ -241,6 +246,28 @@ fn assert_no_download_artifacts(root: &Path) {
     if root.is_dir() {
         visit(root, root);
     }
+}
+
+fn contains_download_artifact(root: &Path, marker: &str) -> bool {
+    fn visit(current: &Path, marker: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir(current) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains(marker))
+            {
+                return true;
+            }
+            if path.is_dir() && visit(&path, marker) {
+                return true;
+            }
+        }
+        false
+    }
+    root.is_dir() && visit(root, marker)
 }
 
 #[test]
@@ -1097,6 +1124,88 @@ fn overlay_finalize_failure_keeps_unreplaced_files_and_cleans_temporary_files() 
     );
     assert_no_download_artifacts(&target);
     assert_no_download_artifacts(&fixture.finalize_directory);
+    assert!(
+        !fixture.overlay_staging_root().exists(),
+        "overlay replacement staging must be cleaned outside the Library Root"
+    );
+}
+
+#[test]
+fn overlay_replacement_staging_stays_outside_the_work_root_during_finalize() {
+    let server = MockServer::start();
+    let request = server.mock(|when, then| {
+        when.method(GET).path_matches(r"^/batch/\d{3}\.bin$");
+        then.status(200).body("x");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 8,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let target = fixture.work_root("RJ01700554");
+    std::fs::create_dir_all(&target).expect("existing Work Root");
+    let files = (0..128)
+        .map(|index| {
+            let path = format!("batch/{index:03}.bin");
+            entry(
+                &path,
+                &format!("{index:03}.bin"),
+                1,
+                false,
+                1,
+                Some(format!("{}/{}", server.base_url(), path)),
+            )
+        })
+        .collect::<Vec<_>>();
+    let external_staging = fixture.overlay_staging_root();
+    let stop = Arc::new(AtomicBool::new(false));
+    let observed_external_staging = Arc::new(AtomicBool::new(false));
+    let observed_work_root_artifact = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let stop = Arc::clone(&stop);
+        let observed_external_staging = Arc::clone(&observed_external_staging);
+        let observed_work_root_artifact = Arc::clone(&observed_work_root_artifact);
+        let target = target.clone();
+        let external_staging = external_staging.clone();
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if external_staging.exists() {
+                    observed_external_staging.store(true, Ordering::SeqCst);
+                }
+                if contains_download_artifact(&target, "asmr-sync-overlay") {
+                    observed_work_root_artifact.store(true, Ordering::SeqCst);
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+
+    let started = fixture
+        .api
+        .start_manual_download(work(files))
+        .expect("overlay task should start");
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+    stop.store(true, Ordering::SeqCst);
+    watcher.join().expect("overlay staging watcher");
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert!(
+        observed_external_staging.load(Ordering::SeqCst),
+        "finalize must use a same-volume replacement area outside the Work Root"
+    );
+    assert!(
+        !observed_work_root_artifact.load(Ordering::SeqCst),
+        "overlay temporary files must never appear in the media Library Root"
+    );
+    assert!(!external_staging.exists());
+    assert_no_download_artifacts(&target);
+    request.assert_calls(128);
 }
 
 #[test]
@@ -1604,6 +1713,10 @@ fn overlay_cancellation_keeps_old_files_and_leaves_no_work_root_artifacts() {
     );
     assert_no_download_artifacts(&target);
     assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
+    assert!(
+        !fixture.overlay_staging_root().exists(),
+        "cancelled Overlay Download must clean external replacement staging"
+    );
 }
 
 #[test]
@@ -2005,32 +2118,17 @@ fn overlay_download_starts_without_a_saved_finalize_directory() {
     std::fs::create_dir(&work_root).expect("existing Work Root");
     std::fs::write(work_root.join("keep.txt"), b"keep").expect("unselected file");
 
-    let initial = ApplicationApi::initialize_with_dependencies(
-        program_dir.path().to_string_lossy().into_owned(),
-        Arc::new(PlatformVolumeResolver),
-        Arc::new(OfflineAsmrOneApi),
-        Arc::new(EmptyCredentialVault),
-    )
-    .expect("application should initialize");
-    let database_path = initial.snapshot().database_path;
-    drop(initial);
-    let connection = rusqlite::Connection::open(database_path).expect("open test database");
-    connection
-        .execute(
-            "INSERT INTO app_settings (key, value) VALUES ('library_root', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [library_root.to_string_lossy().into_owned()],
-        )
-        .expect("save library root without finalize directory");
-    drop(connection);
-
     let api = ApplicationApi::initialize_with_dependencies(
         program_dir.path().to_string_lossy().into_owned(),
         Arc::new(PlatformVolumeResolver),
         Arc::new(OfflineAsmrOneApi),
         Arc::new(EmptyCredentialVault),
     )
-    .expect("application should restart with Library Root only");
+    .expect("application should initialize");
+    let saved = api
+        .save_settings(library_root.to_string_lossy().into_owned(), String::new())
+        .expect("Library Root only settings should be accepted");
+    assert_eq!(saved.settings.finalize_directory, None);
     let work = work(vec![entry(
         "overlay-no-finalize.mp3",
         "overlay-no-finalize.mp3",
@@ -2053,6 +2151,132 @@ fn overlay_download_starts_without_a_saved_finalize_directory() {
     assert_eq!(
         std::fs::read(work_root.join("keep.txt")).expect("unselected file"),
         b"keep"
+    );
+    assert!(
+        !program_dir.path().join(".asmr-sync-overlay").exists(),
+        "successful Overlay Download must clean external replacement staging"
+    );
+}
+
+#[test]
+fn new_work_without_finalize_fails_before_task_or_network_access() {
+    let server = MockServer::start();
+    let request = server.mock(|when, then| {
+        when.method(GET).path("/must-not-download.mp3");
+        then.status(200).body("unexpected");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let api = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("application should initialize");
+    api.save_settings(library_root.to_string_lossy().into_owned(), String::new())
+        .expect("Library Root only settings should be accepted");
+    let work = work(vec![entry(
+        "must-not-download.mp3",
+        "must-not-download.mp3",
+        0,
+        false,
+        10,
+        Some(format!("{}/must-not-download.mp3", server.base_url())),
+    )]);
+
+    let error = api
+        .start_manual_download(work)
+        .expect_err("a new Work Root requires finalize settings");
+
+    assert_eq!(error.code, "invalid_download_settings");
+    assert!(api.download_tasks().is_empty());
+    request.assert_calls(0);
+    assert!(!program_dir.path().join("temp/RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "rejection must not create a Work Root"
+    );
+}
+
+#[test]
+fn restart_cleans_orphaned_overlay_staging_without_touching_library_work_roots() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/short.bin");
+        then.status(200).body("short");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let work_root = library_root.join("RJ01700554");
+    std::fs::create_dir_all(&work_root).expect("existing Work Root");
+    std::fs::write(work_root.join("keep.txt"), b"keep").expect("unselected file");
+    let api = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("application should initialize");
+    api.save_settings(library_root.to_string_lossy().into_owned(), String::new())
+        .expect("Library Root only settings should be accepted");
+    let work = work(vec![entry(
+        "short.bin",
+        "short.bin",
+        0,
+        false,
+        99,
+        Some(format!("{}/short.bin", server.base_url())),
+    )]);
+    let started = api
+        .start_manual_download(work)
+        .expect("overlay task should start");
+    let failed = wait_for_terminal(&api, &started.task_id);
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    drop(api);
+
+    let orphaned_staging = program_dir
+        .path()
+        .join(".asmr-sync-overlay")
+        .join(&started.task_id);
+    std::fs::create_dir_all(orphaned_staging.join("nested"))
+        .expect("simulated crash staging directory");
+    std::fs::write(orphaned_staging.join("nested/partial.bin"), b"partial")
+        .expect("simulated crash staging file");
+
+    let restarted = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("application should restart");
+
+    assert!(
+        !program_dir.path().join(".asmr-sync-overlay").exists(),
+        "startup must clean orphaned Overlay Download staging outside the Library Root"
+    );
+    assert_eq!(
+        std::fs::read(work_root.join("keep.txt")).expect("unselected file"),
+        b"keep"
+    );
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        1,
+        "startup cleanup must not scan or modify unrelated Library Root contents"
+    );
+    assert_eq!(
+        restarted
+            .download_task(started.task_id.clone())
+            .expect("persisted task")
+            .expect("download task")
+            .state,
+        DownloadTaskState::Failed
     );
 }
 

@@ -14,6 +14,23 @@ void main() {
     expect(message, isNot(contains('download task')));
   });
 
+  test('overlay staging failures use actionable Chinese copy', () {
+    final unavailable = downloadFailureMessage(
+      'overlay_staging_unavailable',
+      'Cannot create the Overlay Download staging root.',
+    );
+    final cleanupFailed = downloadFailureMessage(
+      'overlay_staging_cleanup_failed',
+      'Cannot remove Overlay Download staging.',
+    );
+
+    expect(unavailable, contains('Overlay 暂存'));
+    expect(unavailable, contains('父目录'));
+    expect(unavailable, isNot(contains('Cannot create')));
+    expect(cleanupFailed, contains('下次启动'));
+    expect(cleanupFailed, isNot(contains('Cannot remove')));
+  });
+
   test('unknown bridge errors keep the code without exposing raw English', () {
     final message = downloadFailureMessage(
       'unexpected_upstream_failure',

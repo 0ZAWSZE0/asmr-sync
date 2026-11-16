@@ -85,6 +85,15 @@
 - [ ] 将日志目录设为不可写或制造损坏：启动和下载主流程仍可运行，UI 显示日志不可用诊断。
 - [ ] 缩短保留期并触发清理，早于窗口的记录被删除，边界记录保留。
 
+### 下载与媒体库
+
+- [ ] Library Root 必填，finalize 留空也能保存；设置页明确显示“仅可 Overlay，新 Work/自动同步需要 finalize”。
+- [ ] 对已有 RJxxxx Work Root 使用选中文件执行 Overlay，未选文件保留，目标文件被替换。
+- [ ] Overlay 期间 Library Root 同级出现 `.asmr-sync-overlay/<task-id>/`，Work Root 内不出现 `.asmr-sync-overlay-*`、`.part` 或其他替换临时文件。
+- [ ] Overlay 成功、失败和取消后外部 `.asmr-sync-overlay` 被清理；模拟中断后重启也能清理，且不会递归修改 Library Root 中其他 Work Root。
+- [ ] finalize 留空时下载新 Work 在创建任务和发起网络请求前返回中文设置错误。
+- [ ] Downloads 同时存在 pending、活动和历史候选时，“待处理”数量只计算 pending，终态明确显示为历史。
+
 ### 构建与资源
 
 - [ ] 构建机已启用 Windows Developer Mode，或使用具备 symlink 权限的终端，否则 Flutter 插件链接步骤会拒绝构建。

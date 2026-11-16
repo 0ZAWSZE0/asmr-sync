@@ -20,6 +20,7 @@ use crate::frb_generated::StreamSink;
 
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
+const OVERLAY_STAGING_ROOT_NAME: &str = ".asmr-sync-overlay";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DownloadFile {
@@ -42,6 +43,8 @@ struct DownloadRequest {
     library_root: PathBuf,
     finalize_directory: Option<PathBuf>,
     staging_work_root: PathBuf,
+    #[serde(default)]
+    overlay_staging_directory: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -212,6 +215,15 @@ impl DownloadManager {
         let mut network_transferred = HashMap::new();
         let mut sequence = 1_u64;
         for record in &mut records {
+            if record.request.overlay_download {
+                if record.request.overlay_staging_directory.is_none() {
+                    record.request.overlay_staging_directory = Some(overlay_staging_directory(
+                        &record.request.library_root,
+                        &record.request.task_id,
+                    )?);
+                }
+                let _ = cleanup_overlay_staging(&record.request);
+            }
             if record.request.automatic_candidate_queue_id.is_some()
                 && record.task.state == DownloadTaskState::Finalizing
                 && record
@@ -661,6 +673,7 @@ impl DownloadManager {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
+            self.cleanup_overlay_staging(task_id);
             return self
                 .state
                 .update_task(task_id, |task| {
@@ -675,6 +688,7 @@ impl DownloadManager {
                 .ok_or_else(|| task_not_found());
         }
         if task.state == DownloadTaskState::Queued && control.is_none() {
+            self.cleanup_overlay_staging(task_id);
             return self
                 .state
                 .update_task(task_id, |task| {
@@ -733,6 +747,7 @@ impl DownloadManager {
                 }
             }
         }
+        self.cleanup_overlay_staging(task_id);
         self.state
             .update_task(task_id, |task| {
                 task.staging_path = None;
@@ -752,9 +767,25 @@ impl DownloadManager {
             .get(task_id)
             .cloned()
     }
+
+    fn cleanup_overlay_staging(&self, task_id: &str) {
+        self.state.cleanup_overlay_staging(task_id);
+    }
 }
 
 impl DownloadManagerState {
+    fn cleanup_overlay_staging(&self, task_id: &str) {
+        let request = self
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(task_id)
+            .cloned();
+        if let Some(request) = request {
+            let _ = cleanup_overlay_staging(&request);
+        }
+    }
+
     fn schedule_queued(self: &Arc<Self>) -> Result<(), AppError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Ok(());
@@ -854,6 +885,7 @@ impl DownloadManagerState {
                 state.finish(&request_task_id, &control, outcome);
             })
             .map_err(|error| {
+                self.cleanup_overlay_staging(&failure_task_id);
                 let terminal = self.update_task(&failure_task_id, |task| {
                     task.state = DownloadTaskState::Failed;
                     task.active_files = 0;
@@ -1008,6 +1040,7 @@ impl DownloadManagerState {
         control: &Arc<DownloadControl>,
         outcome: Result<(), DownloadRunError>,
     ) {
+        self.cleanup_overlay_staging(task_id);
         let mut controls = self
             .controls
             .lock()
@@ -1231,6 +1264,78 @@ fn task_not_found() -> AppError {
     )
 }
 
+fn overlay_staging_directory(library_root: &Path, task_id: &str) -> Result<PathBuf, AppError> {
+    let mut task_components = Path::new(task_id).components();
+    if !matches!(task_components.next(), Some(Component::Normal(_)))
+        || task_components.next().is_some()
+    {
+        return Err(AppError::new(
+            "overlay_staging_unavailable",
+            "The download task ID is not a safe staging directory name.",
+        ));
+    }
+    let library_parent = library_root.parent().ok_or_else(|| {
+        AppError::new(
+            "invalid_download_settings",
+            "The Library Root must have a parent directory for Overlay Download staging.",
+        )
+    })?;
+    Ok(library_parent.join(OVERLAY_STAGING_ROOT_NAME).join(task_id))
+}
+
+fn cleanup_overlay_staging(request: &DownloadRequest) -> Result<(), AppError> {
+    let Some(staging_directory) = request.overlay_staging_directory.as_deref() else {
+        return Ok(());
+    };
+    let expected = overlay_staging_directory(&request.library_root, &request.task_id)?;
+    if staging_directory != expected {
+        return Err(AppError::new(
+            "overlay_staging_cleanup_failed",
+            "Overlay staging does not match the application-managed location.",
+        ));
+    }
+    remove_overlay_path(staging_directory).map_err(|error| {
+        AppError::new(
+            "overlay_staging_cleanup_failed",
+            format!(
+                "Cannot remove Overlay Download staging {}: {error}",
+                staging_directory.display()
+            ),
+        )
+    })?;
+    if let Some(staging_root) = staging_directory.parent() {
+        match fs::remove_dir(staging_root) {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => {
+                return Err(AppError::new(
+                    "overlay_staging_cleanup_failed",
+                    format!(
+                        "Cannot remove Overlay Download staging root {}: {error}",
+                        staging_root.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_overlay_path(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() => {
+            fs::remove_dir_all(path)
+        }
+        Ok(_) => fs::remove_file(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 const CONTROL_RUNNING: u8 = 0;
 const CONTROL_PAUSE: u8 = 1;
 const CONTROL_CANCEL: u8 = 2;
@@ -1335,6 +1440,9 @@ fn prepare_request(
         .unwrap_or_default();
     let task_id = format!("download-{}-{nonce}-{sequence}", std::process::id());
     let staging_root = temp_directory.join(&work_id);
+    let overlay_staging_directory = overlay_download
+        .then(|| overlay_staging_directory(library_root, &task_id))
+        .transpose()?;
     let existing_staging_task = state
         .tasks
         .lock()
@@ -1371,6 +1479,7 @@ fn prepare_request(
         library_root: library_root.to_owned(),
         finalize_directory,
         staging_work_root: staging_root,
+        overlay_staging_directory,
     })
 }
 
@@ -2704,6 +2813,19 @@ fn commit_overlay_download(
     request: &DownloadRequest,
     control: &DownloadControl,
 ) -> DownloadRunResult<()> {
+    let result = commit_overlay_download_inner(request, control);
+    let cleanup_result = cleanup_overlay_staging(request).map_err(DownloadRunError::Failed);
+    match (result, cleanup_result) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn commit_overlay_download_inner(
+    request: &DownloadRequest,
+    control: &DownloadControl,
+) -> DownloadRunResult<()> {
     check_control(control)?;
     let work_root = request.library_root.join(&request.work_id);
     match fs::symlink_metadata(&work_root) {
@@ -2728,109 +2850,270 @@ fn commit_overlay_download(
         }
     }
 
-    let mut temporary_files = Vec::new();
-    let result = (|| -> DownloadRunResult<()> {
-        for (index, file) in request.files.iter().enumerate() {
-            check_control(control)?;
-            let source = request.staging_work_root.join(&file.relative_path);
-            check_control(control)?;
-            let destination = work_root.join(&file.relative_path);
-            if !destination.starts_with(&work_root) {
+    let overlay_staging = prepare_overlay_staging_directory(request)?;
+    for file in &request.files {
+        check_control(control)?;
+        let source = request.staging_work_root.join(&file.relative_path);
+        check_control(control)?;
+        let destination = work_root.join(&file.relative_path);
+        if !destination.starts_with(&work_root) {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "invalid_remote_path",
+                format!("{} escapes the Work Root.", file.display_path),
+            )));
+        }
+        let destination_parent = destination.parent().ok_or_else(|| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_replace_failed",
+                format!("Cannot determine the parent of {}.", destination.display()),
+            ))
+        })?;
+        ensure_overlay_directories(&work_root, destination_parent)?;
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) if metadata.file_type().is_file() => {}
+            Ok(_) => {
                 return Err(DownloadRunError::Failed(AppError::new(
-                    "invalid_remote_path",
-                    format!("{} escapes the Work Root.", file.display_path),
-                )));
-            }
-            let destination_parent = destination.parent().ok_or_else(|| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_replace_failed",
-                    format!("Cannot determine the parent of {}.", destination.display()),
-                ))
-            })?;
-            ensure_overlay_directories(&work_root, destination_parent)?;
-            match fs::symlink_metadata(&destination) {
-                Ok(metadata) if metadata.file_type().is_file() => {}
-                Ok(_) => {
-                    return Err(DownloadRunError::Failed(AppError::new(
-                        "overlay_target_not_file",
-                        format!(
-                            "The selected destination {} exists but is not a regular file.",
-                            destination.display()
-                        ),
-                    )));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(DownloadRunError::Failed(AppError::new(
-                        "overlay_replace_failed",
-                        format!(
-                            "Cannot inspect selected destination {}: {error}",
-                            destination.display()
-                        ),
-                    )));
-                }
-            }
-            let temporary = destination_parent.join(format!(
-                ".{}.asmr-sync-overlay-{}-{index}",
-                destination
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy(),
-                request.task_id
-            ));
-            temporary_files.push(temporary.clone());
-            fs::copy(&source, &temporary).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
+                    "overlay_target_not_file",
                     format!(
-                        "Cannot copy {} to the same-volume replacement area: {error}",
-                        file.display_path
-                    ),
-                ))
-            })?;
-            let temporary_metadata = fs::metadata(&temporary).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!(
-                        "Cannot verify temporary replacement {}: {error}",
-                        temporary.display()
-                    ),
-                ))
-            })?;
-            if !temporary_metadata.is_file() || temporary_metadata.len() != file.size_bytes {
-                return Err(DownloadRunError::Failed(AppError::new(
-                    "size_mismatch",
-                    format!(
-                        "{} changed size while entering the same-volume replacement area.",
-                        file.display_path
-                    ),
-                )));
-            }
-            check_control(control)?;
-            replace_file_atomically(&temporary, &destination).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_replace_failed",
-                    format!(
-                        "Cannot atomically replace {}: {error}",
+                        "The selected destination {} exists but is not a regular file.",
                         destination.display()
                     ),
-                ))
-            })?;
-        }
-        Ok(())
-    })();
-
-    for temporary in temporary_files {
-        match fs::remove_file(&temporary) {
-            Ok(()) => {}
+                )));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!("Cannot clean up overlay temporary file: {error}"),
+                    "overlay_replace_failed",
+                    format!(
+                        "Cannot inspect selected destination {}: {error}",
+                        destination.display()
+                    ),
                 )));
             }
         }
+        let temporary = overlay_staging.join(&file.relative_path);
+        let temporary_parent = temporary.parent().ok_or_else(|| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_temporary_failed",
+                format!(
+                    "Cannot determine the staging parent of {}.",
+                    file.display_path
+                ),
+            ))
+        })?;
+        if !temporary_parent.starts_with(&overlay_staging) {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "invalid_remote_path",
+                format!("{} escapes Overlay Download staging.", file.display_path),
+            )));
+        }
+        fs::create_dir_all(temporary_parent).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_temporary_failed",
+                format!(
+                    "Cannot create the external Overlay Download staging folder {}: {error}",
+                    temporary_parent.display()
+                ),
+            ))
+        })?;
+        fs::copy(&source, &temporary).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_temporary_failed",
+                format!(
+                    "Cannot copy {} to the same-volume replacement area: {error}",
+                    file.display_path
+                ),
+            ))
+        })?;
+        let temporary_metadata = fs::metadata(&temporary).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_temporary_failed",
+                format!(
+                    "Cannot verify temporary replacement {}: {error}",
+                    temporary.display()
+                ),
+            ))
+        })?;
+        if !temporary_metadata.is_file() || temporary_metadata.len() != file.size_bytes {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "size_mismatch",
+                format!(
+                    "{} changed size while entering the same-volume replacement area.",
+                    file.display_path
+                ),
+            )));
+        }
+        check_control(control)?;
+        replace_file_atomically(&temporary, &destination).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_replace_failed",
+                format!(
+                    "Cannot atomically replace {}: {error}",
+                    destination.display()
+                ),
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn prepare_overlay_staging_directory(request: &DownloadRequest) -> DownloadRunResult<PathBuf> {
+    let result = (|| -> DownloadRunResult<PathBuf> {
+        let configured_staging = request
+            .overlay_staging_directory
+            .as_deref()
+            .ok_or_else(|| {
+                DownloadRunError::Failed(AppError::new(
+                    "invalid_download_settings",
+                    "Overlay Download staging is not configured for this task.",
+                ))
+            })?;
+        let expected = overlay_staging_directory(&request.library_root, &request.task_id)
+            .map_err(DownloadRunError::Failed)?;
+        if configured_staging != expected {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                "Overlay Download staging does not match the application-managed location.",
+            )));
+        }
+
+        let canonical_library = fs::canonicalize(&request.library_root).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "library_unavailable",
+                format!("Cannot resolve the Library Root for Overlay Download: {error}"),
+            ))
+        })?;
+        let library_parent = canonical_library.parent().ok_or_else(|| {
+            DownloadRunError::Failed(AppError::new(
+                "invalid_download_settings",
+                "The Library Root must have a parent directory for Overlay Download staging.",
+            ))
+        })?;
+        let staging_root = library_parent.join(OVERLAY_STAGING_ROOT_NAME);
+        match fs::symlink_metadata(&staging_root) {
+            Ok(metadata) if is_plain_directory(&metadata) => {}
+            Ok(_) => {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "overlay_staging_unavailable",
+                    format!(
+                        "The Overlay Download staging path {} is not a directory.",
+                        staging_root.display()
+                    ),
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::create_dir(&staging_root) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let metadata = fs::symlink_metadata(&staging_root).map_err(|error| {
+                            DownloadRunError::Failed(AppError::new(
+                                "overlay_staging_unavailable",
+                                format!(
+                                    "Cannot inspect the concurrently created Overlay Download staging root {}: {error}",
+                                    staging_root.display()
+                                ),
+                            ))
+                        })?;
+                        if !is_plain_directory(&metadata) {
+                            return Err(DownloadRunError::Failed(AppError::new(
+                                "overlay_staging_unavailable",
+                                format!(
+                                    "The Overlay Download staging path {} is not a directory.",
+                                    staging_root.display()
+                                ),
+                            )));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(DownloadRunError::Failed(AppError::new(
+                            "overlay_staging_unavailable",
+                            format!(
+                                "Cannot create the Overlay Download staging root {}: {error}",
+                                staging_root.display()
+                            ),
+                        )));
+                    }
+                }
+            }
+            Err(error) => {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "overlay_staging_unavailable",
+                    format!(
+                        "Cannot inspect the Overlay Download staging root {}: {error}",
+                        staging_root.display()
+                    ),
+                )));
+            }
+        }
+        let canonical_staging_root = fs::canonicalize(&staging_root).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                format!(
+                    "Cannot resolve the Overlay Download staging root {}: {error}",
+                    staging_root.display()
+                ),
+            ))
+        })?;
+        if !canonical_staging_root.starts_with(library_parent)
+            || canonical_staging_root.starts_with(&canonical_library)
+        {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                "Overlay Download staging must stay outside the Library Root.",
+            )));
+        }
+
+        let task_staging = canonical_staging_root.join(&request.task_id);
+        remove_overlay_path(&task_staging).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                format!(
+                    "Cannot reset Overlay Download staging {}: {error}",
+                    task_staging.display()
+                ),
+            ))
+        })?;
+        fs::create_dir(&task_staging).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                format!(
+                    "Cannot create Overlay Download staging {}: {error}",
+                    task_staging.display()
+                ),
+            ))
+        })?;
+        let canonical_task_staging = fs::canonicalize(&task_staging).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                format!(
+                    "Cannot resolve Overlay Download staging {}: {error}",
+                    task_staging.display()
+                ),
+            ))
+        })?;
+        if !canonical_task_staging.starts_with(&canonical_staging_root)
+            || canonical_task_staging.starts_with(&canonical_library)
+        {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "overlay_staging_unavailable",
+                "Overlay Download staging escaped the application-managed area.",
+            )));
+        }
+
+        let library_volume = crate::application::platform_volume_key(&canonical_library)
+            .map_err(DownloadRunError::Failed)?;
+        let staging_volume = crate::application::platform_volume_key(&canonical_task_staging)
+            .map_err(DownloadRunError::Failed)?;
+        if !library_volume.eq_ignore_ascii_case(&staging_volume) {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "different_volumes",
+                "Overlay Download staging must be on the same volume as the Library Root.",
+            )));
+        }
+        Ok(canonical_task_staging)
+    })();
+    if result.is_err() {
+        let _ = cleanup_overlay_staging(request);
     }
     result
 }

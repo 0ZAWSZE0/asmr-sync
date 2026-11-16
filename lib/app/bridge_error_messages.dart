@@ -66,6 +66,9 @@ const Map<String, String> _bridgeErrorMessages = {
   'log_write_failed': '无法写入本地日志，请检查程序目录权限和磁盘空间。',
   'login_required': '登录已失效，请重新登录。',
   'no_audio_format_available': '该作品没有 MP3、WAV 或 FLAC 音频可选。',
+  'overlay_staging_cleanup_failed': 'Overlay 暂存清理失败；媒体库未写入临时文件，下次启动会重试清理。',
+  'overlay_staging_unavailable':
+      '无法创建 Library Root 外的同卷 Overlay 暂存，请检查父目录权限和卷一致性。',
   'overlay_parent_not_directory': '目标文件的父路径不是目录，无法安全覆盖。',
   'overlay_replace_failed': '无法安全替换目标文件，未替换的文件保持不变。',
   'overlay_target_not_file': '目标同名位置不是普通文件，无法安全覆盖。',
@@ -248,6 +251,9 @@ String downloadFailureMessage(String? code, String rawMessage) {
     'overlay_parent_not_directory' ||
     'overlay_target_not_file' =>
       '无法安全替换目标文件，任务已停止；尚未替换的文件保持不变。请检查目标文件是否被占用或路径冲突。',
+    'overlay_staging_cleanup_failed' => 'Overlay 暂存清理失败；媒体库未写入临时文件，下次启动会重试清理。',
+    'overlay_staging_unavailable' =>
+      '无法创建 Library Root 外的同卷 Overlay 暂存，请检查父目录权限和卷一致性。',
     'work_root_commit_failed' => '无法原子提交 Work Root，请检查目标目录是否被占用。',
     'download_worker_unavailable' ||
     'internal_download_error' => '下载工作线程失败，请重启应用后重试。',

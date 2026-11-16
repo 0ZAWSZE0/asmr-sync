@@ -17,6 +17,20 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pendingCandidateCount = state.automaticCandidateQueue
+        .where((item) => item.status == AutomaticCandidateQueueStatus.pending)
+        .length;
+    final activeCandidateCount = state.automaticCandidateQueue
+        .where(
+          (item) =>
+              item.status == AutomaticCandidateQueueStatus.active ||
+              item.status == AutomaticCandidateQueueStatus.finalizing,
+        )
+        .length;
+    final historicalCandidateCount =
+        state.automaticCandidateQueue.length -
+        pendingCandidateCount -
+        activeCandidateCount;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -107,14 +121,18 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                   const SizedBox(height: 20),
                 ],
                 _SectionTitle(
-                  title: '待处理候选',
+                  title: '候选队列',
                   count: state.automaticCandidateQueue.length,
-                  description: '队列顺序保持稳定；自动任务只创建新的 Work Root，不执行 Overlay。',
+                  description:
+                      '待处理 $pendingCandidateCount · 活动中 $activeCandidateCount · '
+                      '历史/终态 $historicalCandidateCount。自动任务只创建新的 Work Root，不执行 Overlay。',
                 ),
                 const SizedBox(height: 10),
                 if (state.automaticCandidateQueue.isEmpty)
                   const _EmptyState(message: '当前没有待处理候选。点击“刷新自动候选”开始规划。')
-                else
+                else ...[
+                  if (pendingCandidateCount == 0)
+                    const _EmptyState(message: '当前没有待处理候选；下方保留运行中或历史/终态记录。'),
                   for (final item in state.automaticCandidateQueue) ...[
                     _PendingCandidateCard(
                       item: item,
@@ -128,6 +146,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                   ],
+                ],
                 const SizedBox(height: 20),
                 _SectionTitle(
                   title: '已跳过',
@@ -253,7 +272,7 @@ class _PendingCandidateCard extends StatelessWidget {
                           ),
                           Chip(
                             label: Text(
-                              automaticCandidateQueueStatusLabel(item.status),
+                              automaticCandidateQueueDisplayLabel(item.status),
                             ),
                             visualDensity: VisualDensity.compact,
                             labelStyle: TextStyle(

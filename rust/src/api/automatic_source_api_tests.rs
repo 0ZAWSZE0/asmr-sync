@@ -646,6 +646,69 @@ impl crate::automatic_source::AutomaticSourceService for StaticAutomaticSourceSe
     }
 }
 
+struct CrossSourceDeduplicationService {
+    popular_included: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::automatic_source::AutomaticSourceService for CrossSourceDeduplicationService {
+    async fn scan_popular(
+        &self,
+        _config: &AutomaticSourceConfigView,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        let mut candidate = static_candidate(1700001, "RJ01700001", "Popular occurrence");
+        candidate.included = self.popular_included;
+        candidate.filter_reasons = if self.popular_included {
+            Vec::new()
+        } else {
+            vec![super::CandidateFilterReasonView {
+                kind: super::CandidateFilterKind::Subtitle,
+                message: "热门来源未通过字幕筛选。".to_owned(),
+            }]
+        };
+        Ok(vec![candidate])
+    }
+
+    async fn scan_recommended(
+        &self,
+        _config: &AutomaticSourceConfigView,
+        _credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        unreachable!("recommendation source is disabled in this test")
+    }
+
+    async fn scan_playlist(
+        &self,
+        _config: &super::PlaylistSourceConfigView,
+        _credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        unreachable!("playlist source is not configured in this test")
+    }
+
+    async fn scan_saved_search(
+        &self,
+        _rule: &super::SavedSearchRuleView,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        Ok(vec![static_candidate(
+            1700001,
+            "RJ01700001",
+            "Saved search occurrence",
+        )])
+    }
+}
+
 fn static_candidate(
     internal_work_id: i64,
     work_id: &str,
@@ -675,6 +738,119 @@ fn static_candidate(
         included: true,
         filter_reasons: vec![],
     }
+}
+
+#[tokio::test]
+async fn filtered_source_occurrence_does_not_consume_cross_source_deduplication() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(StaticCatalog),
+        Arc::new(CrossSourceDeduplicationService {
+            popular_included: false,
+        }),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(popular_config())
+        .expect("popular source should save");
+    api.create_saved_search_rule(super::SavedSearchRuleInputView {
+        name: "跨来源去重".to_owned(),
+        enabled: true,
+        keywords: vec!["fixture".to_owned()],
+        top_n: 20,
+        page_start: 1,
+        page_end: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    })
+    .expect("saved search should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should evaluate both sources");
+
+    assert_eq!(preview.candidates.len(), 1);
+    assert_eq!(preview.candidates[0].work_id, "RJ01700001");
+    assert_eq!(
+        preview.candidates[0].source,
+        AutomaticSourceKind::SavedSearch,
+        "a filtered occurrence must not consume the Work ID before a later source accepts it"
+    );
+    let filtered = preview
+        .skipped
+        .iter()
+        .find(|skip| skip.candidate.source == AutomaticSourceKind::Popular)
+        .expect("filtered popular occurrence should remain observable");
+    assert_eq!(filtered.kind, super::AutomaticCandidateSkipKind::Filtered);
+}
+
+#[tokio::test]
+async fn accepted_cross_source_duplicate_keeps_only_the_first_source() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(StaticCatalog),
+        Arc::new(CrossSourceDeduplicationService {
+            popular_included: true,
+        }),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(popular_config())
+        .expect("popular source should save");
+    api.create_saved_search_rule(super::SavedSearchRuleInputView {
+        name: "跨来源去重".to_owned(),
+        enabled: true,
+        keywords: vec!["fixture".to_owned()],
+        top_n: 20,
+        page_start: 1,
+        page_end: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    })
+    .expect("saved search should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should evaluate both sources");
+
+    assert_eq!(preview.candidates.len(), 1);
+    assert_eq!(
+        preview.candidates[0].source,
+        AutomaticSourceKind::Popular,
+        "the first accepted source should own the deduplicated candidate"
+    );
+    let duplicate = preview
+        .skipped
+        .iter()
+        .find(|skip| skip.candidate.source == AutomaticSourceKind::SavedSearch)
+        .expect("later accepted occurrence should be reported as duplicate");
+    assert_eq!(duplicate.kind, super::AutomaticCandidateSkipKind::Duplicate);
 }
 
 struct StaticCatalog;
