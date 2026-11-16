@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1219719465;
+  int get rustContentHash => 1233825467;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,6 +79,11 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<List<ExclusionRuleView>> crateApiApplicationApiAddExclusionRule({
+    required ApplicationApi that,
+    required ExclusionRuleInput rule,
+  });
+
   Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
     required ApplicationApi that,
     required String taskId,
@@ -89,12 +94,21 @@ abstract class RustLibApi extends BaseApi {
     required String taskId,
   });
 
+  Future<List<ExclusionRuleView>> crateApiApplicationApiDeleteExclusionRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+  });
+
   Future<DownloadTaskView?> crateApiApplicationApiDownloadTask({
     required ApplicationApi that,
     required String taskId,
   });
 
   Future<List<DownloadTaskView>> crateApiApplicationApiDownloadTasks({
+    required ApplicationApi that,
+  });
+
+  Future<List<ExclusionRuleView>> crateApiApplicationApiExclusionRules({
     required ApplicationApi that,
   });
 
@@ -123,10 +137,24 @@ abstract class RustLibApi extends BaseApi {
     required WorkDetail work,
   });
 
+  Future<DownloadSelectionPlan>
+  crateApiApplicationApiPlanAudioPriorityDownloadWithSupplementalRules({
+    required ApplicationApi that,
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  });
+
   Future<DownloadSelectionPlan> crateApiApplicationApiPlanManualDownload({
     required ApplicationApi that,
     required WorkDetail work,
     required List<String> selectedPaths,
+  });
+
+  Future<ManualSelectionPlanView>
+  crateApiApplicationApiPlanManualDownloadDefaults({
+    required ApplicationApi that,
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
   });
 
   Future<WorkDetail> crateApiApplicationApiResolveWork({
@@ -178,6 +206,12 @@ abstract class RustLibApi extends BaseApi {
   Future<Stream<DownloadTaskView>>
   crateApiApplicationApiSubscribeDownloadTasks({required ApplicationApi that});
 
+  Future<List<ExclusionRuleView>> crateApiApplicationApiUpdateExclusionRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required ExclusionRuleInput rule,
+  });
+
   Future<DownloadSettingsView> crateApiDownloadSettingsViewDefault();
 
   RustArcIncrementStrongCountFnType
@@ -199,6 +233,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<List<ExclusionRuleView>> crateApiApplicationApiAddExclusionRule({
+    required ApplicationApi that,
+    required ExclusionRuleInput rule,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_exclusion_rule_input(rule, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_exclusion_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiAddExclusionRuleConstMeta,
+        argValues: [that, rule],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiAddExclusionRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_add_exclusion_rule",
+        argNames: ["that", "rule"],
+      );
+
+  @override
   Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
     required ApplicationApi that,
     required String taskId,
@@ -215,7 +287,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 2,
             port: port_,
           );
         },
@@ -253,7 +325,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -275,6 +347,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<ExclusionRuleView>> crateApiApplicationApiDeleteExclusionRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_exclusion_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiDeleteExclusionRuleConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiDeleteExclusionRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_delete_exclusion_rule",
+        argNames: ["that", "id"],
+      );
+
+  @override
   Future<DownloadTaskView?> crateApiApplicationApiDownloadTask({
     required ApplicationApi that,
     required String taskId,
@@ -291,7 +401,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 5,
             port: port_,
           );
         },
@@ -327,7 +437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 6,
             port: port_,
           );
         },
@@ -349,6 +459,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<ExclusionRuleView>> crateApiApplicationApiExclusionRules({
+    required ApplicationApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_exclusion_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiExclusionRulesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiExclusionRulesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_exclusion_rules",
+        argNames: ["that"],
+      );
+
+  @override
   Future<ApplicationApi> crateApiApplicationApiInitialize({
     required String programDirectory,
   }) {
@@ -360,7 +506,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 8,
             port: port_,
           );
         },
@@ -401,7 +547,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 9,
             port: port_,
           );
         },
@@ -437,7 +583,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 10,
             port: port_,
           );
         },
@@ -475,7 +621,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 11,
             port: port_,
           );
         },
@@ -514,7 +660,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 12,
             port: port_,
           );
         },
@@ -536,6 +682,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<DownloadSelectionPlan>
+  crateApiApplicationApiPlanAudioPriorityDownloadWithSupplementalRules({
+    required ApplicationApi that,
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_work_detail(work, serializer);
+          sse_encode_list_exclusion_rule_input(supplementalRules, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_selection_plan,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta:
+            kCrateApiApplicationApiPlanAudioPriorityDownloadWithSupplementalRulesConstMeta,
+        argValues: [that, work, supplementalRules],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiApplicationApiPlanAudioPriorityDownloadWithSupplementalRulesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_plan_audio_priority_download_with_supplemental_rules",
+        argNames: ["that", "work", "supplementalRules"],
+      );
+
+  @override
   Future<DownloadSelectionPlan> crateApiApplicationApiPlanManualDownload({
     required ApplicationApi that,
     required WorkDetail work,
@@ -554,7 +743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 14,
             port: port_,
           );
         },
@@ -576,6 +765,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ManualSelectionPlanView>
+  crateApiApplicationApiPlanManualDownloadDefaults({
+    required ApplicationApi that,
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_work_detail(work, serializer);
+          sse_encode_list_exclusion_rule_input(supplementalRules, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_manual_selection_plan_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiPlanManualDownloadDefaultsConstMeta,
+        argValues: [that, work, supplementalRules],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiApplicationApiPlanManualDownloadDefaultsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_plan_manual_download_defaults",
+        argNames: ["that", "work", "supplementalRules"],
+      );
+
+  @override
   Future<WorkDetail> crateApiApplicationApiResolveWork({
     required ApplicationApi that,
     required String input,
@@ -592,7 +823,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 16,
             port: port_,
           );
         },
@@ -630,7 +861,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 17,
             port: port_,
           );
         },
@@ -668,7 +899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 18,
             port: port_,
           );
         },
@@ -706,7 +937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 19,
             port: port_,
           );
         },
@@ -746,7 +977,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 20,
             port: port_,
           );
         },
@@ -784,7 +1015,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 21,
             port: port_,
           );
         },
@@ -820,7 +1051,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 22,
             port: port_,
           );
         },
@@ -858,7 +1089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 23,
             port: port_,
           );
         },
@@ -898,7 +1129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 24,
             port: port_,
           );
         },
@@ -938,7 +1169,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 25,
             port: port_,
           );
         },
@@ -961,6 +1192,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<ExclusionRuleView>> crateApiApplicationApiUpdateExclusionRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required ExclusionRuleInput rule,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(id, serializer);
+          sse_encode_box_autoadd_exclusion_rule_input(rule, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_exclusion_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiUpdateExclusionRuleConstMeta,
+        argValues: [that, id, rule],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiUpdateExclusionRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_update_exclusion_rule",
+        argNames: ["that", "id", "rule"],
+      );
+
+  @override
   Future<DownloadSettingsView> crateApiDownloadSettingsViewDefault() {
     return handler.executeNormal(
       NormalTask(
@@ -969,7 +1240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1111,6 +1382,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExclusionRuleInput dco_decode_box_autoadd_exclusion_rule_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_exclusion_rule_input(raw);
+  }
+
+  @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_work_detail(raw);
@@ -1177,6 +1454,61 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExcludedFileView dco_decode_excluded_file_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExcludedFileView(
+      path: dco_decode_String(arr[0]),
+      matchedRules: dco_decode_list_exclusion_rule_match(arr[1]),
+    );
+  }
+
+  @protected
+  ExclusionRuleInput dco_decode_exclusion_rule_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExclusionRuleInput(
+      kind: dco_decode_exclusion_rule_kind(arr[0]),
+      value: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ExclusionRuleKind dco_decode_exclusion_rule_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ExclusionRuleKind.values[raw as int];
+  }
+
+  @protected
+  ExclusionRuleMatch dco_decode_exclusion_rule_match(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExclusionRuleMatch(
+      kind: dco_decode_exclusion_rule_kind(arr[0]),
+      value: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ExclusionRuleView dco_decode_exclusion_rule_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ExclusionRuleView(
+      id: dco_decode_i_64(arr[0]),
+      kind: dco_decode_exclusion_rule_kind(arr[1]),
+      value: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -1201,6 +1533,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ExcludedFileView> dco_decode_list_excluded_file_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_excluded_file_view).toList();
+  }
+
+  @protected
+  List<ExclusionRuleInput> dco_decode_list_exclusion_rule_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_exclusion_rule_input).toList();
+  }
+
+  @protected
+  List<ExclusionRuleMatch> dco_decode_list_exclusion_rule_match(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_exclusion_rule_match).toList();
+  }
+
+  @protected
+  List<ExclusionRuleView> dco_decode_list_exclusion_rule_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_exclusion_rule_view).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -1216,6 +1572,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<WorkSummary> dco_decode_list_work_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_work_summary).toList();
+  }
+
+  @protected
+  ManualSelectionPlanView dco_decode_manual_selection_plan_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ManualSelectionPlanView(
+      selectedPaths: dco_decode_list_String(arr[0]),
+      selectedCount: dco_decode_i_32(arr[1]),
+      selectedSizeBytes: dco_decode_i_64(arr[2]),
+      excludedFiles: dco_decode_list_excluded_file_view(arr[3]),
+    );
   }
 
   @protected
@@ -1431,6 +1801,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExclusionRuleInput sse_decode_box_autoadd_exclusion_rule_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_exclusion_rule_input(deserializer));
+  }
+
+  @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_work_detail(deserializer));
@@ -1519,6 +1897,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ExcludedFileView sse_decode_excluded_file_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_matchedRules = sse_decode_list_exclusion_rule_match(deserializer);
+    return ExcludedFileView(path: var_path, matchedRules: var_matchedRules);
+  }
+
+  @protected
+  ExclusionRuleInput sse_decode_exclusion_rule_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_exclusion_rule_kind(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    return ExclusionRuleInput(kind: var_kind, value: var_value);
+  }
+
+  @protected
+  ExclusionRuleKind sse_decode_exclusion_rule_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ExclusionRuleKind.values[inner];
+  }
+
+  @protected
+  ExclusionRuleMatch sse_decode_exclusion_rule_match(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_exclusion_rule_kind(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    return ExclusionRuleMatch(kind: var_kind, value: var_value);
+  }
+
+  @protected
+  ExclusionRuleView sse_decode_exclusion_rule_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_kind = sse_decode_exclusion_rule_kind(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    return ExclusionRuleView(id: var_id, kind: var_kind, value: var_value);
+  }
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
@@ -1557,6 +1983,62 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ExcludedFileView> sse_decode_list_excluded_file_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ExcludedFileView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_excluded_file_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ExclusionRuleInput> sse_decode_list_exclusion_rule_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ExclusionRuleInput>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_exclusion_rule_input(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ExclusionRuleMatch> sse_decode_list_exclusion_rule_match(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ExclusionRuleMatch>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_exclusion_rule_match(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ExclusionRuleView> sse_decode_list_exclusion_rule_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ExclusionRuleView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_exclusion_rule_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -1587,6 +2069,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_work_summary(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  ManualSelectionPlanView sse_decode_manual_selection_plan_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_selectedPaths = sse_decode_list_String(deserializer);
+    var var_selectedCount = sse_decode_i_32(deserializer);
+    var var_selectedSizeBytes = sse_decode_i_64(deserializer);
+    var var_excludedFiles = sse_decode_list_excluded_file_view(deserializer);
+    return ManualSelectionPlanView(
+      selectedPaths: var_selectedPaths,
+      selectedCount: var_selectedCount,
+      selectedSizeBytes: var_selectedSizeBytes,
+      excludedFiles: var_excludedFiles,
+    );
   }
 
   @protected
@@ -1828,6 +2327,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_exclusion_rule_input(
+    ExclusionRuleInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_exclusion_rule_input(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_work_detail(
     WorkDetail self,
     SseSerializer serializer,
@@ -1894,6 +2402,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_excluded_file_view(
+    ExcludedFileView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_list_exclusion_rule_match(self.matchedRules, serializer);
+  }
+
+  @protected
+  void sse_encode_exclusion_rule_input(
+    ExclusionRuleInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_exclusion_rule_kind(self.kind, serializer);
+    sse_encode_String(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_exclusion_rule_kind(
+    ExclusionRuleKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_exclusion_rule_match(
+    ExclusionRuleMatch self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_exclusion_rule_kind(self.kind, serializer);
+    sse_encode_String(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_exclusion_rule_view(
+    ExclusionRuleView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_exclusion_rule_kind(self.kind, serializer);
+    sse_encode_String(self.value, serializer);
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
@@ -1923,6 +2481,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_download_task_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_excluded_file_view(
+    List<ExcludedFileView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_excluded_file_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_exclusion_rule_input(
+    List<ExclusionRuleInput> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_exclusion_rule_input(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_exclusion_rule_match(
+    List<ExclusionRuleMatch> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_exclusion_rule_match(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_exclusion_rule_view(
+    List<ExclusionRuleView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_exclusion_rule_view(item, serializer);
     }
   }
 
@@ -1958,6 +2564,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_work_summary(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_manual_selection_plan_view(
+    ManualSelectionPlanView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.selectedPaths, serializer);
+    sse_encode_i_32(self.selectedCount, serializer);
+    sse_encode_i_64(self.selectedSizeBytes, serializer);
+    sse_encode_list_excluded_file_view(self.excludedFiles, serializer);
   }
 
   @protected
@@ -2065,6 +2683,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
         RustLib.instance.api.rust_arc_decrement_strong_count_ApplicationApiPtr,
   );
 
+  Future<List<ExclusionRuleView>> addExclusionRule({
+    required ExclusionRuleInput rule,
+  }) => RustLib.instance.api.crateApiApplicationApiAddExclusionRule(
+    that: this,
+    rule: rule,
+  );
+
   Future<DownloadTaskView> cancelDownload({required String taskId}) => RustLib
       .instance
       .api
@@ -2076,6 +2701,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
         taskId: taskId,
       );
 
+  Future<List<ExclusionRuleView>> deleteExclusionRule({
+    required PlatformInt64 id,
+  }) => RustLib.instance.api.crateApiApplicationApiDeleteExclusionRule(
+    that: this,
+    id: id,
+  );
+
   Future<DownloadTaskView?> downloadTask({required String taskId}) => RustLib
       .instance
       .api
@@ -2083,6 +2715,9 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
 
   Future<List<DownloadTaskView>> downloadTasks() =>
       RustLib.instance.api.crateApiApplicationApiDownloadTasks(that: this);
+
+  Future<List<ExclusionRuleView>> exclusionRules() =>
+      RustLib.instance.api.crateApiApplicationApiExclusionRules(that: this);
 
   Future<AccountView> login({required String name, required String password}) =>
       RustLib.instance.api.crateApiApplicationApiLogin(
@@ -2106,6 +2741,16 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     work: work,
   );
 
+  Future<DownloadSelectionPlan> planAudioPriorityDownloadWithSupplementalRules({
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  }) => RustLib.instance.api
+      .crateApiApplicationApiPlanAudioPriorityDownloadWithSupplementalRules(
+        that: this,
+        work: work,
+        supplementalRules: supplementalRules,
+      );
+
   Future<DownloadSelectionPlan> planManualDownload({
     required WorkDetail work,
     required List<String> selectedPaths,
@@ -2113,6 +2758,15 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     that: this,
     work: work,
     selectedPaths: selectedPaths,
+  );
+
+  Future<ManualSelectionPlanView> planManualDownloadDefaults({
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  }) => RustLib.instance.api.crateApiApplicationApiPlanManualDownloadDefaults(
+    that: this,
+    work: work,
+    supplementalRules: supplementalRules,
   );
 
   Future<WorkDetail> resolveWork({required String input}) => RustLib
@@ -2173,4 +2827,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
       .instance
       .api
       .crateApiApplicationApiSubscribeDownloadTasks(that: this);
+
+  Future<List<ExclusionRuleView>> updateExclusionRule({
+    required PlatformInt64 id,
+    required ExclusionRuleInput rule,
+  }) => RustLib.instance.api.crateApiApplicationApiUpdateExclusionRule(
+    that: this,
+    id: id,
+    rule: rule,
+  );
 }

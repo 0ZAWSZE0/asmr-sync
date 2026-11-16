@@ -330,6 +330,44 @@ void main() {
     },
   );
 
+  testWidgets(
+    'manual picker keeps excluded files visible with matching-rule markers',
+    (tester) async {
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          selectedPaths: {'01_本編/01_耳舐め.mp3', '特典.txt'},
+          selectionReady: true,
+          selectedFileCount: 2,
+          selectedSizeBytes: 175237780,
+          excludedFileRules: {
+            '特典.txt': [
+              ExclusionRuleMatchView(
+                kind: ExclusionRuleKind.fileExtension,
+                value: 'txt',
+              ),
+            ],
+          },
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.text('特典.txt'), findsOneWidget);
+      expect(
+        find.byKey(const Key('excludedFileIndicator-特典.txt')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('临时覆盖'), findsOneWidget);
+      expect(find.textContaining('命中规则：.txt'), findsOneWidget);
+    },
+  );
+
   testWidgets('work detail offers a whole-work download action', (
     tester,
   ) async {

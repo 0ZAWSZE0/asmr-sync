@@ -7,13 +7,16 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
 use crate::api::{
-    AccountView, AppError, AppSnapshot, DownloadSettingsView, DownloadTaskView, SettingsView,
-    WorkDetail, WorkSummary,
+    AccountView, AppError, AppSnapshot, DownloadSettingsView, DownloadTaskView, ExclusionRuleInput,
+    ExclusionRuleKind, ExclusionRuleView, SettingsView, WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
 use crate::download::DownloadManager;
+use crate::exclusion::{
+    append_supplemental_rules, normalize_exclusion_rule, normalized_rule_from_view,
+};
 use crate::frb_generated::StreamSink;
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
@@ -118,6 +121,87 @@ impl ApplicationCore {
                 .clone(),
             account: self.account.view(),
         }
+    }
+
+    pub(crate) fn exclusion_rules(&self) -> Result<Vec<ExclusionRuleView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        load_exclusion_rules(&connection)
+    }
+
+    pub(crate) fn add_exclusion_rule(
+        &self,
+        rule: ExclusionRuleInput,
+    ) -> Result<Vec<ExclusionRuleView>, AppError> {
+        let rule = normalize_exclusion_rule(&rule)?;
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute(
+                "INSERT INTO exclusion_rules (rule_kind, value) VALUES (?1, ?2)",
+                [rule_kind_storage(rule.kind), rule.value.as_str()],
+            )
+            .map_err(exclusion_rule_storage_error)?;
+        load_exclusion_rules(&connection)
+    }
+
+    pub(crate) fn update_exclusion_rule(
+        &self,
+        id: i64,
+        rule: ExclusionRuleInput,
+    ) -> Result<Vec<ExclusionRuleView>, AppError> {
+        let rule = normalize_exclusion_rule(&rule)?;
+        let connection = open_database(&self.database_path)?;
+        let updated = connection
+            .execute(
+                "UPDATE exclusion_rules SET rule_kind = ?1, value = ?2 WHERE id = ?3",
+                rusqlite::params![rule_kind_storage(rule.kind), rule.value, id],
+            )
+            .map_err(exclusion_rule_storage_error)?;
+        if updated == 0 {
+            return Err(AppError::new(
+                "exclusion_rule_not_found",
+                "The exclusion rule no longer exists.",
+            ));
+        }
+        load_exclusion_rules(&connection)
+    }
+
+    pub(crate) fn delete_exclusion_rule(
+        &self,
+        id: i64,
+    ) -> Result<Vec<ExclusionRuleView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute("DELETE FROM exclusion_rules WHERE id = ?1", [id])
+            .map_err(exclusion_rule_storage_error)?;
+        load_exclusion_rules(&connection)
+    }
+
+    pub(crate) fn plan_manual_download_defaults(
+        &self,
+        work: WorkDetail,
+        supplemental_rules: Vec<ExclusionRuleInput>,
+    ) -> Result<crate::api::ManualSelectionPlanView, AppError> {
+        let connection = open_database(&self.database_path)?;
+        let mut rules = load_exclusion_rules(&connection)?
+            .iter()
+            .map(normalized_rule_from_view)
+            .collect::<Vec<_>>();
+        append_supplemental_rules(&mut rules, supplemental_rules)?;
+        crate::download::plan_manual_selection_with_exclusions(&work, &rules)
+    }
+
+    pub(crate) fn plan_audio_priority_download(
+        &self,
+        work: WorkDetail,
+        supplemental_rules: Vec<ExclusionRuleInput>,
+    ) -> Result<crate::api::DownloadSelectionPlan, AppError> {
+        let connection = open_database(&self.database_path)?;
+        let mut rules = load_exclusion_rules(&connection)?
+            .iter()
+            .map(normalized_rule_from_view)
+            .collect::<Vec<_>>();
+        append_supplemental_rules(&mut rules, supplemental_rules)?;
+        crate::download::plan_audio_priority_selection_with_exclusions(&work, &rules)
     }
 
     pub(crate) fn login(&self, name: String, password: String) -> Result<AccountView, AppError> {
@@ -453,6 +537,12 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  task_id TEXT PRIMARY KEY NOT NULL,
                  payload TEXT NOT NULL,
                  updated_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS exclusion_rules (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 rule_kind TEXT NOT NULL CHECK (rule_kind IN ('extension', 'folder_prefix')),
+                 value TEXT NOT NULL,
+                 UNIQUE(rule_kind, value)
              );",
         )
         .map_err(|error| {
@@ -461,6 +551,56 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                 format!("Cannot initialize the application database: {error}"),
             )
         })
+}
+
+fn load_exclusion_rules(connection: &Connection) -> Result<Vec<ExclusionRuleView>, AppError> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id, rule_kind, value
+             FROM exclusion_rules
+             ORDER BY id ASC",
+        )
+        .map_err(exclusion_rule_storage_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            let kind: String = row.get(1)?;
+            Ok(ExclusionRuleView {
+                id: row.get(0)?,
+                kind: if kind == "extension" {
+                    ExclusionRuleKind::FileExtension
+                } else {
+                    ExclusionRuleKind::FolderPrefix
+                },
+                value: row.get(2)?,
+            })
+        })
+        .map_err(exclusion_rule_storage_error)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(exclusion_rule_storage_error)
+}
+
+fn rule_kind_storage(kind: ExclusionRuleKind) -> &'static str {
+    match kind {
+        ExclusionRuleKind::FileExtension => "extension",
+        ExclusionRuleKind::FolderPrefix => "folder_prefix",
+    }
+}
+
+fn exclusion_rule_storage_error(error: rusqlite::Error) -> AppError {
+    if matches!(
+        error,
+        rusqlite::Error::SqliteFailure(ref failure, _)
+            if failure.code == rusqlite::ErrorCode::ConstraintViolation
+    ) {
+        return AppError::new(
+            "duplicate_exclusion_rule",
+            "An equivalent exclusion rule already exists.",
+        );
+    }
+    AppError::new(
+        "database_unavailable",
+        format!("Cannot access exclusion rules: {error}"),
+    )
 }
 
 fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {

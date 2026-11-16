@@ -132,6 +132,103 @@ class FakeDownloadGateway implements DownloadGateway {
   Future<void> close() => _events.close();
 }
 
+class FakeExclusionGateway implements ExclusionGateway {
+  List<ExclusionRuleView> savedRules = const [];
+  ExclusionRuleKind? addedKind;
+  String? addedValue;
+  String? updatedId;
+  ExclusionRuleKind? updatedKind;
+  String? updatedValue;
+  String? deletedId;
+
+  @override
+  Future<List<ExclusionRuleView>> rules() async => savedRules;
+
+  @override
+  Future<List<ExclusionRuleView>> add(
+    ExclusionRuleKind kind,
+    String value,
+  ) async {
+    addedKind = kind;
+    addedValue = value;
+    savedRules = [
+      ...savedRules,
+      ExclusionRuleView(
+        id: '1',
+        kind: kind,
+        value: _normalizeRuleValue(kind, value),
+      ),
+    ];
+    return savedRules;
+  }
+
+  @override
+  Future<List<ExclusionRuleView>> update(
+    String id,
+    ExclusionRuleKind kind,
+    String value,
+  ) async {
+    updatedId = id;
+    updatedKind = kind;
+    updatedValue = value;
+    savedRules = [
+      for (final rule in savedRules)
+        if (rule.id == id)
+          ExclusionRuleView(
+            id: id,
+            kind: kind,
+            value: _normalizeRuleValue(kind, value),
+          )
+        else
+          rule,
+    ];
+    return savedRules;
+  }
+
+  @override
+  Future<List<ExclusionRuleView>> delete(String id) async {
+    deletedId = id;
+    savedRules = savedRules.where((rule) => rule.id != id).toList();
+    return savedRules;
+  }
+
+  @override
+  Future<ManualSelectionPlanView> planManualDefaults(
+    WorkDetailView work,
+  ) async {
+    final excluded = <ExcludedFileView>[];
+    final selected = <String>[];
+    var selectedSize = 0;
+    for (final entry in work.tree.where((entry) => !entry.isDirectory)) {
+      final matches = [
+        for (final rule in savedRules)
+          if (rule.kind == ExclusionRuleKind.fileExtension &&
+              entry.name.toLowerCase().endsWith('.${rule.value}'))
+            ExclusionRuleMatchView(kind: rule.kind, value: rule.value),
+      ];
+      if (matches.isEmpty) {
+        selected.add(entry.path);
+        selectedSize += entry.sizeBytes;
+      } else {
+        excluded.add(ExcludedFileView(path: entry.path, matchedRules: matches));
+      }
+    }
+    return ManualSelectionPlanView(
+      selectedPaths: selected,
+      selectedCount: selected.length,
+      selectedSizeBytes: selectedSize,
+      excludedFiles: excluded,
+    );
+  }
+}
+
+String _normalizeRuleValue(ExclusionRuleKind kind, String value) {
+  final normalized = value.trim().toLowerCase();
+  return kind == ExclusionRuleKind.fileExtension
+      ? normalized.replaceFirst(RegExp(r'^\.+'), '')
+      : normalized.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
+}
+
 const selectedWork = WorkDetailView(
   workId: 'RJ01700554',
   title: 'Download fixture',
@@ -197,6 +294,204 @@ DownloadTaskView task({
 }
 
 void main() {
+  test('controller applies global exclusions to default manual selection and marks matched files', () {
+    final controller = RustAppController(
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+        exclusionRules: [
+          ExclusionRuleView(
+            id: '1',
+            kind: ExclusionRuleKind.folderPrefix,
+            value: 'disc',
+          ),
+          ExclusionRuleView(
+            id: '2',
+            kind: ExclusionRuleKind.fileExtension,
+            value: 'txt',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    expect(controller.state.selectedPaths, isEmpty);
+    expect(controller.state.selectedFileCount, 0);
+    expect(controller.state.selectedSizeBytes, 0);
+    expect(controller.state.excludedFileRules['disc/one.mp3'], [
+      const ExclusionRuleMatchView(
+        kind: ExclusionRuleKind.folderPrefix,
+        value: 'disc',
+      ),
+    ]);
+    expect(controller.state.excludedFileRules['notes.txt'], [
+      const ExclusionRuleMatchView(
+        kind: ExclusionRuleKind.fileExtension,
+        value: 'txt',
+      ),
+    ]);
+  });
+
+  test('controller saves an exclusion rule and refreshes the temporary picker defaults', () async {
+    final gateway = FakeExclusionGateway();
+    final controller = RustAppController(
+      exclusionGateway: gateway,
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.addExclusionRule(
+      kind: ExclusionRuleKind.fileExtension,
+      value: '.TXT',
+    );
+
+    expect(gateway.addedKind, ExclusionRuleKind.fileExtension);
+    expect(gateway.addedValue, '.TXT');
+    expect(controller.state.exclusionRules.single.value, 'txt');
+    expect(controller.state.selectedPaths, {'disc/one.mp3'});
+    expect(controller.state.excludedFileRules['notes.txt'], [
+      const ExclusionRuleMatchView(
+        kind: ExclusionRuleKind.fileExtension,
+        value: 'txt',
+      ),
+    ]);
+    expect(controller.state.rulesBusy, isFalse);
+  });
+
+  test('controller keeps an excluded file override temporary for the current manual task', () async {
+    final gateway = FakeDownloadGateway();
+    const rules = [
+      ExclusionRuleView(
+        id: '1',
+        kind: ExclusionRuleKind.fileExtension,
+        value: 'txt',
+      ),
+    ];
+    final controller = RustAppController(
+      downloadGateway: gateway,
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+        exclusionRules: rules,
+      ),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await gateway.close();
+    });
+
+    expect(controller.state.selectedPaths, {'disc/one.mp3'});
+    controller.setFileSelected('notes.txt', selected: true);
+
+    expect(controller.state.selectedPaths, {'disc/one.mp3', 'notes.txt'});
+    expect(controller.state.selectedFileCount, 2);
+    expect(controller.state.selectedSizeBytes, 16);
+    expect(controller.state.excludedFileRules, contains('notes.txt'));
+    expect(controller.state.exclusionRules, rules);
+
+    await controller.startSelectedWorkDownload();
+    expect(gateway.startedPaths, {'disc/one.mp3', 'notes.txt'});
+    expect(controller.state.exclusionRules, rules);
+    expect(controller.state.excludedFileRules, contains('notes.txt'));
+
+    controller.closeWorkDetail();
+    expect(controller.state.selectedWork, isNull);
+    expect(controller.state.selectedPaths, isEmpty);
+    expect(controller.state.exclusionRules, rules);
+  });
+
+  test(
+    'controller expires a manual exclusion override when the task ends',
+    () async {
+      final gateway = FakeDownloadGateway();
+      const rules = [
+        ExclusionRuleView(
+          id: '1',
+          kind: ExclusionRuleKind.fileExtension,
+          value: 'txt',
+        ),
+      ];
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+          exclusionRules: rules,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      controller.setFileSelected('notes.txt', selected: true);
+      expect(controller.state.selectedPaths, {'disc/one.mp3', 'notes.txt'});
+      await controller.startSelectedWorkDownload();
+      gateway.emit(
+        task(
+          taskId: 'task-1',
+          state: DownloadTaskState.completed,
+          completedFiles: 2,
+          transferredBytes: 16,
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(controller.state.selectedPaths, {'disc/one.mp3'});
+      expect(controller.state.excludedRulesFor('notes.txt'), isNotEmpty);
+      expect(controller.state.exclusionRules, rules);
+    },
+  );
+
+  test(
+    'controller edits and deletes saved exclusion rules through the gateway',
+    () async {
+      final gateway = FakeExclusionGateway()
+        ..savedRules = const [
+          ExclusionRuleView(
+            id: '7',
+            kind: ExclusionRuleKind.fileExtension,
+            value: 'txt',
+          ),
+        ];
+      final controller = RustAppController(
+        exclusionGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+          exclusionRules: [
+            ExclusionRuleView(
+              id: '7',
+              kind: ExclusionRuleKind.fileExtension,
+              value: 'txt',
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.updateExclusionRule(
+        id: '7',
+        kind: ExclusionRuleKind.folderPrefix,
+        value: r'DISC\',
+      );
+      expect(gateway.updatedId, '7');
+      expect(gateway.updatedKind, ExclusionRuleKind.folderPrefix);
+      expect(gateway.updatedValue, r'DISC\');
+      expect(controller.state.exclusionRules.single.value, 'disc');
+      expect(controller.state.selectedPaths, {'notes.txt'});
+
+      await controller.deleteExclusionRule('7');
+      expect(gateway.deletedId, '7');
+      expect(controller.state.exclusionRules, isEmpty);
+      expect(controller.state.excludedFileRules, isEmpty);
+      expect(controller.state.selectedPaths, {'disc/one.mp3', 'notes.txt'});
+    },
+  );
+
   test('controller defaults manual selection to all files and updates size immediately', () {
     final controller = RustAppController(
       initialState: const AppState(

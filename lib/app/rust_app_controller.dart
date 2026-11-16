@@ -30,28 +30,44 @@ abstract interface class DownloadGateway {
   Future<DownloadTaskView> cleanupStaging(String taskId);
 }
 
+abstract interface class ExclusionGateway {
+  Future<List<ExclusionRuleView>> rules();
+
+  Future<List<ExclusionRuleView>> add(ExclusionRuleKind kind, String value);
+
+  Future<List<ExclusionRuleView>> update(
+    String id,
+    ExclusionRuleKind kind,
+    String value,
+  );
+
+  Future<List<ExclusionRuleView>> delete(String id);
+
+  Future<ManualSelectionPlanView> planManualDefaults(WorkDetailView work);
+}
+
 class RustAppController extends AppController {
   RustAppController({
     DownloadGateway? downloadGateway,
+    ExclusionGateway? exclusionGateway,
     AppState initialState = const AppState(),
-  }) : this._(downloadGateway, initialState);
+  }) : this._(downloadGateway, exclusionGateway, initialState);
 
-  RustAppController._(this._downloadGateway, this._state) {
+  RustAppController._(
+    this._downloadGateway,
+    this._exclusionGateway,
+    this._state,
+  ) {
     final work = _state.selectedWork;
     if (work != null && !_state.selectionReady) {
-      _state = _selectionState(
-        work,
-        work.tree
-            .where((entry) => !entry.isDirectory)
-            .map((entry) => entry.path)
-            .toSet(),
-      );
+      _state = _defaultSelectionState(work);
     }
   }
 
   AppState _state;
   bridge.ApplicationApi? _application;
   DownloadGateway? _downloadGateway;
+  ExclusionGateway? _exclusionGateway;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
   bool _downloadEventsReady = false;
   DownloadTaskView? _latestDownloadTask;
@@ -72,8 +88,10 @@ class RustAppController extends AppController {
       );
       final snapshot = await application.snapshot();
       final tasks = await application.downloadTasks();
+      final exclusionRules = await application.exclusionRules();
       _application = application;
       _downloadGateway ??= RustDownloadGateway(application);
+      _exclusionGateway ??= RustExclusionGateway(application);
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -84,6 +102,9 @@ class RustAppController extends AppController {
       _setState(
         _applySnapshot(snapshot).copyWith(
           busy: false,
+          exclusionRules: exclusionRules
+              .map(_mapExclusionRule)
+              .toList(growable: false),
           clearMessages: true,
           clearDiscoveryError: true,
           downloadTask: restoredTask == null
@@ -102,6 +123,73 @@ class RustAppController extends AppController {
     } catch (error) {
       _setState(
         _state.copyWith(busy: false, startupError: '无法启动 ASMR Sync：$error'),
+      );
+    }
+  }
+
+  @override
+  Future<void> addExclusionRule({
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {
+    final gateway = _exclusionGateway ??= _application == null
+        ? null
+        : RustExclusionGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(rulesError: '应用尚未成功初始化，无法保存排除规则。'));
+      return;
+    }
+    _setState(_state.copyWith(rulesBusy: true, clearRulesError: true));
+    try {
+      final rules = await gateway.add(kind, value);
+      _applySavedExclusionRules(rules, notice: '排除规则已保存');
+    } catch (error) {
+      _setState(
+        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+      );
+    }
+  }
+
+  @override
+  Future<void> updateExclusionRule({
+    required String id,
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {
+    final gateway = _exclusionGateway ??= _application == null
+        ? null
+        : RustExclusionGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(rulesError: '应用尚未成功初始化，无法修改排除规则。'));
+      return;
+    }
+    _setState(_state.copyWith(rulesBusy: true, clearRulesError: true));
+    try {
+      final rules = await gateway.update(id, kind, value);
+      _applySavedExclusionRules(rules, notice: '排除规则已更新');
+    } catch (error) {
+      _setState(
+        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+      );
+    }
+  }
+
+  @override
+  Future<void> deleteExclusionRule(String id) async {
+    final gateway = _exclusionGateway ??= _application == null
+        ? null
+        : RustExclusionGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(rulesError: '应用尚未成功初始化，无法删除排除规则。'));
+      return;
+    }
+    _setState(_state.copyWith(rulesBusy: true, clearRulesError: true));
+    try {
+      final rules = await gateway.delete(id);
+      _applySavedExclusionRules(rules, notice: '排除规则已删除');
+    } catch (error) {
+      _setState(
+        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
       );
     }
   }
@@ -436,6 +524,60 @@ class RustAppController extends AppController {
     );
   }
 
+  AppState _defaultSelectionState(WorkDetailView work) {
+    final selectedPaths = <String>{};
+    final excludedFileRules = <String, List<ExclusionRuleMatchView>>{};
+    for (final entry in work.tree.where((entry) => !entry.isDirectory)) {
+      final matchedRules = _state.exclusionRules
+          .where((rule) => _exclusionRuleMatches(entry, rule))
+          .map(
+            (rule) =>
+                ExclusionRuleMatchView(kind: rule.kind, value: rule.value),
+          )
+          .toList(growable: false);
+      if (matchedRules.isEmpty) {
+        selectedPaths.add(entry.path);
+      } else {
+        excludedFileRules[_remotePathKey(entry.path)] = List.unmodifiable(
+          matchedRules,
+        );
+      }
+    }
+    return _selectionState(
+      work,
+      selectedPaths,
+    ).copyWith(excludedFileRules: Map.unmodifiable(excludedFileRules));
+  }
+
+  void _applySavedExclusionRules(
+    List<ExclusionRuleView> rules, {
+    required String notice,
+  }) {
+    _state = _state.copyWith(
+      exclusionRules: List.unmodifiable(rules),
+      rulesBusy: false,
+      notice: notice,
+      clearRulesError: true,
+    );
+    final work = _state.selectedWork;
+    if (work != null) {
+      _setState(_defaultSelectionState(work));
+    } else {
+      _setState(_state);
+    }
+  }
+
+  bool _exclusionRuleMatches(RemoteFileView entry, ExclusionRuleView rule) {
+    final normalizedValue = _remotePathKey(rule.value);
+    return switch (rule.kind) {
+      ExclusionRuleKind.fileExtension =>
+        _fileExtension(entry.name) == normalizedValue,
+      ExclusionRuleKind.folderPrefix => _remotePathKey(
+        entry.path,
+      ).startsWith('$normalizedValue/'),
+    };
+  }
+
   @override
   Future<void> useAudioPrioritySelection() async {
     final work = _state.selectedWork;
@@ -704,16 +846,26 @@ class RustAppController extends AppController {
         task.workId != selectedWorkId) {
       return;
     }
-    _setState(
-      _state.copyWith(
-        downloadStarting: false,
-        downloadTask: task,
-        downloadError: task.state == DownloadTaskState.failed
-            ? _downloadFailureMessage(task.errorCode, task.errorMessage ?? '')
-            : null,
-        clearDownloadError: task.state != DownloadTaskState.failed,
-      ),
+    _state = _state.copyWith(
+      downloadStarting: false,
+      downloadTask: task,
+      downloadError: task.state == DownloadTaskState.failed
+          ? _downloadFailureMessage(task.errorCode, task.errorMessage ?? '')
+          : null,
+      clearDownloadError: task.state != DownloadTaskState.failed,
     );
+    final work = _state.selectedWork;
+    final taskEnded = switch (task.state) {
+      DownloadTaskState.completed ||
+      DownloadTaskState.failed ||
+      DownloadTaskState.cancelled => true,
+      _ => false,
+    };
+    if (taskEnded && work != null) {
+      _setState(_defaultSelectionState(work));
+    } else {
+      _setState(_state);
+    }
   }
 
   @override
@@ -767,12 +919,12 @@ class RustAppController extends AppController {
     try {
       final work = await application.resolveWork(input: input);
       final detail = _detailView(work);
-      final allFiles = detail.tree
-          .where((entry) => !entry.isDirectory)
-          .map((entry) => entry.path)
-          .toSet();
+      final exclusionGateway = _exclusionGateway ??= RustExclusionGateway(
+        application,
+      );
+      final defaults = await exclusionGateway.planManualDefaults(detail);
       _setState(
-        _selectionState(detail, allFiles).copyWith(
+        _manualSelectionState(detail, defaults).copyWith(
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: clearResults ? const [] : _state.searchResults,
@@ -801,6 +953,23 @@ class RustAppController extends AppController {
         ),
       );
     }
+  }
+
+  AppState _manualSelectionState(
+    WorkDetailView work,
+    ManualSelectionPlanView plan,
+  ) {
+    return _state.copyWith(
+      selectedPaths: Set.unmodifiable(plan.selectedPaths),
+      selectionReady: true,
+      selectedFileCount: plan.selectedCount,
+      selectedSizeBytes: plan.selectedSizeBytes,
+      excludedFileRules: Map.unmodifiable({
+        for (final file in plan.excludedFiles)
+          _remotePathKey(file.path): List.unmodifiable(file.matchedRules),
+      }),
+      clearSelectionError: true,
+    );
   }
 
   AppState _applySnapshot(bridge.AppSnapshot snapshot) {
@@ -874,6 +1043,19 @@ class RustAppController extends AppController {
       _ => error.message,
     };
     return startup ? '无法启动 ASMR Sync：$message' : message;
+  }
+
+  String _rulesMessageFor(Object error) {
+    if (error is bridge.AppError) {
+      return switch (error.code) {
+        'invalid_exclusion_rule' => '规则值无效，请检查扩展名或 Work Root 内的相对文件夹路径。',
+        'duplicate_exclusion_rule' => '已存在等效的排除规则。',
+        'exclusion_rule_not_found' => '该排除规则已不存在，请刷新后重试。',
+        'database_unavailable' => '无法读写本地数据库中的排除规则。',
+        _ => '保存排除规则失败：${error.message}',
+      };
+    }
+    return '保存排除规则失败：$error';
   }
 
   String _discoveryMessageFor(bridge.AppError error) {
@@ -1021,30 +1203,130 @@ class RustDownloadGateway implements DownloadGateway {
     final task = await _application.cleanupDownloadStaging(taskId: taskId);
     return _mapDownloadTask(task);
   }
+}
 
-  bridge.WorkDetail _bridgeWork(WorkDetailView work) {
-    return bridge.WorkDetail(
-      workId: work.workId,
-      title: work.title,
-      circle: work.circle,
-      coverUrl: work.coverUrl,
-      hasSubtitle: work.hasSubtitle,
-      fileCount: work.fileCount,
-      totalSizeBytes: work.totalSizeBytes,
-      tree: work.tree
+bridge.WorkDetail _bridgeWork(WorkDetailView work) {
+  return bridge.WorkDetail(
+    workId: work.workId,
+    title: work.title,
+    circle: work.circle,
+    coverUrl: work.coverUrl,
+    hasSubtitle: work.hasSubtitle,
+    fileCount: work.fileCount,
+    totalSizeBytes: work.totalSizeBytes,
+    tree: work.tree
+        .map(
+          (entry) => bridge.RemoteFileEntry(
+            path: entry.path,
+            name: entry.name,
+            depth: entry.depth,
+            isDirectory: entry.isDirectory,
+            sizeBytes: entry.sizeBytes,
+            downloadUrl: entry.downloadUrl,
+          ),
+        )
+        .toList(growable: false),
+  );
+}
+
+class RustExclusionGateway implements ExclusionGateway {
+  RustExclusionGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<List<ExclusionRuleView>> rules() async {
+    final rules = await _application.exclusionRules();
+    return rules.map(_mapExclusionRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<ExclusionRuleView>> add(
+    ExclusionRuleKind kind,
+    String value,
+  ) async {
+    final rules = await _application.addExclusionRule(
+      rule: bridge.ExclusionRuleInput(
+        kind: _bridgeExclusionRuleKind(kind),
+        value: value,
+      ),
+    );
+    return rules.map(_mapExclusionRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<ExclusionRuleView>> update(
+    String id,
+    ExclusionRuleKind kind,
+    String value,
+  ) async {
+    final rules = await _application.updateExclusionRule(
+      id: int.parse(id),
+      rule: bridge.ExclusionRuleInput(
+        kind: _bridgeExclusionRuleKind(kind),
+        value: value,
+      ),
+    );
+    return rules.map(_mapExclusionRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<ExclusionRuleView>> delete(String id) async {
+    final rules = await _application.deleteExclusionRule(id: int.parse(id));
+    return rules.map(_mapExclusionRule).toList(growable: false);
+  }
+
+  @override
+  Future<ManualSelectionPlanView> planManualDefaults(
+    WorkDetailView work,
+  ) async {
+    final plan = await _application.planManualDownloadDefaults(
+      work: _bridgeWork(work),
+      supplementalRules: const [],
+    );
+    return ManualSelectionPlanView(
+      selectedPaths: plan.selectedPaths,
+      selectedCount: plan.selectedCount,
+      selectedSizeBytes: int.parse(plan.selectedSizeBytes.toString()),
+      excludedFiles: plan.excludedFiles
           .map(
-            (entry) => bridge.RemoteFileEntry(
-              path: entry.path,
-              name: entry.name,
-              depth: entry.depth,
-              isDirectory: entry.isDirectory,
-              sizeBytes: entry.sizeBytes,
-              downloadUrl: entry.downloadUrl,
+            (file) => ExcludedFileView(
+              path: file.path,
+              matchedRules: file.matchedRules
+                  .map(
+                    (rule) => ExclusionRuleMatchView(
+                      kind: _exclusionRuleKind(rule.kind),
+                      value: rule.value,
+                    ),
+                  )
+                  .toList(growable: false),
             ),
           )
           .toList(growable: false),
     );
   }
+}
+
+ExclusionRuleView _mapExclusionRule(bridge.ExclusionRuleView rule) {
+  return ExclusionRuleView(
+    id: rule.id.toString(),
+    kind: _exclusionRuleKind(rule.kind),
+    value: rule.value,
+  );
+}
+
+ExclusionRuleKind _exclusionRuleKind(bridge.ExclusionRuleKind kind) {
+  return switch (kind) {
+    bridge.ExclusionRuleKind.fileExtension => ExclusionRuleKind.fileExtension,
+    bridge.ExclusionRuleKind.folderPrefix => ExclusionRuleKind.folderPrefix,
+  };
+}
+
+bridge.ExclusionRuleKind _bridgeExclusionRuleKind(ExclusionRuleKind kind) {
+  return switch (kind) {
+    ExclusionRuleKind.fileExtension => bridge.ExclusionRuleKind.fileExtension,
+    ExclusionRuleKind.folderPrefix => bridge.ExclusionRuleKind.folderPrefix,
+  };
 }
 
 DownloadTaskView _mapDownloadTask(bridge.DownloadTaskView task) {

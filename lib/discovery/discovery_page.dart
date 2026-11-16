@@ -777,6 +777,12 @@ class _RemoteTreeRow extends StatelessWidget {
               ? true
               : null
         : _isPathSelected(selectedPaths, entry.path);
+    final exclusionMatches = entry.isDirectory
+        ? const <ExclusionRuleMatchView>[]
+        : state.excludedRulesFor(entry.path);
+    final isTemporaryOverride =
+        exclusionMatches.isNotEmpty && selectionValue == true;
+    final matchedRuleLabel = exclusionMatches.map(_formatRule).join('、');
     return Padding(
       padding: EdgeInsets.only(
         left: 14 + (entry.depth.clamp(0, 24) * 20),
@@ -827,13 +833,33 @@ class _RemoteTreeRow extends StatelessWidget {
             ),
             const SizedBox(width: 9),
             Expanded(
-              child: Tooltip(
-                message: entry.path,
-                child: Text(
-                  entry.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Tooltip(
+                    message: entry.path,
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (exclusionMatches.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      isTemporaryOverride
+                          ? '临时覆盖 · 命中规则：$matchedRuleLabel'
+                          : '已排除 · 命中规则：$matchedRuleLabel',
+                      key: Key('excludedFileIndicator-${entry.path}'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: isTemporaryOverride
+                            ? theme.colorScheme.tertiary
+                            : theme.colorScheme.error,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(width: 12),
@@ -846,6 +872,13 @@ class _RemoteTreeRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _formatRule(ExclusionRuleMatchView rule) {
+  return switch (rule.kind) {
+    ExclusionRuleKind.fileExtension => '.${rule.value}',
+    ExclusionRuleKind.folderPrefix => '${rule.value}/',
+  };
 }
 
 class _MetadataRow extends StatelessWidget {

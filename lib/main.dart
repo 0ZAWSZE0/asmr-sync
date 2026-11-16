@@ -141,6 +141,7 @@ class _AppHomeState extends State<_AppHome> {
           Expanded(
             child: switch (_selectedIndex) {
               1 => DiscoveryPage(controller: widget.controller, state: state),
+              3 => _RulesPage(controller: widget.controller, state: state),
               4 => _SettingsPage(controller: widget.controller, state: state),
               _ => const _PlannedPage(),
             },
@@ -194,6 +195,352 @@ class _StartupError extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RulesPage extends StatefulWidget {
+  const _RulesPage({required this.controller, required this.state});
+
+  final AppController controller;
+  final AppState state;
+
+  @override
+  State<_RulesPage> createState() => _RulesPageState();
+}
+
+class _RulesPageState extends State<_RulesPage> {
+  Future<void> _editRule([ExclusionRuleView? rule]) async {
+    final draft = await showDialog<_RuleDraft>(
+      context: context,
+      builder: (context) => _ExclusionRuleDialog(rule: rule),
+    );
+    if (draft == null || !mounted) {
+      return;
+    }
+    if (rule == null) {
+      await widget.controller.addExclusionRule(
+        kind: draft.kind,
+        value: draft.value,
+      );
+    } else {
+      await widget.controller.updateExclusionRule(
+        id: rule.id,
+        kind: draft.kind,
+        value: draft.value,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLowest,
+            border: Border(
+              bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('规则', style: theme.textTheme.headlineMedium),
+              const SizedBox(height: 4),
+              Text('管理适用于自动与手动下载的全局文件排除规则。', style: theme.textTheme.bodyMedium),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 980),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '全局排除规则',
+                                  style: theme.textTheme.titleLarge,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '扩展名按 Windows 大小写不敏感匹配；文件夹前缀只匹配 Work Root 内的相对路径。手动选择时可临时覆盖。',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          FilledButton.icon(
+                            key: const Key('addExclusionRuleButton'),
+                            onPressed: state.rulesBusy ? null : _editRule,
+                            icon: const Icon(Icons.add),
+                            label: const Text('新增规则'),
+                          ),
+                        ],
+                      ),
+                      if (state.rulesError != null) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          state.rulesError!,
+                          key: const Key('rulesError'),
+                          style: TextStyle(
+                            color: theme.colorScheme.error,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      if (state.exclusionRules.isEmpty)
+                        Container(
+                          key: const Key('emptyExclusionRules'),
+                          padding: const EdgeInsets.symmetric(vertical: 36),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '尚未配置排除规则，默认选择将包含所有文件。',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        )
+                      else
+                        Card(
+                          key: const Key('exclusionRulesList'),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
+                              for (
+                                var index = 0;
+                                index < state.exclusionRules.length;
+                                index++
+                              ) ...<Widget>[
+                                if (index > 0) const Divider(height: 1),
+                                _ExclusionRuleRow(
+                                  rule: state.exclusionRules[index],
+                                  busy: state.rulesBusy,
+                                  onEdit: _editRule,
+                                  onDelete:
+                                      widget.controller.deleteExclusionRule,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExclusionRuleRow extends StatelessWidget {
+  const _ExclusionRuleRow({
+    required this.rule,
+    required this.busy,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final ExclusionRuleView rule;
+  final bool busy;
+  final ValueChanged<ExclusionRuleView> onEdit;
+  final ValueChanged<String> onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final typeLabel = switch (rule.kind) {
+      ExclusionRuleKind.fileExtension => '扩展名',
+      ExclusionRuleKind.folderPrefix => '文件夹前缀',
+    };
+    final displayValue = switch (rule.kind) {
+      ExclusionRuleKind.fileExtension => '.${rule.value}',
+      ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    };
+    return ListTile(
+      key: Key('exclusionRuleRow-${rule.id}'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+      leading: Icon(
+        rule.kind == ExclusionRuleKind.fileExtension
+            ? Icons.description_outlined
+            : Icons.folder_off_outlined,
+        color: theme.colorScheme.primary,
+      ),
+      title: Row(
+        children: [
+          Chip(label: Text(typeLabel), visualDensity: VisualDensity.compact),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              displayValue,
+              style: theme.textTheme.titleMedium,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      subtitle: Text(
+        rule.kind == ExclusionRuleKind.fileExtension
+            ? '排除所有使用该扩展名的文件。'
+            : '排除该相对文件夹及其所有后代文件。',
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: Key('editExclusionRule-${rule.id}'),
+            tooltip: '编辑规则',
+            onPressed: busy ? null : () => onEdit(rule),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            key: Key('deleteExclusionRule-${rule.id}'),
+            tooltip: '删除规则',
+            onPressed: busy ? null : () => onDelete(rule.id),
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RuleDraft {
+  const _RuleDraft({required this.kind, required this.value});
+
+  final ExclusionRuleKind kind;
+  final String value;
+}
+
+class _ExclusionRuleDialog extends StatefulWidget {
+  const _ExclusionRuleDialog({this.rule});
+
+  final ExclusionRuleView? rule;
+
+  @override
+  State<_ExclusionRuleDialog> createState() => _ExclusionRuleDialogState();
+}
+
+class _ExclusionRuleDialogState extends State<_ExclusionRuleDialog> {
+  late final TextEditingController _valueController;
+  late ExclusionRuleKind _kind;
+
+  @override
+  void initState() {
+    super.initState();
+    _kind = widget.rule?.kind ?? ExclusionRuleKind.fileExtension;
+    _valueController = TextEditingController(
+      text: widget.rule == null ? '' : _displayValue(widget.rule!),
+    );
+  }
+
+  @override
+  void dispose() {
+    _valueController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.rule == null ? '新增排除规则' : '编辑排除规则'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<ExclusionRuleKind>(
+              key: const Key('exclusionRuleTypeField'),
+              initialValue: _kind,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: '规则类型',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: ExclusionRuleKind.fileExtension,
+                  child: Text('扩展名'),
+                ),
+                DropdownMenuItem(
+                  value: ExclusionRuleKind.folderPrefix,
+                  child: Text('文件夹前缀'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _kind = value);
+                }
+              },
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('exclusionRuleValueField'),
+              controller: _valueController,
+              autofocus: true,
+              decoration: InputDecoration(
+                border: const OutlineInputBorder(),
+                labelText: '规则值',
+                hintText: _kind == ExclusionRuleKind.fileExtension
+                    ? '例如 .mp3'
+                    : r'例如 特典\CD2',
+                helperText: _kind == ExclusionRuleKind.fileExtension
+                    ? '可带前导点，保存后会统一为小写扩展名。'
+                    : '只允许 Work Root 内相对路径，不接受绝对路径或 ..。',
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('saveExclusionRuleButton'),
+          onPressed: _save,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+
+  void _save() {
+    final value = _valueController.text.trim();
+    if (value.isEmpty) {
+      return;
+    }
+    Navigator.of(context).pop(_RuleDraft(kind: _kind, value: value));
+  }
+}
+
+String _displayValue(ExclusionRuleView rule) {
+  return switch (rule.kind) {
+    ExclusionRuleKind.fileExtension => '.${rule.value}',
+    ExclusionRuleKind.folderPrefix => '${rule.value}/',
+  };
 }
 
 class _SettingsPage extends StatefulWidget {

@@ -6,7 +6,8 @@ use httpmock::prelude::*;
 use tempfile::TempDir;
 
 use super::{
-    AppError, ApplicationApi, DownloadTaskState, DownloadTaskView, RemoteFileEntry, WorkDetail,
+    AppError, ApplicationApi, DownloadTaskState, DownloadTaskView, ExclusionRuleInput,
+    ExclusionRuleKind, RemoteFileEntry, WorkDetail,
 };
 use crate::application::PlatformVolumeResolver;
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
@@ -574,6 +575,58 @@ fn manual_selection_plan_reports_known_files_once_with_their_total_size() {
     );
     assert_eq!(plan.selected_count, 2);
     assert_eq!(plan.selected_size_bytes, 16);
+}
+
+#[test]
+fn manual_download_submission_keeps_an_excluded_file_selected_for_this_task_only() {
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .add_exclusion_rule(ExclusionRuleInput {
+            kind: ExclusionRuleKind::FileExtension,
+            value: "mp3".to_owned(),
+        })
+        .expect("global exclusion should save");
+    let work = work(vec![
+        entry(
+            "track.mp3",
+            "track.mp3",
+            0,
+            false,
+            10,
+            Some("https://fixture.invalid/track.mp3".to_owned()),
+        ),
+        entry(
+            "notes.txt",
+            "notes.txt",
+            0,
+            false,
+            5,
+            Some("https://fixture.invalid/notes.txt".to_owned()),
+        ),
+    ]);
+
+    let defaults = fixture
+        .api
+        .plan_manual_download_defaults(work.clone(), Vec::new())
+        .expect("defaults should exclude MP3");
+    assert_eq!(defaults.selected_paths, vec!["notes.txt"]);
+
+    let task = fixture
+        .api
+        .start_selected_manual_download(work, vec!["track.mp3".to_owned()])
+        .expect("an explicit manual override should be accepted");
+    assert_eq!(task.total_files, 1);
+    assert_eq!(task.total_bytes, 10);
+    assert_eq!(
+        fixture.api.exclusion_rules().expect("rules should survive"),
+        vec![super::ExclusionRuleView {
+            id: 1,
+            kind: ExclusionRuleKind::FileExtension,
+            value: "mp3".to_owned(),
+        }],
+        "starting an override must not mutate global rules"
+    );
 }
 
 #[test]

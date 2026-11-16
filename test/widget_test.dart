@@ -18,6 +18,12 @@ class FakeAppController extends AppController {
   String? submittedName;
   String? submittedPassword;
   int logoutCalls = 0;
+  ExclusionRuleKind? addedRuleKind;
+  String? addedRuleValue;
+  String? updatedRuleId;
+  ExclusionRuleKind? updatedRuleKind;
+  String? updatedRuleValue;
+  String? deletedRuleId;
 
   @override
   AppState get state => _state;
@@ -123,9 +129,129 @@ class FakeAppController extends AppController {
 
   @override
   Future<void> cancelActiveDownload() async {}
+
+  @override
+  Future<void> addExclusionRule({
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {
+    addedRuleKind = kind;
+    addedRuleValue = value;
+    _state = _state.copyWith(
+      exclusionRules: [
+        ..._state.exclusionRules,
+        ExclusionRuleView(
+          id: '${_state.exclusionRules.length + 1}',
+          kind: kind,
+          value: value.trim().replaceFirst(RegExp(r'^\.+'), '').toLowerCase(),
+        ),
+      ],
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> updateExclusionRule({
+    required String id,
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {
+    updatedRuleId = id;
+    updatedRuleKind = kind;
+    updatedRuleValue = value;
+    _state = _state.copyWith(
+      exclusionRules: [
+        for (final rule in _state.exclusionRules)
+          if (rule.id == id)
+            ExclusionRuleView(
+              id: id,
+              kind: kind,
+              value: value
+                  .trim()
+                  .replaceFirst(RegExp(r'^\.+'), '')
+                  .toLowerCase(),
+            )
+          else
+            rule,
+      ],
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteExclusionRule(String id) async {
+    deletedRuleId = id;
+    _state = _state.copyWith(
+      exclusionRules: _state.exclusionRules
+          .where((rule) => rule.id != id)
+          .toList(growable: false),
+    );
+    notifyListeners();
+  }
 }
 
 void main() {
+  testWidgets('user can add, edit, and delete global exclusion rules', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      const AppState(
+        initialized: true,
+        exclusionRules: [
+          ExclusionRuleView(
+            id: '1',
+            kind: ExclusionRuleKind.fileExtension,
+            value: 'txt',
+          ),
+          ExclusionRuleView(
+            id: '2',
+            kind: ExclusionRuleKind.folderPrefix,
+            value: 'extras',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('规则'));
+    await tester.pump();
+
+    expect(find.text('全局排除规则'), findsOneWidget);
+    expect(find.text('.txt'), findsOneWidget);
+    expect(find.text('extras/'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('addExclusionRuleButton')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('exclusionRuleValueField')),
+      '.VTT',
+    );
+    await tester.tap(find.byKey(const Key('saveExclusionRuleButton')));
+    await tester.pumpAndSettle();
+    expect(controller.addedRuleKind, ExclusionRuleKind.fileExtension);
+    expect(controller.addedRuleValue, '.VTT');
+    expect(find.text('.vtt'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('editExclusionRule-1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('exclusionRuleValueField')),
+      '.FLAC',
+    );
+    await tester.tap(find.byKey(const Key('saveExclusionRuleButton')));
+    await tester.pumpAndSettle();
+    expect(controller.updatedRuleId, '1');
+    expect(controller.updatedRuleKind, ExclusionRuleKind.fileExtension);
+    expect(controller.updatedRuleValue, '.FLAC');
+
+    await tester.tap(find.byKey(const Key('deleteExclusionRule-2')));
+    await tester.pumpAndSettle();
+    expect(controller.deletedRuleId, '2');
+    expect(find.text('extras/'), findsNothing);
+  });
+
   testWidgets('user can review and save Library Root and finalize settings', (
     tester,
   ) async {
