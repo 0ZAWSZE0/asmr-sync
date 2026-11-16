@@ -3,6 +3,11 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import '../desktop/auto_start_manager.dart';
+import '../desktop/desktop_ports.dart';
+import '../logs/rust_log_repository.dart';
+import '../notifications/notification_policy.dart';
+import '../notifications/rust_notification_delivery_store.dart';
 import '../src/rust/api.dart' as bridge;
 import '../src/rust/frb_generated.dart';
 import 'app_controller.dart';
@@ -94,7 +99,7 @@ abstract interface class AutomaticScheduleGateway {
   Future<AutomaticScheduleStatus> syncNow();
 }
 
-class RustAppController extends AppController {
+class RustAppController extends AppController implements DesktopLifecycle {
   RustAppController({
     DownloadGateway? downloadGateway,
     ExclusionGateway? exclusionGateway,
@@ -102,6 +107,9 @@ class RustAppController extends AppController {
     PlaylistSavedSearchGateway? playlistSavedSearchGateway,
     CandidateQueueGateway? candidateQueueGateway,
     AutomaticScheduleGateway? automaticScheduleGateway,
+    AutoStartPort? autoStartPort,
+    NotificationPort? notificationPort,
+    LogRepository? logRepository,
     AppState initialState = const AppState(),
   }) : this._(
          downloadGateway,
@@ -110,6 +118,9 @@ class RustAppController extends AppController {
          playlistSavedSearchGateway,
          candidateQueueGateway,
          automaticScheduleGateway,
+         autoStartPort,
+         notificationPort,
+         logRepository,
          initialState,
        );
 
@@ -120,8 +131,13 @@ class RustAppController extends AppController {
     this._playlistSavedSearchGateway,
     this._candidateQueueGateway,
     this._automaticScheduleGateway,
+    AutoStartPort? autoStartPort,
+    this._notificationPort,
+    this._logRepository,
     this._state,
-  ) {
+  ) : _autoStartManager = autoStartPort == null
+          ? null
+          : AutoStartManager(port: autoStartPort) {
     final work = _state.selectedWork;
     if (work != null && !_state.selectionReady) {
       _state = _defaultSelectionState(work);
@@ -136,10 +152,16 @@ class RustAppController extends AppController {
   PlaylistSavedSearchGateway? _playlistSavedSearchGateway;
   CandidateQueueGateway? _candidateQueueGateway;
   AutomaticScheduleGateway? _automaticScheduleGateway;
+  final AutoStartManager? _autoStartManager;
+  final NotificationPort? _notificationPort;
+  LogRepository? _logRepository;
+  NotificationDispatcher? _notificationDispatcher;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
   Timer? _automaticSchedulePoll;
   bool _automaticScheduleStatusLoading = false;
   bool _downloadEventsReady = false;
+  bool _shuttingDown = false;
+  int _authEpoch = 0;
   DownloadTaskView? _latestDownloadTask;
 
   @override
@@ -162,6 +184,27 @@ class RustAppController extends AppController {
       final candidateQueue = await application.automaticCandidateQueue();
       final automaticSchedule = await application.automaticScheduleStatus();
       _application = application;
+      final logRepository = _logRepository ??= RustLogRepository();
+      if (logRepository is RustLogRepository) {
+        logRepository.attach(application);
+      }
+      final notificationPort = _notificationPort;
+      if (notificationPort != null) {
+        _notificationDispatcher = NotificationDispatcher(
+          enabled: snapshot.settings.notificationsEnabled,
+          clock: const SystemClock(),
+          store: RustNotificationDeliveryStore(application),
+          port: notificationPort,
+        );
+      }
+      AutoStartStatus? autoStartStatus;
+      final autoStartManager = _autoStartManager;
+      if (autoStartManager != null) {
+        autoStartStatus = await autoStartManager.reconcile(
+          desiredEnabled: snapshot.settings.autoStartEnabled,
+          executablePath: Platform.resolvedExecutable,
+        );
+      }
       _downloadGateway ??= RustDownloadGateway(application);
       _exclusionGateway ??= RustExclusionGateway(application);
       _automaticSourceGateway ??= RustAutomaticSourceGateway(application);
@@ -170,6 +213,7 @@ class RustAppController extends AppController {
       );
       _candidateQueueGateway ??= RustCandidateQueueGateway(application);
       _automaticScheduleGateway ??= RustAutomaticScheduleGateway(application);
+      await _ensureDownloadEvents(_downloadGateway!);
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -195,6 +239,8 @@ class RustAppController extends AppController {
               ? null
               : _mapDownloadTask(restoredTask),
           clearDownloadTask: restoredTask == null,
+          autoStartEffectiveState: autoStartStatus?.state,
+          autoStartStatusMessage: autoStartStatus?.message,
         ),
       );
       _startAutomaticSchedulePolling();
@@ -932,6 +978,116 @@ class RustAppController extends AppController {
   }
 
   @override
+  void setAutoStartEnabledDraft(bool value) {
+    _setState(_state.copyWith(autoStartEnabled: value));
+  }
+
+  @override
+  void setNotificationsEnabledDraft(bool value) {
+    _setState(_state.copyWith(notificationsEnabled: value));
+  }
+
+  @override
+  void setLogRetentionDaysDraft(int value) {
+    if (value < 1 || value > 365) {
+      return;
+    }
+    _setState(_state.copyWith(logRetentionDays: value));
+  }
+
+  @override
+  void setLogLevelFilterDraft(LogLevel? value) {
+    _setState(
+      _state.copyWith(
+        logLevelFilter: value,
+        clearLogLevelFilter: value == null,
+        clearLogsError: true,
+      ),
+    );
+  }
+
+  @override
+  void setLogKeywordDraft(String value) {
+    _setState(_state.copyWith(logKeyword: value, clearLogsError: true));
+  }
+
+  @override
+  Future<void> refreshLogs({bool reset = true}) async {
+    if (_state.logsBusy) {
+      return;
+    }
+    final repository = _logRepository;
+    if (repository == null) {
+      _setState(_state.copyWith(logsError: '应用尚未成功初始化，无法读取日志。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        logsBusy: true,
+        clearLogsError: true,
+        clearLogs: reset,
+        clearLogsNextCursor: reset,
+      ),
+    );
+    try {
+      final page = await repository.query(
+        LogQuery(
+          minimumLevel: _state.logLevelFilter,
+          keyword: _state.logKeyword.trim().isEmpty
+              ? null
+              : _state.logKeyword.trim(),
+          limit: 200,
+        ),
+      );
+      _setState(
+        _state.copyWith(
+          logs: reset ? page.entries : [..._state.logs, ...page.entries],
+          logsNextCursor: page.nextCursor,
+          logsBusy: false,
+          clearLogsError: true,
+        ),
+      );
+    } catch (error) {
+      _setState(_state.copyWith(logsBusy: false, logsError: '读取日志失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> loadMoreLogs() async {
+    if (_state.logsBusy || _state.logsNextCursor == null) {
+      return;
+    }
+    final repository = _logRepository;
+    if (repository == null) {
+      return;
+    }
+    _setState(_state.copyWith(logsBusy: true, clearLogsError: true));
+    try {
+      final page = await repository.query(
+        LogQuery(
+          minimumLevel: _state.logLevelFilter,
+          keyword: _state.logKeyword.trim().isEmpty
+              ? null
+              : _state.logKeyword.trim(),
+          cursor: _state.logsNextCursor,
+          limit: 200,
+        ),
+      );
+      _setState(
+        _state.copyWith(
+          logs: [..._state.logs, ...page.entries],
+          logsNextCursor: page.nextCursor,
+          logsBusy: false,
+          clearLogsError: true,
+          clearLogsNextCursor: page.nextCursor == null,
+        ),
+      );
+    } catch (error) {
+      _setState(_state.copyWith(logsBusy: false, logsError: '加载更多日志失败：$error'));
+    }
+  }
+
+  @override
   void setAutomaticScheduleEnabledDraft(bool value) {
     _updateAutomaticScheduleConfig(
       _state.automaticScheduleStatus.config.copyWith(enabled: value),
@@ -959,9 +1115,7 @@ class RustAppController extends AppController {
       return;
     }
     _updateAutomaticScheduleConfig(
-      _state.automaticScheduleStatus.config.copyWith(
-        maxNewWorksPerDay: parsed,
-      ),
+      _state.automaticScheduleStatus.config.copyWith(maxNewWorksPerDay: parsed),
     );
   }
 
@@ -1003,9 +1157,7 @@ class RustAppController extends AppController {
         : RustAutomaticScheduleGateway(_application!);
     if (gateway == null) {
       _setState(
-        _state.copyWith(
-          automaticScheduleError: '应用尚未成功初始化，无法保存自动同步设置。',
-        ),
+        _state.copyWith(automaticScheduleError: '应用尚未成功初始化，无法保存自动同步设置。'),
       );
       return;
     }
@@ -1016,9 +1168,7 @@ class RustAppController extends AppController {
       ),
     );
     try {
-      final status = await gateway.save(
-        _state.automaticScheduleStatus.config,
-      );
+      final status = await gateway.save(_state.automaticScheduleStatus.config);
       _setState(
         _state.copyWith(
           automaticScheduleStatus: status,
@@ -1046,16 +1196,16 @@ class RustAppController extends AppController {
 
   @override
   Future<void> syncNow() async {
-    if (_state.automaticScheduleBusy || _state.automaticSyncRunning) {
+    if (_shuttingDown ||
+        _state.automaticScheduleBusy ||
+        _state.automaticSyncRunning) {
       return;
     }
     final gateway = _automaticScheduleGateway ??= _application == null
         ? null
         : RustAutomaticScheduleGateway(_application!);
     if (gateway == null) {
-      _setState(
-        _state.copyWith(automaticScheduleError: '应用尚未成功初始化，无法立即同步。'),
-      );
+      _setState(_state.copyWith(automaticScheduleError: '应用尚未成功初始化，无法立即同步。'));
       return;
     }
     _setState(
@@ -1079,8 +1229,7 @@ class RustAppController extends AppController {
         _state.copyWith(
           automaticScheduleStatus: status,
           automaticSyncRunning: false,
-          automaticCandidateQueue:
-              queue ?? _state.automaticCandidateQueue,
+          automaticCandidateQueue: queue ?? _state.automaticCandidateQueue,
           clearAutomaticScheduleError: true,
         ),
       );
@@ -1104,7 +1253,7 @@ class RustAppController extends AppController {
   @override
   Future<void> saveSettings() async {
     final application = _application;
-    if (application == null) {
+    if (application == null || _shuttingDown) {
       _setState(_state.copyWith(settingsError: '应用尚未成功初始化，无法保存设置。'));
       return;
     }
@@ -1115,7 +1264,7 @@ class RustAppController extends AppController {
         libraryRoot: _state.libraryRoot.trim(),
         finalizeDirectory: _state.finalizeDirectory.trim(),
       );
-      final snapshot = await application.saveDownloadSettings(
+      var snapshot = await application.saveDownloadSettings(
         settings: bridge.DownloadSettingsView(
           maxConcurrentWorks: _state.maxConcurrentWorks,
           filesPerWork: _state.filesPerWork,
@@ -1124,8 +1273,33 @@ class RustAppController extends AppController {
           maxRetries: _state.maxRetries,
         ),
       );
+      snapshot = await application.saveDesktopPreferences(
+        autoStartEnabled: _state.autoStartEnabled,
+        notificationsEnabled: _state.notificationsEnabled,
+        logRetentionDays: _state.logRetentionDays,
+      );
+      snapshot = await application.applyLogRetention(
+        days: _state.logRetentionDays,
+      );
+      _notificationDispatcher?.enabled = _state.notificationsEnabled;
+      AutoStartStatus? autoStartStatus;
+      final autoStartManager = _autoStartManager;
+      if (autoStartManager != null) {
+        autoStartStatus = await autoStartManager.setEnabled(
+          enabled: _state.autoStartEnabled,
+          executablePath: Platform.resolvedExecutable,
+        );
+      }
+      final notice = autoStartStatus?.state == AutoStartEffectiveState.blocked
+          ? '设置已保存；${autoStartStatus!.message}'
+          : '设置已保存';
       _setState(
-        _applySnapshot(snapshot).copyWith(busy: false, notice: '设置已保存'),
+        _applySnapshot(snapshot).copyWith(
+          busy: false,
+          notice: notice,
+          autoStartEffectiveState: autoStartStatus?.state,
+          autoStartStatusMessage: autoStartStatus?.message,
+        ),
       );
     } on bridge.AppError catch (error) {
       _setState(
@@ -1466,6 +1640,7 @@ class RustAppController extends AppController {
           downloadError: _downloadMessageFor(error),
         ),
       );
+      await _notifyStartError(error);
     } catch (error) {
       _setState(
         _state.copyWith(
@@ -1625,7 +1800,13 @@ class RustAppController extends AppController {
   }
 
   void _onDownloadTask(DownloadTaskView task) {
+    final previousTask = _latestDownloadTask;
     _latestDownloadTask = task;
+    if (task.state == DownloadTaskState.failed &&
+        (previousTask?.taskId != task.taskId ||
+            previousTask?.state != DownloadTaskState.failed)) {
+      unawaited(_notifyTaskFailure(task));
+    }
     final candidateQueue = _applyAutomaticCandidateTask(task);
     final current = _state.downloadTask;
     if (current != null && current.taskId != task.taskId) {
@@ -1736,6 +1917,11 @@ class RustAppController extends AppController {
     _automaticScheduleStatusLoading = true;
     try {
       final status = await gateway.status();
+      final snapshot = await _application?.snapshot();
+      final previousLastRun = _state.automaticScheduleStatus.lastRun;
+      if (status.lastRun != null && status.lastRun != previousLastRun) {
+        unawaited(_notifyDailySummary(status.lastRun!));
+      }
       final merged = AutomaticScheduleStatus(
         config: _state.automaticScheduleStatus.config,
         nextRunAtEpochSeconds: status.nextRunAtEpochSeconds,
@@ -1749,6 +1935,11 @@ class RustAppController extends AppController {
       _setState(
         _state.copyWith(
           automaticScheduleStatus: merged,
+          accountStatus: snapshot == null
+              ? null
+              : _accountStatus(snapshot.account.status),
+          accountUserName: snapshot?.account.userName,
+          clearAccountUserName: snapshot?.account.userName == null,
           clearAutomaticScheduleError: true,
         ),
       );
@@ -1759,11 +1950,7 @@ class RustAppController extends AppController {
         ),
       );
     } catch (error) {
-      _setState(
-        _state.copyWith(
-          automaticScheduleError: '刷新自动同步状态失败：$error',
-        ),
-      );
+      _setState(_state.copyWith(automaticScheduleError: '刷新自动同步状态失败：$error'));
     } finally {
       _automaticScheduleStatusLoading = false;
     }
@@ -1875,6 +2062,10 @@ class RustAppController extends AppController {
       dataDirectory: snapshot.dataDirectory,
       tempDirectory: snapshot.tempDirectory,
       databasePath: snapshot.databasePath,
+      logsDirectory: snapshot.logsDirectory,
+      autoStartEnabled: snapshot.settings.autoStartEnabled,
+      notificationsEnabled: snapshot.settings.notificationsEnabled,
+      logRetentionDays: snapshot.settings.logRetentionDays,
       maxConcurrentWorks: snapshot.settings.download.maxConcurrentWorks,
       filesPerWork: snapshot.settings.download.filesPerWork,
       timeoutSeconds: snapshot.settings.download.timeoutSeconds,
@@ -1964,13 +2155,10 @@ class RustAppController extends AppController {
 
   String _automaticScheduleMessageFor(bridge.AppError error) {
     return switch (error.code) {
-      'invalid_automatic_schedule' =>
-        '自动同步设置无效，请检查时间（HH:mm）、时区、每日作品数和下载上限。',
+      'invalid_automatic_schedule' => '自动同步设置无效，请检查时间（HH:mm）、时区、每日作品数和下载上限。',
       'automatic_sync_in_progress' => '自动同步正在运行，请等待本次执行结束。',
-      'automatic_new_work_budget_exhausted' =>
-        '今日新自动作品数量已达上限，剩余候选已保留。',
-      'automatic_download_budget_exhausted' =>
-        '今日自动下载字节预算不足，任务已暂停或候选保持待处理。',
+      'automatic_new_work_budget_exhausted' => '今日新自动作品数量已达上限，剩余候选已保留。',
+      'automatic_download_budget_exhausted' => '今日自动下载字节预算不足，任务已暂停或候选保持待处理。',
       'automatic_download_failed' => '自动下载失败：${error.message}',
       'automatic_sync_timeout' => '自动同步等待下载超时，请检查下载任务状态。',
       'database_unavailable' => '无法读写自动同步设置或预算账本。',
@@ -2082,8 +2270,136 @@ class RustAppController extends AppController {
   }
 
   void _setState(AppState state) {
+    final previousAccountStatus = _state.accountStatus;
+    if (previousAccountStatus == AccountStatus.authenticated &&
+        state.accountStatus == AccountStatus.loginExpired) {
+      _authEpoch++;
+    }
+    final becameLoginExpired =
+        previousAccountStatus != AccountStatus.loginExpired &&
+        state.accountStatus == AccountStatus.loginExpired;
     _state = state;
     notifyListeners();
+    if (becameLoginExpired) {
+      unawaited(_notifyAuthExpired());
+    }
+  }
+
+  Future<void> _notifyTaskFailure(DownloadTaskView task) async {
+    final isDiskEvent =
+        task.errorCode == 'insufficient_disk_space' ||
+        task.errorCode == 'disk_space_unavailable';
+    final event = isDiskEvent
+        ? NotificationEvent(
+            type: NotificationEventType.insufficientSpace,
+            dedupeKey: 'disk:${_localDayKey()}:${task.errorCode}',
+            title: '磁盘空间不足',
+            body: '${task.workId} 下载因磁盘空间不足而停止，请清理空间后重试。',
+            target: NotificationTarget.settings,
+            payload: task.taskId,
+          )
+        : NotificationEvent(
+            type: NotificationEventType.downloadFailure,
+            dedupeKey: 'failure:${task.taskId}',
+            title: '下载失败',
+            body: '${task.workId} 下载失败，点击查看下载详情。',
+            target: NotificationTarget.downloads,
+            payload: task.taskId,
+          );
+    await _emitNotification(event);
+  }
+
+  Future<void> _notifyStartError(bridge.AppError error) async {
+    if (error.code != 'insufficient_disk_space' &&
+        error.code != 'disk_space_unavailable') {
+      return;
+    }
+    try {
+      await _application?.appendLog(
+        level: bridge.LogLevelView.warning,
+        eventCode: error.code,
+        message: error.message,
+        taskId: null,
+        workId: null,
+      );
+    } catch (_) {
+      // Logging is diagnostic only and must not block the download path.
+    }
+    await _emitNotification(
+      NotificationEvent(
+        type: NotificationEventType.insufficientSpace,
+        dedupeKey: 'disk:${_localDayKey()}:${error.code}',
+        title: '磁盘空间不足',
+        body: '下载无法开始：磁盘剩余空间不足，请清理空间后重试。',
+        target: NotificationTarget.settings,
+      ),
+    );
+  }
+
+  Future<void> _notifyDailySummary(AutomaticSyncRunSummary run) async {
+    await _emitNotification(
+      NotificationEvent(
+        type: NotificationEventType.dailySummary,
+        dedupeKey: 'summary:${_localDayKey()}',
+        title: 'ASMR Sync 今日摘要',
+        body:
+            '恢复 ${run.resumedTasks} 个任务，启动 ${run.startedNewWorks} 个新作品，'
+            '跳过 ${run.skippedCandidates} 个候选。',
+        target: NotificationTarget.home,
+      ),
+    );
+  }
+
+  Future<void> _notifyAuthExpired() async {
+    await _emitNotification(
+      NotificationEvent(
+        type: NotificationEventType.authExpired,
+        dedupeKey: 'auth:${_localDayKey()}:$_authEpoch',
+        title: 'ASMR.one 登录已失效',
+        body: '推荐和账户来源已暂停，热门来源仍可继续。请重新登录。',
+        target: NotificationTarget.account,
+      ),
+    );
+  }
+
+  Future<void> _emitNotification(NotificationEvent event) async {
+    final dispatcher = _notificationDispatcher;
+    if (dispatcher == null) {
+      return;
+    }
+    try {
+      await dispatcher.show(event);
+    } catch (error) {
+      try {
+        await _application?.appendLog(
+          level: bridge.LogLevelView.warning,
+          eventCode: 'notification_delivery_failed',
+          message: '通知发送失败：$error',
+          taskId: null,
+          workId: null,
+        );
+      } catch (_) {
+        // Notification and log delivery must not break the download path.
+      }
+    }
+  }
+
+  String _localDayKey() {
+    final now = DateTime.now();
+    return '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Future<void> shutdown() async {
+    if (_shuttingDown) {
+      return;
+    }
+    _shuttingDown = true;
+    _automaticSchedulePoll?.cancel();
+    await _downloadEventsSubscription?.cancel();
+    await _application?.shutdown();
   }
 }
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:asmr_sync/app/app_controller.dart';
+import 'package:asmr_sync/desktop/desktop_ports.dart';
 import 'package:asmr_sync/main.dart';
 
 class FakeAppController extends AppController {
@@ -18,6 +19,13 @@ class FakeAppController extends AppController {
   int? savedTimeoutSeconds;
   int? savedSpeedLimit;
   int? savedMaxRetries;
+  bool? savedAutoStartEnabled;
+  bool? savedNotificationsEnabled;
+  int? savedLogRetentionDays;
+  List<LogEntry> logsResult = const [];
+  int refreshLogsCalls = 0;
+  LogLevel? lastLogQueryLevel;
+  String? lastLogQueryKeyword;
   String? submittedName;
   String? submittedPassword;
   int logoutCalls = 0;
@@ -89,6 +97,55 @@ class FakeAppController extends AppController {
     _state = _state.copyWith(maxRetries: int.tryParse(value));
     notifyListeners();
   }
+
+  @override
+  void setAutoStartEnabledDraft(bool value) {
+    _state = _state.copyWith(autoStartEnabled: value);
+    notifyListeners();
+  }
+
+  @override
+  void setNotificationsEnabledDraft(bool value) {
+    _state = _state.copyWith(notificationsEnabled: value);
+    notifyListeners();
+  }
+
+  @override
+  void setLogRetentionDaysDraft(int value) {
+    _state = _state.copyWith(logRetentionDays: value);
+    notifyListeners();
+  }
+
+  @override
+  void setLogLevelFilterDraft(LogLevel? value) {
+    _state = _state.copyWith(
+      logLevelFilter: value,
+      clearLogLevelFilter: value == null,
+    );
+    notifyListeners();
+  }
+
+  @override
+  void setLogKeywordDraft(String value) {
+    _state = _state.copyWith(logKeyword: value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> refreshLogs({bool reset = true}) async {
+    refreshLogsCalls++;
+    lastLogQueryLevel = _state.logLevelFilter;
+    lastLogQueryKeyword = _state.logKeyword;
+    _state = _state.copyWith(
+      logs: logsResult,
+      clearLogsNextCursor: true,
+      clearLogsError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> loadMoreLogs() async {}
 
   @override
   void setAutomaticScheduleEnabledDraft(bool value) {
@@ -170,8 +227,7 @@ class FakeAppController extends AppController {
   Future<void> syncNow() async {
     syncNowCalls++;
     _state = _state.copyWith(
-      automaticScheduleStatus:
-          syncNowResult ?? _state.automaticScheduleStatus,
+      automaticScheduleStatus: syncNowResult ?? _state.automaticScheduleStatus,
       automaticSyncRunning: false,
       clearAutomaticScheduleError: true,
     );
@@ -187,6 +243,9 @@ class FakeAppController extends AppController {
     savedTimeoutSeconds = _state.timeoutSeconds;
     savedSpeedLimit = _state.speedLimitBytesPerSecond;
     savedMaxRetries = _state.maxRetries;
+    savedAutoStartEnabled = _state.autoStartEnabled;
+    savedNotificationsEnabled = _state.notificationsEnabled;
+    savedLogRetentionDays = _state.logRetentionDays;
     _state = _state.copyWith(notice: '设置已保存');
     notifyListeners();
   }
@@ -1223,75 +1282,73 @@ void main() {
     );
   });
 
-  testWidgets('schedule card shows budget, empty last run, and sync now result', (
-    tester,
-  ) async {
-    final controller = FakeAppController(
-      const AppState(
-        initialized: true,
-        automaticScheduleStatus: AutomaticScheduleStatus(
-          config: AutomaticScheduleConfig(
-            enabled: true,
-            timeOfDay: '03:00',
-            timezone: 'Asia/Shanghai',
-            maxNewWorksPerDay: 5,
-            maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
-          ),
-          usage: AutomaticBudgetUsage(
-            day: '2026-11-16',
-            newWorksStarted: 1,
-            downloadedBytes: 9,
+  testWidgets(
+    'schedule card shows budget, empty last run, and sync now result',
+    (tester) async {
+      final controller = FakeAppController(
+        const AppState(
+          initialized: true,
+          automaticScheduleStatus: AutomaticScheduleStatus(
+            config: AutomaticScheduleConfig(
+              enabled: true,
+              timeOfDay: '03:00',
+              timezone: 'Asia/Shanghai',
+              maxNewWorksPerDay: 5,
+              maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+            ),
+            usage: AutomaticBudgetUsage(
+              day: '2026-11-16',
+              newWorksStarted: 1,
+              downloadedBytes: 9,
+            ),
           ),
         ),
-      ),
-    );
-    controller.syncNowResult = const AutomaticScheduleStatus(
-      config: AutomaticScheduleConfig(
-        enabled: true,
-        timeOfDay: '03:00',
-        timezone: 'Asia/Shanghai',
-        maxNewWorksPerDay: 5,
-        maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
-      ),
-      usage: AutomaticBudgetUsage(
-        day: '2026-11-16',
-        newWorksStarted: 2,
-        downloadedBytes: 18,
-      ),
-      lastRun: AutomaticSyncRunSummary(
-        trigger: AutomaticSyncTrigger.syncNow,
-        status: AutomaticSyncRunStatus.completed,
-        startedAtEpochSeconds: 1794792600,
-        finishedAtEpochSeconds: 1794792610,
-        resumedTasks: 0,
-        startedNewWorks: 1,
-        skippedCandidates: 0,
-        message: '自动同步完成：恢复 0 个任务，启动 1 个新自动作品。',
-      ),
-    );
-    addTearDown(controller.dispose);
+      );
+      controller.syncNowResult = const AutomaticScheduleStatus(
+        config: AutomaticScheduleConfig(
+          enabled: true,
+          timeOfDay: '03:00',
+          timezone: 'Asia/Shanghai',
+          maxNewWorksPerDay: 5,
+          maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+        ),
+        usage: AutomaticBudgetUsage(
+          day: '2026-11-16',
+          newWorksStarted: 2,
+          downloadedBytes: 18,
+        ),
+        lastRun: AutomaticSyncRunSummary(
+          trigger: AutomaticSyncTrigger.syncNow,
+          status: AutomaticSyncRunStatus.completed,
+          startedAtEpochSeconds: 1794792600,
+          finishedAtEpochSeconds: 1794792610,
+          resumedTasks: 0,
+          startedNewWorks: 1,
+          skippedCandidates: 0,
+          message: '自动同步完成：恢复 0 个任务，启动 1 个新自动作品。',
+        ),
+      );
+      addTearDown(controller.dispose);
 
-    await tester.pumpWidget(AsmrSyncApp(controller: controller));
-    await tester.pump();
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
 
-    expect(find.byKey(const Key('automaticBudgetUsage')), findsOneWidget);
-    expect(find.textContaining('启动 1 / 5'), findsOneWidget);
-    expect(find.textContaining('9 B / 20.00 GB'), findsOneWidget);
-    expect(find.byKey(const Key('automaticLastRunEmpty')), findsOneWidget);
+      expect(find.byKey(const Key('automaticBudgetUsage')), findsOneWidget);
+      expect(find.textContaining('启动 1 / 5'), findsOneWidget);
+      expect(find.textContaining('9 B / 20.00 GB'), findsOneWidget);
+      expect(find.byKey(const Key('automaticLastRunEmpty')), findsOneWidget);
 
-    final syncButton = find.byKey(const Key('syncNowButton'));
-    await tester.ensureVisible(syncButton);
-    await tester.tap(syncButton);
-    await tester.pump();
+      final syncButton = find.byKey(const Key('syncNowButton'));
+      await tester.ensureVisible(syncButton);
+      await tester.tap(syncButton);
+      await tester.pump();
 
-    expect(controller.syncNowCalls, 1);
-    expect(find.textContaining('启动 2 / 5'), findsOneWidget);
-    expect(find.textContaining('18 B / 20.00 GB'), findsOneWidget);
-    expect(
-      find.text('自动同步完成：恢复 0 个任务，启动 1 个新自动作品。'),
-      findsOneWidget,
-    );
-  });
+      expect(controller.syncNowCalls, 1);
+      expect(find.textContaining('启动 2 / 5'), findsOneWidget);
+      expect(find.textContaining('18 B / 20.00 GB'), findsOneWidget);
+      expect(find.text('自动同步完成：恢复 0 个任务，启动 1 个新自动作品。'), findsOneWidget);
+    },
+  );
 
   testWidgets('schedule errors remain visible and actionable', (tester) async {
     final controller = FakeAppController(
@@ -1322,4 +1379,80 @@ void main() {
     expect(find.byKey(const Key('automaticScheduleError')), findsOneWidget);
     expect(find.textContaining('无法连接 ASMR.one'), findsOneWidget);
   });
+
+  testWidgets(
+    'settings expose Windows integration controls and diagnostic logs',
+    (tester) async {
+      final controller = FakeAppController(
+        const AppState(
+          initialized: true,
+          logsDirectory: r'D:\ASMR Sync\data\logs',
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+
+      expect(find.byKey(const Key('autoStartEnabledSwitch')), findsOneWidget);
+      expect(
+        find.byKey(const Key('notificationsEnabledSwitch')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('logsEmptyState')), findsOneWidget);
+
+      final autoStartSwitch = find.byKey(const Key('autoStartEnabledSwitch'));
+      await tester.ensureVisible(autoStartSwitch);
+      await tester.tap(autoStartSwitch);
+      await tester.pump();
+      final notificationsSwitch = find.byKey(
+        const Key('notificationsEnabledSwitch'),
+      );
+      await tester.ensureVisible(notificationsSwitch);
+      await tester.tap(notificationsSwitch);
+      await tester.pump();
+      final retentionField = find.byKey(const Key('logRetentionDaysField'));
+      await tester.ensureVisible(retentionField);
+      await tester.enterText(retentionField, '7');
+      final saveButton = find.byKey(const Key('saveDesktopIntegrationButton'));
+      await tester.ensureVisible(saveButton);
+      await tester.tap(saveButton);
+      await tester.pump();
+
+      expect(controller.savedAutoStartEnabled, isFalse);
+      expect(controller.savedNotificationsEnabled, isFalse);
+      expect(controller.savedLogRetentionDays, 7);
+
+      controller.logsResult = [
+        LogEntry(
+          id: 42,
+          occurredAtUtc: DateTime.utc(2026, 11, 16, 8, 30),
+          level: LogLevel.error,
+          eventCode: 'download_failed',
+          message: '下载失败，已保留暂存文件。',
+          taskId: 'task-42',
+          workId: 'RJ01700554',
+        ),
+      ];
+      final logLevelFilter = find.byKey(const Key('logLevelFilter'));
+      await tester.ensureVisible(logLevelFilter);
+      await tester.tap(logLevelFilter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('错误').last);
+      await tester.pumpAndSettle();
+      final keywordField = find.byKey(const Key('logKeywordField'));
+      await tester.ensureVisible(keywordField);
+      await tester.enterText(keywordField, 'RJ01700554');
+      final refreshButton = find.byKey(const Key('refreshLogsButton'));
+      await tester.ensureVisible(refreshButton);
+      await tester.tap(refreshButton);
+      await tester.pumpAndSettle();
+
+      expect(controller.refreshLogsCalls, 1);
+      expect(controller.lastLogQueryLevel, LogLevel.error);
+      expect(controller.lastLogQueryKeyword, 'RJ01700554');
+      expect(find.byKey(const Key('logEntry-42')), findsOneWidget);
+      expect(find.text('下载失败，已保留暂存文件。'), findsOneWidget);
+    },
+  );
 }

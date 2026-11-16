@@ -189,6 +189,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  LogLevelView dco_decode_box_autoadd_log_level_view(dynamic raw);
+
+  @protected
+  LogQueryView dco_decode_box_autoadd_log_query_view(dynamic raw);
+
+  @protected
   SavedSearchRuleInputView dco_decode_box_autoadd_saved_search_rule_input_view(
     dynamic raw,
   );
@@ -300,6 +306,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExclusionRuleView> dco_decode_list_exclusion_rule_view(dynamic raw);
 
   @protected
+  List<LogEntryView> dco_decode_list_log_entry_view(dynamic raw);
+
+  @protected
   List<PlaylistOptionView> dco_decode_list_playlist_option_view(dynamic raw);
 
   @protected
@@ -318,6 +327,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WorkSummary> dco_decode_list_work_summary(dynamic raw);
+
+  @protected
+  LogEntryView dco_decode_log_entry_view(dynamic raw);
+
+  @protected
+  LogLevelView dco_decode_log_level_view(dynamic raw);
+
+  @protected
+  LogPageView dco_decode_log_page_view(dynamic raw);
+
+  @protected
+  LogQueryView dco_decode_log_query_view(dynamic raw);
 
   @protected
   ManualSelectionPlanView dco_decode_manual_selection_plan_view(dynamic raw);
@@ -339,6 +360,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  LogLevelView? dco_decode_opt_box_autoadd_log_level_view(dynamic raw);
+
+  @protected
   PlaylistOptionView dco_decode_playlist_option_view(dynamic raw);
 
   @protected
@@ -355,6 +379,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SettingsView dco_decode_settings_view(dynamic raw);
+
+  @protected
+  ShutdownReportView dco_decode_shutdown_report_view(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -553,6 +580,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  LogLevelView sse_decode_box_autoadd_log_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LogQueryView sse_decode_box_autoadd_log_query_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SavedSearchRuleInputView sse_decode_box_autoadd_saved_search_rule_input_view(
     SseDeserializer deserializer,
   );
@@ -694,6 +731,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LogEntryView> sse_decode_list_log_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlaylistOptionView> sse_decode_list_playlist_option_view(
     SseDeserializer deserializer,
   );
@@ -718,6 +760,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WorkSummary> sse_decode_list_work_summary(SseDeserializer deserializer);
+
+  @protected
+  LogEntryView sse_decode_log_entry_view(SseDeserializer deserializer);
+
+  @protected
+  LogLevelView sse_decode_log_level_view(SseDeserializer deserializer);
+
+  @protected
+  LogPageView sse_decode_log_page_view(SseDeserializer deserializer);
+
+  @protected
+  LogQueryView sse_decode_log_query_view(SseDeserializer deserializer);
 
   @protected
   ManualSelectionPlanView sse_decode_manual_selection_plan_view(
@@ -745,6 +799,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  LogLevelView? sse_decode_opt_box_autoadd_log_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlaylistOptionView sse_decode_playlist_option_view(
     SseDeserializer deserializer,
   );
@@ -769,6 +828,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SettingsView sse_decode_settings_view(SseDeserializer deserializer);
+
+  @protected
+  ShutdownReportView sse_decode_shutdown_report_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -1002,6 +1066,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_log_level_view(
+    LogLevelView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_log_query_view(
+    LogQueryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_saved_search_rule_input_view(
     SavedSearchRuleInputView self,
     SseSerializer serializer,
@@ -1176,6 +1252,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_log_entry_view(
+    List<LogEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_playlist_option_view(
     List<PlaylistOptionView> self,
     SseSerializer serializer,
@@ -1212,6 +1294,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_log_entry_view(LogEntryView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_log_level_view(LogLevelView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_log_page_view(LogPageView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_log_query_view(LogQueryView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_manual_selection_plan_view(
     ManualSelectionPlanView self,
     SseSerializer serializer,
@@ -1238,6 +1332,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_log_level_view(
+    LogLevelView? self,
     SseSerializer serializer,
   );
 
@@ -1273,6 +1373,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_settings_view(SettingsView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shutdown_report_view(
+    ShutdownReportView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

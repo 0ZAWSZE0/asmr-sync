@@ -69,6 +69,7 @@ dependencies = [
  "httpmock",
  "libc",
  "percent-encoding",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",

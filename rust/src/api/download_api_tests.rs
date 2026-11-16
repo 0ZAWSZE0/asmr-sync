@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::{
     AppError, ApplicationApi, DownloadTaskState, DownloadTaskView, ExclusionRuleInput,
-    ExclusionRuleKind, RemoteFileEntry, WorkDetail,
+    ExclusionRuleKind, LogQueryView, RemoteFileEntry, WorkDetail,
 };
 use crate::application::PlatformVolumeResolver;
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
@@ -1337,6 +1337,176 @@ fn download_requires_valid_saved_library_and_finalize_settings() {
         .expect_err("missing settings must fail before starting");
 
     assert_eq!(error.code, "invalid_download_settings");
+}
+
+#[test]
+fn unavailable_log_storage_does_not_break_the_download_path() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/logs-unavailable.mp3");
+        then.status(200).body("download-still-works");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let data_dir = program_dir.path().join("data");
+    std::fs::create_dir_all(&data_dir).expect("data directory");
+    std::fs::write(data_dir.join("logs"), b"not-a-directory").expect("blocking log file");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("log failure must not fail application startup");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    let work = work(vec![entry(
+        "logs-unavailable.mp3",
+        "logs-unavailable.mp3",
+        0,
+        false,
+        20,
+        Some(format!("{}/logs-unavailable.mp3", server.base_url())),
+    )]);
+
+    let started = api
+        .start_manual_download(work)
+        .expect("download should start despite unavailable logs");
+    let completed = wait_for_terminal(&api, &started.task_id);
+
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "download failed when logs were unavailable: {completed:?}"
+    );
+    assert_eq!(
+        std::fs::read(library_root.join("RJ01700554/logs-unavailable.mp3"))
+            .expect("downloaded file"),
+        b"download-still-works"
+    );
+    let error = api
+        .query_logs(LogQueryView {
+            minimum_level: None,
+            event_code: None,
+            keyword: None,
+            cursor: None,
+            limit: 20,
+        })
+        .expect_err("log storage should remain independently diagnosable");
+    assert_eq!(error.code, "log_storage_unavailable");
+    api.shutdown().expect("shutdown should succeed");
+}
+
+#[test]
+fn shutdown_pauses_active_download_preserves_staging_and_is_idempotent() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/shutdown.mp3");
+        then.status(200)
+            .delay(Duration::from_millis(900))
+            .body("shutdown");
+    });
+    let fixture = DownloadFixture::new();
+    let first_work = work(vec![entry(
+        "shutdown.mp3",
+        "shutdown.mp3",
+        0,
+        false,
+        8,
+        Some(format!("{}/shutdown.mp3", server.base_url())),
+    )]);
+    let started = fixture
+        .api
+        .start_manual_download(first_work)
+        .expect("download should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+
+    let report = fixture.api.shutdown().expect("shutdown should succeed");
+    let task = fixture
+        .api
+        .download_task(started.task_id.clone())
+        .expect("task lookup")
+        .expect("task should remain persisted");
+
+    assert!(report.scheduler_stopped);
+    assert!(report.active_downloads_finished);
+    assert!(report.staging_preserved);
+    assert!(!report.idempotent_replay);
+    assert_eq!(task.state, DownloadTaskState::Paused);
+    assert!(
+        Path::new(task.staging_path.as_deref().expect("staging path")).is_dir(),
+        "shutdown must preserve staging"
+    );
+    assert!(
+        !fixture.work_root("RJ01700554").exists(),
+        "shutdown must not expose a partial Work Root"
+    );
+
+    let task_logs = fixture
+        .api
+        .query_logs(LogQueryView {
+            minimum_level: None,
+            event_code: None,
+            keyword: Some(started.task_id.clone()),
+            cursor: None,
+            limit: 100,
+        })
+        .expect("task logs should be queryable");
+    assert!(
+        task_logs
+            .entries
+            .iter()
+            .any(|entry| entry.event_code == "download_started")
+    );
+    assert!(
+        task_logs
+            .entries
+            .iter()
+            .any(|entry| entry.event_code == "download_paused")
+    );
+    let shutdown_logs = fixture
+        .api
+        .query_logs(LogQueryView {
+            minimum_level: None,
+            event_code: None,
+            keyword: Some("shutdown".to_owned()),
+            cursor: None,
+            limit: 100,
+        })
+        .expect("shutdown logs should be queryable");
+    assert!(
+        shutdown_logs
+            .entries
+            .iter()
+            .any(|entry| { entry.event_code == "application_shutdown_started" })
+    );
+    assert!(
+        shutdown_logs
+            .entries
+            .iter()
+            .any(|entry| { entry.event_code == "application_shutdown_finished" })
+    );
+
+    let repeated = fixture.api.shutdown().expect("repeated shutdown");
+    assert!(repeated.idempotent_replay);
+    let error = fixture
+        .api
+        .start_manual_download(work(vec![entry(
+            "second.mp3",
+            "second.mp3",
+            0,
+            false,
+            1,
+            Some(format!("{}/second.mp3", server.base_url())),
+        )]))
+        .expect_err("shutdown must reject new work");
+    assert_eq!(error.code, "application_shutting_down");
 }
 
 #[test]
