@@ -1,0 +1,88 @@
+ASMR Sync 第三方软件声明
+========================
+
+本便携包包含第三方软件。完整的 Flutter/Dart 依赖许可文本随运行时资源提供于：
+  data\flutter_assets\NOTICES.Z
+
+主要组件与许可
+--------------
+1. Flutter、Dart、Flutter Windows Engine、Material Icons
+   Copyright 2013 The Flutter Authors
+   License: BSD 3-Clause
+   上游: https://github.com/flutter/flutter
+
+2. material_ui 1.11.0
+   Copyright 2013 The Flutter Authors
+   License: BSD 3-Clause
+
+3. flutter_local_notifications 23.0.2 与
+   flutter_local_notifications_windows 4.0.1
+   Copyright 2018-2024 Michael Bui
+   License: BSD 3-Clause
+
+4. nativeapi 0.6.1、tray_manager 0.9.0、window_manager 0.7.0
+   Copyright LiJianying and contributors
+   License: MIT
+
+5. Rust 依赖（随 asmr_sync_core.dll 分发）
+   - flutter_rust_bridge 2.13.0: MIT
+   - async-trait、percent-encoding、regex、serde、serde_json、tokio:
+     MIT 或 Apache-2.0
+   - reqwest: MIT 或 Apache-2.0
+   - rusqlite: MIT；其 bundled SQLite 为 Public Domain
+   - windows-sys: MIT 或 Apache-2.0
+   上游软件包及完整许可证:
+   https://crates.io/
+
+6. SQLite
+   Public Domain
+   上游: https://www.sqlite.org/
+
+7. Microsoft Visual C++ Redistributable（仅在包内出现对应 DLL 时）
+   相关 DLL 受 Microsoft 的可再分发条款约束，不属于 ASMR Sync 项目代码。
+   上游: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
+
+BSD 3-Clause 许可文本
+--------------------
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+MIT 许可文本
+------------
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
