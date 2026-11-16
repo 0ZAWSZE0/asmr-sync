@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::account_session::AccountSession;
@@ -24,13 +24,19 @@ use crate::api::{
     WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
+use crate::automatic_budget::{
+    consume_automatic_start_budget, load_budget_usage, record_automatic_network_usage,
+};
 use crate::automatic_source::{
     AutomaticSourceErrorKind, AutomaticSourceService, DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
     HttpAutomaticSourceService, SourceCandidate, is_valid_playlist_id,
 };
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
-use crate::download::{DownloadLifecycleObserver, DownloadManager, TransferBudgetStatus};
+use crate::download::{
+    DownloadLifecycleObserver, DownloadManager, FilesystemFinalizePreflightProbe,
+    FinalizePreflightProbe, TransferReservation,
+};
 use crate::exclusion::{
     NormalizedExclusionRule, append_supplemental_rules, matching_rules, normalize_exclusion_rule,
     normalized_rule_from_view,
@@ -92,12 +98,19 @@ impl VolumeResolver for PlatformVolumeResolver {
     }
 }
 
+#[derive(Default)]
+struct AutomaticTransferReservations {
+    day: String,
+    reserved_bytes: u64,
+}
+
 struct AutomaticCandidateLifecycleObserver {
     database_path: PathBuf,
     automatic_schedule: Arc<Mutex<crate::api::AutomaticScheduleConfigView>>,
     clock: Arc<dyn Clock>,
     logs: Arc<LogService>,
     last_logged_states: Mutex<HashMap<String, crate::api::DownloadTaskState>>,
+    transfer_reservations: Mutex<AutomaticTransferReservations>,
 }
 
 impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
@@ -112,12 +125,61 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
         .map(|_| ())
     }
 
-    fn transferred(
+    fn reserve_transfer(
+        &self,
+        _queue_id: i64,
+        _task_id: &str,
+        requested_bytes: u64,
+    ) -> Result<TransferReservation, AppError> {
+        let day = shanghai_day_key(self.clock.now_epoch_seconds());
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let connection = open_database(&self.database_path)?;
+        let usage = load_budget_usage(&connection, &day)?;
+        let mut reservations = self
+            .transfer_reservations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if reservations.day != day {
+            reservations.day = day.clone();
+            reservations.reserved_bytes = 0;
+        }
+        let reserved = i64::try_from(reservations.reserved_bytes).unwrap_or(i64::MAX);
+        let remaining = config
+            .max_download_bytes_per_day
+            .saturating_sub(usage.downloaded_bytes)
+            .saturating_sub(reserved)
+            .max(0);
+        let exhausted_message = format!(
+            "自动同步已达到 {day} 的 {} 字节下载预算，任务已暂停并保留暂存文件。",
+            config.max_download_bytes_per_day
+        );
+        if remaining == 0 {
+            return Ok(TransferReservation::Exhausted(exhausted_message));
+        }
+        let bytes = requested_bytes.min(u64::try_from(remaining).unwrap_or(u64::MAX));
+        reservations.reserved_bytes = reservations.reserved_bytes.saturating_add(bytes);
+        Ok(TransferReservation::Limited {
+            bytes,
+            exhausted_message,
+        })
+    }
+
+    fn settle_transfer(
         &self,
         queue_id: i64,
         task_id: &str,
+        reserved_bytes: u64,
         network_transferred_bytes: u64,
-    ) -> Result<TransferBudgetStatus, AppError> {
+    ) -> Result<(), AppError> {
+        let mut reservations = self
+            .transfer_reservations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reservations.reserved_bytes = reservations.reserved_bytes.saturating_sub(reserved_bytes);
         let day = shanghai_day_key(self.clock.now_epoch_seconds());
         let mut connection = open_database(&self.database_path)?;
         record_automatic_network_usage(
@@ -134,13 +196,12 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             .clone();
         let usage = load_budget_usage(&connection, &day)?;
         if usage.downloaded_bytes > config.max_download_bytes_per_day {
-            Ok(TransferBudgetStatus::Exhausted(format!(
-                "自动同步已达到 {day} 的 {} 字节下载预算，任务已暂停并保留暂存文件。",
-                config.max_download_bytes_per_day
-            )))
-        } else {
-            Ok(TransferBudgetStatus::Continue)
+            return Err(AppError::new(
+                "automatic_download_budget_accounting_error",
+                "Automatic download accounting exceeded the reserved daily budget.",
+            ));
         }
+        Ok(())
     }
 
     fn task_started(&self, task: &DownloadTaskView) {
@@ -348,6 +409,29 @@ impl ApplicationCore {
         automatic_source_service: Arc<dyn AutomaticSourceService>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, AppError> {
+        Self::initialize_with_services_clock_and_finalize_preflight(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+            automatic_source_service,
+            clock,
+            Arc::new(FilesystemFinalizePreflightProbe),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn initialize_with_services_clock_and_finalize_preflight(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn CatalogService>,
+        automatic_source_service: Arc<dyn AutomaticSourceService>,
+        clock: Arc<dyn Clock>,
+        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
+    ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
             return Err(AppError::new(
@@ -398,6 +482,7 @@ impl ApplicationCore {
             clock: clock.clone(),
             logs: logs.clone(),
             last_logged_states: Mutex::new(HashMap::new()),
+            transfer_reservations: Mutex::new(AutomaticTransferReservations::default()),
         });
 
         Ok(Self {
@@ -421,6 +506,7 @@ impl ApplicationCore {
                 download_settings,
                 database_path.clone(),
                 Some(lifecycle_observer),
+                finalize_preflight,
             )?,
             logs,
             shutdown_requested: AtomicBool::new(false),
@@ -428,6 +514,30 @@ impl ApplicationCore {
             shutdown_lock: Mutex::new(()),
             scheduler_thread: Mutex::new(None),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn initialize_with_test_finalize_preflight(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
+    ) -> Result<Self, AppError> {
+        let catalog = Arc::new(CatalogClient::new()?);
+        let automatic_source_service = Arc::new(HttpAutomaticSourceService::new(
+            DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
+        ));
+        Self::initialize_with_services_clock_and_finalize_preflight(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+            automatic_source_service,
+            Arc::new(SystemClock),
+            finalize_preflight,
+        )
     }
 
     pub(crate) fn start_background_scheduler(self: &Arc<Self>) {
@@ -1582,7 +1692,7 @@ impl ApplicationCore {
                 continue;
             }
             let mut source_rules = global_rules.clone();
-            append_supplemental_rules(&mut source_rules, config.exclusion_rules.clone())?;
+            append_supplemental_rules(&mut source_rules, config.filters.exclusion_rules.clone())?;
             let scan = match config.kind {
                 AutomaticSourceKind::Popular => {
                     self.automatic_source_service.scan_popular(&config).await
@@ -2136,7 +2246,7 @@ impl ApplicationCore {
     ) -> AutomaticCandidateView {
         let internal_work_id = candidate.internal_work_id;
         let mut view = candidate_view(source, source_key, source_label, candidate);
-        if view.status != AutomaticCandidateStatus::Included || rules.is_empty() {
+        if view.status != AutomaticCandidateStatus::Included {
             return view;
         }
 
@@ -2145,8 +2255,26 @@ impl ApplicationCore {
                 view.estimated_size_bytes = Some(total_file_size(&tree));
                 view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
                 view.excluded_files = excluded_candidate_files(&tree, rules);
-                if !view.excluded_files.is_empty() {
-                    view.status = AutomaticCandidateStatus::Excluded;
+                let work = work_detail_from_candidate(&view, tree);
+                match crate::download::plan_audio_priority_selection_with_exclusions(&work, rules) {
+                    Ok(_) => {}
+                    Err(error) if error.code == "no_audio_format_available" => {
+                        view.status = AutomaticCandidateStatus::Excluded;
+                        view.filter_reasons.push(CandidateFilterReasonView {
+                            kind: CandidateFilterKind::NoAudioFormat,
+                            message: "排除规则应用后没有可用的 MP3、WAV 或 FLAC 音频。".to_owned(),
+                        });
+                    }
+                    Err(error) => {
+                        view.status = AutomaticCandidateStatus::EvaluationUnavailable;
+                        view.filter_reasons.push(CandidateFilterReasonView {
+                            kind: CandidateFilterKind::ExclusionEvaluationUnavailable,
+                            message: format!(
+                                "无法判断排除规则下是否仍有可用音频：{}",
+                                error.message
+                            ),
+                        });
+                    }
                 }
             }
             Err(error) => {
@@ -3100,16 +3228,7 @@ fn default_automatic_source(kind: AutomaticSourceKind) -> AutomaticSourceConfigV
         top_n: 100,
         page_start: 1,
         page_end: 1,
-        subtitle_only: true,
-        age_categories: Vec::new(),
-        release_from: None,
-        release_to: None,
-        circles: Vec::new(),
-        voice_actors: Vec::new(),
-        tags: Vec::new(),
-        min_rating: None,
-        min_sales: None,
-        exclusion_rules: Vec::new(),
+        filters: AutomaticSourceFilterView::default(),
     }
 }
 
@@ -3373,44 +3492,8 @@ fn normalize_automatic_source_config(
             "The page range must be positive and its start must not exceed its end.",
         ));
     }
-    if let Some(value) = config.min_rating {
-        if !value.is_finite() || !(0.0..=5.0).contains(&value) {
-            return Err(invalid_automatic_source(
-                "The minimum rating must be between 0 and 5.",
-            ));
-        }
-    }
-    if config.min_sales.is_some_and(|value| value < 0) {
-        return Err(invalid_automatic_source(
-            "The minimum sales threshold cannot be negative.",
-        ));
-    }
-    config.age_categories = normalize_source_values(config.age_categories);
-    config.circles = normalize_source_values(config.circles);
-    config.voice_actors = normalize_source_values(config.voice_actors);
-    config.tags = normalize_source_values(config.tags);
-    config.release_from = normalize_optional_date(config.release_from, "release start")?;
-    config.release_to = normalize_optional_date(config.release_to, "release end")?;
-    if let (Some(from), Some(to)) = (&config.release_from, &config.release_to) {
-        if from > to {
-            return Err(invalid_automatic_source(
-                "The release-date start must not be after its end.",
-            ));
-        }
-    }
-
-    let mut seen = HashSet::new();
-    let mut normalized_rules = Vec::new();
-    for rule in config.exclusion_rules {
-        let rule = normalize_exclusion_rule(&rule)?;
-        if seen.insert((rule.kind, rule.value.clone())) {
-            normalized_rules.push(ExclusionRuleInput {
-                kind: rule.kind,
-                value: rule.value,
-            });
-        }
-    }
-    config.exclusion_rules = normalized_rules;
+    config.filters = normalize_source_filter(config.filters)
+        .map_err(|message| invalid_automatic_source(message))?;
     Ok(config)
 }
 
@@ -3589,222 +3672,6 @@ fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
         notifications_enabled: read_bool_setting(connection, "notifications_enabled", true)?,
         log_retention_days,
     })
-}
-
-fn consume_automatic_start_budget(
-    connection: &mut Connection,
-    queue_id: i64,
-    day: &str,
-    config: &crate::api::AutomaticScheduleConfigView,
-    estimated_bytes: i64,
-) -> Result<(), AppError> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot begin automatic budget accounting: {error}"),
-            )
-        })?;
-    let usage = load_budget_usage(&transaction, day)?;
-    if estimated_bytes
-        > config
-            .max_download_bytes_per_day
-            .saturating_sub(usage.downloaded_bytes)
-    {
-        return Err(AppError::new(
-            "automatic_download_budget_exhausted",
-            format!(
-                "候选预计需要 {estimated_bytes} 字节，但 {day} 仅剩余 {} 字节自动下载预算；候选保持待处理。",
-                config
-                    .max_download_bytes_per_day
-                    .saturating_sub(usage.downloaded_bytes)
-            ),
-        ));
-    }
-
-    let already_consumed = transaction
-        .query_row(
-            "SELECT 1 FROM automatic_new_work_slots WHERE queue_id = ?1",
-            [queue_id],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot inspect automatic new-Work slots: {error}"),
-            )
-        })?
-        .is_some();
-    if already_consumed {
-        transaction.commit().map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot finish automatic budget accounting: {error}"),
-            )
-        })?;
-        return Ok(());
-    }
-
-    let started_today: i64 = transaction
-        .query_row(
-            "SELECT COUNT(*) FROM automatic_new_work_slots WHERE day = ?1",
-            [day],
-            |row| row.get(0),
-        )
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot count automatic new-Work slots: {error}"),
-            )
-        })?;
-    if started_today >= i64::from(config.max_new_works_per_day) {
-        return Err(AppError::new(
-            "automatic_new_work_budget_exhausted",
-            format!(
-                "The automatic new-Work limit of {} has been reached for {day}.",
-                config.max_new_works_per_day
-            ),
-        ));
-    }
-    transaction
-        .execute(
-            "INSERT INTO automatic_new_work_slots (queue_id, day) VALUES (?1, ?2)",
-            rusqlite::params![queue_id, day],
-        )
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot consume an automatic new-Work slot: {error}"),
-            )
-        })?;
-    transaction
-        .execute(
-            "INSERT INTO automatic_daily_usage (day, new_works_started, downloaded_bytes)
-             VALUES (?1, 1, 0)
-             ON CONFLICT(day) DO UPDATE SET
-                 new_works_started = new_works_started + 1",
-            [day],
-        )
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot update automatic new-Work usage: {error}"),
-            )
-        })?;
-    transaction.commit().map_err(|error| {
-        AppError::new(
-            "database_unavailable",
-            format!("Cannot commit automatic budget accounting: {error}"),
-        )
-    })
-}
-
-fn record_automatic_network_usage(
-    connection: &mut Connection,
-    day: &str,
-    queue_id: i64,
-    task_id: &str,
-    network_transferred_bytes: u64,
-) -> Result<(), AppError> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot begin automatic transfer accounting: {error}"),
-            )
-        })?;
-    let previous = transaction
-        .query_row(
-            "SELECT transferred_bytes FROM automatic_task_network_usage WHERE task_id = ?1",
-            [task_id],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot load automatic transfer accounting: {error}"),
-            )
-        })?
-        .unwrap_or_default()
-        .max(0);
-    let current = i64::try_from(network_transferred_bytes).unwrap_or(i64::MAX);
-    let delta = current.saturating_sub(previous);
-    if delta > 0 {
-        transaction
-            .execute(
-                "INSERT INTO automatic_task_network_usage
-                    (task_id, queue_id, transferred_bytes)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(task_id) DO UPDATE SET
-                    queue_id = excluded.queue_id,
-                    transferred_bytes = MAX(transferred_bytes, excluded.transferred_bytes)",
-                rusqlite::params![task_id, queue_id, current],
-            )
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Cannot update automatic transfer accounting: {error}"),
-                )
-            })?;
-        transaction
-            .execute(
-                "INSERT INTO automatic_daily_usage (day, new_works_started, downloaded_bytes)
-                 VALUES (?1, 0, ?2)
-                 ON CONFLICT(day) DO UPDATE SET
-                    downloaded_bytes = downloaded_bytes + excluded.downloaded_bytes",
-                rusqlite::params![day, delta],
-            )
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Cannot update automatic download usage: {error}"),
-                )
-            })?;
-    }
-    transaction.commit().map_err(|error| {
-        AppError::new(
-            "database_unavailable",
-            format!("Cannot commit automatic transfer accounting: {error}"),
-        )
-    })
-}
-
-fn load_budget_usage(
-    connection: &Connection,
-    day: &str,
-) -> Result<crate::api::AutomaticBudgetUsageView, AppError> {
-    connection
-        .query_row(
-            "SELECT new_works_started, downloaded_bytes
-             FROM automatic_daily_usage
-             WHERE day = ?1",
-            [day],
-            |row| {
-                Ok(crate::api::AutomaticBudgetUsageView {
-                    day: day.to_owned(),
-                    new_works_started: row.get(0)?,
-                    downloaded_bytes: row.get(1)?,
-                })
-            },
-        )
-        .optional()
-        .map(|usage| {
-            usage.unwrap_or(crate::api::AutomaticBudgetUsageView {
-                day: day.to_owned(),
-                new_works_started: 0,
-                downloaded_bytes: 0,
-            })
-        })
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot load automatic daily budget usage: {error}"),
-            )
-        })
 }
 
 fn automatic_schedule_setting_values(

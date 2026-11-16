@@ -15,6 +15,7 @@ use super::{
 use crate::application::PlatformVolumeResolver;
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
 use crate::credential_vault::CredentialVault;
+use crate::download::FinalizePreflightProbe;
 
 struct OfflineAsmrOneApi;
 
@@ -1743,8 +1744,7 @@ fn cancellation_preserves_staging_until_explicit_cleanup_is_requested() {
         .expect("running task should cancel");
     let cancelled = wait_for_terminal(&fixture.api, &started.task_id);
     let staging_root = PathBuf::from(cancelled.staging_path.as_deref().expect("staging path"));
-    let task_temp = staging_root.parent().expect("task temp").to_owned();
-    assert!(task_temp.is_dir(), "cancellation must preserve staging");
+    assert!(staging_root.is_dir(), "cancellation must preserve staging");
 
     let cleaned = fixture
         .api
@@ -1754,8 +1754,8 @@ fn cancellation_preserves_staging_until_explicit_cleanup_is_requested() {
     assert_eq!(cleaned.state, DownloadTaskState::Cancelled);
     assert_eq!(cleaned.staging_path, None);
     assert!(
-        !task_temp.exists(),
-        "cleanup must remove the task temp directory"
+        !staging_root.exists(),
+        "cleanup must remove the Work staging directory"
     );
     assert!(!fixture.work_root("RJ01700554").exists());
     assert_eq!(
@@ -1944,6 +1944,152 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
     server.join().expect("parallel download server");
 }
 
+struct RejectingFinalizePreflight;
+
+impl FinalizePreflightProbe for RejectingFinalizePreflight {
+    fn verify(&self, _finalize_directory: &Path, _library_root: &Path) -> Result<(), AppError> {
+        Err(AppError::new(
+            "finalize_rename_unsupported",
+            "fixture finalize rename failure",
+        ))
+    }
+}
+
+#[test]
+fn a_second_download_for_the_same_work_is_rejected_while_staging_is_owned() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/same-work.bin");
+        then.status(200)
+            .delay(Duration::from_millis(500))
+            .body("data");
+    });
+    let fixture = DownloadFixture::new();
+    let make_work = || {
+        work(vec![entry(
+            "same-work.bin",
+            "same-work.bin",
+            0,
+            false,
+            4,
+            Some(format!("{}/same-work.bin", server.base_url())),
+        )])
+    };
+
+    let first = fixture
+        .api
+        .start_manual_download(make_work())
+        .expect("first Work download should start");
+    let error = fixture
+        .api
+        .start_manual_download(make_work())
+        .expect_err("a second task for the same staging Work must be rejected");
+    assert_eq!(error.code, "staging_work_exists");
+    assert!(error.message.contains(&first.task_id));
+
+    fixture
+        .api
+        .cancel_download(first.task_id.clone())
+        .expect("first task should cancel");
+    let cancelled = wait_for_terminal(&fixture.api, &first.task_id);
+    assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
+}
+
+#[test]
+fn finalize_rename_preflight_fails_before_task_creation_or_network_access() {
+    let server = MockServer::start();
+    let file_request = server.mock(|when, then| {
+        when.method(GET).path("/preflight.bin");
+        then.status(200).body("must not download");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies_and_finalize_preflight(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(RejectingFinalizePreflight),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save before the task-level preflight");
+    let work = work(vec![entry(
+        "preflight.bin",
+        "preflight.bin",
+        0,
+        false,
+        17,
+        Some(format!("{}/preflight.bin", server.base_url())),
+    )]);
+
+    let error = api
+        .start_manual_download(work)
+        .expect_err("rename-incompatible finalize storage must fail before transfer");
+
+    assert_eq!(error.code, "finalize_rename_unsupported");
+    file_request.assert_calls(0);
+    assert!(api.download_tasks().is_empty());
+    assert!(!program_dir.path().join("temp/RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "preflight must not expose or leave a Work Root"
+    );
+}
+
+#[test]
+fn staging_work_root_uses_the_program_temp_directory_and_is_removed_after_commit() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/temp-layout.bin");
+        then.status(200).body("data");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "temp-layout.bin",
+        "temp-layout.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/temp-layout.bin", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    assert_eq!(
+        started.staging_path.as_deref(),
+        Some(
+            fixture
+                ._program_dir
+                .path()
+                .join("temp")
+                .join("RJ01700554")
+                .to_string_lossy()
+                .as_ref()
+        ),
+        "staging must be exactly program-directory temp/<RJxxxx>"
+    );
+
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert!(!fixture._program_dir.path().join("temp/RJ01700554").exists());
+    assert!(
+        fixture
+            .work_root("RJ01700554")
+            .join("temp-layout.bin")
+            .is_file()
+    );
+}
+
 #[test]
 fn insufficient_free_space_fails_before_task_creation_or_network_access() {
     let server = MockServer::start();
@@ -1978,14 +2124,10 @@ fn insufficient_free_space_fails_before_task_creation_or_network_access() {
             .count(),
         0
     );
-    let downloads = fixture._program_dir.path().join("temp/downloads");
+    let staging = fixture._program_dir.path().join("temp/RJ01700554");
     assert!(
-        !downloads.exists()
-            || std::fs::read_dir(downloads)
-                .expect("downloads directory")
-                .next()
-                .is_none(),
-        "preflight rejection must not leave a task staging directory"
+        !staging.exists(),
+        "preflight rejection must not leave a Work staging directory"
     );
 }
 

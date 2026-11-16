@@ -1,3 +1,5 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -175,16 +177,18 @@ fn source_config() -> AutomaticSourceConfigView {
         top_n: 20,
         page_start: 1,
         page_end: 1,
-        subtitle_only: false,
-        age_categories: vec![],
-        release_from: None,
-        release_to: None,
-        circles: vec![],
-        voice_actors: vec![],
-        tags: vec![],
-        min_rating: None,
-        min_sales: None,
-        exclusion_rules: vec![],
+        filters: crate::api::AutomaticSourceFilterView {
+            subtitle_only: false,
+            age_categories: vec![],
+            release_from: None,
+            release_to: None,
+            circles: vec![],
+            voice_actors: vec![],
+            tags: vec![],
+            min_rating: None,
+            min_sales: None,
+            exclusion_rules: vec![],
+        },
     }
 }
 
@@ -198,6 +202,43 @@ fn initialize_api(program_dir: &Path, catalog: Arc<FixtureCatalog>) -> Applicati
         Arc::new(FixtureSourceService),
     )
     .expect("fixture application should initialize")
+}
+
+fn start_retrying_download_server() -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("retry budget server");
+    let base_url = format!(
+        "http://{}",
+        listener.local_addr().expect("retry budget server address")
+    );
+    let handle = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().expect("retry budget connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("retry budget timeout");
+            let mut request = [0_u8; 4096];
+            let read = stream
+                .read(&mut request)
+                .expect("retry budget request headers");
+            assert!(read > 0, "download client closed before sending headers");
+            if attempt == 1 {
+                let request = String::from_utf8_lossy(&request[..read]);
+                assert!(
+                    request.to_ascii_lowercase().contains("range: bytes=4-"),
+                    "the retry should request the preserved byte range: {request}"
+                );
+            }
+            let body: &[u8] = if attempt == 0 { b"abcd" } else { b"abcdefgh" };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n"
+            )
+            .expect("retry budget headers");
+            stream.write_all(body).expect("retry budget body");
+            stream.flush().expect("retry budget flush");
+        }
+    });
+    (base_url, handle)
 }
 
 fn wait_for_task(
@@ -395,9 +436,11 @@ async fn successful_execution_uses_the_persisted_plan_and_commits_only_after_fin
         task.state == DownloadTaskState::Downloading
     });
     assert!(!library_root.join(WORK_ID).exists());
-    assert!(downloading.staging_path.as_deref().is_some_and(|path| {
-        Path::new(path).starts_with(program_dir.path().join("temp").join("downloads"))
-    }));
+    assert!(
+        downloading.staging_path.as_deref().is_some_and(|path| {
+            Path::new(path) == program_dir.path().join("temp").join(WORK_ID)
+        })
+    );
 
     let completed = wait_for_task(&api, &started.task_id, |task| {
         task.state == DownloadTaskState::Completed
@@ -702,4 +745,70 @@ async fn execution_never_switches_away_from_a_persisted_audio_format_after_plann
             .is_some_and(|reason| reason.contains("Remote File Tree 已变化"))
     );
     assert!(!library_root.join(WORK_ID).exists());
+}
+
+#[tokio::test]
+async fn automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_exceeded() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let (base_url, server) = start_retrying_download_server();
+    let catalog = Arc::new(FixtureCatalog::new(vec![RemoteFileEntry {
+        path: "audio/track.mp3".to_owned(),
+        name: "track.mp3".to_owned(),
+        depth: 1,
+        is_directory: false,
+        size_bytes: 8,
+        download_url: Some(format!("{base_url}/track.mp3")),
+    }]));
+    let api = initialize_api(program_dir.path(), catalog);
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config())
+        .expect("popular source should save");
+    api.save_automatic_schedule(super::AutomaticScheduleConfigView {
+        max_download_bytes_per_day: 10,
+        ..super::AutomaticScheduleConfigView::default()
+    })
+    .expect("small daily budget should save");
+
+    let refreshed = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("candidate should be planned");
+    let queue_id = refreshed.pending[0].queue_id;
+    let execution = api
+        .start_automatic_candidate(queue_id)
+        .await
+        .expect("automatic task should start");
+    let task = execution.task.expect("task should be created");
+    let paused = wait_for_task(&api, &task.task_id, |task| {
+        task.state == DownloadTaskState::Paused
+    });
+    assert_eq!(
+        paused.error_code.as_deref(),
+        Some("automatic_download_budget_exhausted")
+    );
+
+    let usage = api
+        .automatic_schedule_status()
+        .expect("schedule status")
+        .usage;
+    assert_eq!(
+        usage.downloaded_bytes, 10,
+        "the retry must be stopped at the exact remaining budget"
+    );
+    assert!(!library_root.join(WORK_ID).exists());
+    let staging = Path::new(paused.staging_path.as_deref().expect("staging path"));
+    assert!(staging.is_dir());
+    let partial = staging.join("audio/.track.mp3.asmr-sync.part");
+    assert_eq!(
+        std::fs::metadata(partial).expect("partial file").len(),
+        6,
+        "the retry may only write the six bytes left in the daily budget"
+    );
+    server.join().expect("retry server");
 }

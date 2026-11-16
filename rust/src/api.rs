@@ -144,6 +144,7 @@ pub struct SavedSearchRuleInputView {
     pub top_n: i32,
     pub page_start: i32,
     pub page_end: i32,
+    #[serde(flatten)]
     pub filters: AutomaticSourceFilterView,
 }
 
@@ -181,16 +182,7 @@ pub struct AutomaticSourceConfigView {
     pub top_n: i32,
     pub page_start: i32,
     pub page_end: i32,
-    pub subtitle_only: bool,
-    pub age_categories: Vec<String>,
-    pub release_from: Option<String>,
-    pub release_to: Option<String>,
-    pub circles: Vec<String>,
-    pub voice_actors: Vec<String>,
-    pub tags: Vec<String>,
-    pub min_rating: Option<f64>,
-    pub min_sales: Option<i64>,
-    pub exclusion_rules: Vec<ExclusionRuleInput>,
+    pub filters: AutomaticSourceFilterView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +195,7 @@ pub enum CandidateFilterKind {
     Tag,
     Rating,
     Sales,
+    NoAudioFormat,
     ExclusionEvaluationUnavailable,
 }
 
@@ -591,6 +584,25 @@ impl ApplicationApi {
         )?);
         inner.start_background_scheduler();
         Ok(Self { inner })
+    }
+
+    #[cfg(test)]
+    fn initialize_with_dependencies_and_finalize_preflight(
+        program_directory: String,
+        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        finalize_preflight: Arc<dyn crate::download::FinalizePreflightProbe>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            inner: Arc::new(ApplicationCore::initialize_with_test_finalize_preflight(
+                program_directory,
+                volume_resolver,
+                asmr_one_api,
+                credential_vault,
+                finalize_preflight,
+            )?),
+        })
     }
 
     #[cfg(test)]

@@ -3,7 +3,10 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Url;
 use serde::Deserialize;
 
-use crate::api::{AutomaticSourceConfigView, CandidateFilterKind, CandidateFilterReasonView};
+use crate::api::{
+    AutomaticSourceConfigView, AutomaticSourceFilterView, CandidateFilterKind,
+    CandidateFilterReasonView,
+};
 
 pub(crate) const DEFAULT_AUTOMATIC_SOURCE_BASE_URL: &str = "https://api.asmr.one/api/";
 pub(crate) const SYSTEM_PLAYLIST_MARKED: &str = "__SYS_PLAYLIST_MARKED";
@@ -313,8 +316,7 @@ impl HttpAutomaticSourceService {
                 break;
             }
         }
-        let filter_config = config.filters.to_config();
-        apply_metadata_filters(&filter_config, &mut candidates);
+        apply_metadata_filters(&config.filters, &mut candidates);
         Ok(candidates)
     }
 
@@ -334,7 +336,7 @@ impl HttpAutomaticSourceService {
         let url = self.endpoint_url(&format!("search/{encoded_query}"))?;
         let page_size = 100u32;
         let top_n = usize::try_from(rule.top_n.max(0)).unwrap_or(usize::MAX);
-        let filter_config = rule.filters.to_config();
+        let filter_config = &rule.filters;
         let mut candidates = Vec::new();
         let mut seen_work_ids = std::collections::HashSet::new();
         let mut fetched_count = 0usize;
@@ -364,7 +366,7 @@ impl HttpAutomaticSourceService {
                     page_candidates.push(candidate);
                 }
             }
-            apply_metadata_filters(&filter_config, &mut page_candidates);
+            apply_metadata_filters(filter_config, &mut page_candidates);
             candidates.extend(page_candidates);
             let included_count = candidates
                 .iter()
@@ -454,28 +456,6 @@ impl HttpAutomaticSourceService {
     }
 }
 
-impl crate::api::AutomaticSourceFilterView {
-    fn to_config(&self) -> AutomaticSourceConfigView {
-        AutomaticSourceConfigView {
-            kind: crate::api::AutomaticSourceKind::Popular,
-            enabled: true,
-            top_n: 100,
-            page_start: 1,
-            page_end: 1,
-            subtitle_only: self.subtitle_only,
-            age_categories: self.age_categories.clone(),
-            release_from: self.release_from.clone(),
-            release_to: self.release_to.clone(),
-            circles: self.circles.clone(),
-            voice_actors: self.voice_actors.clone(),
-            tags: self.tags.clone(),
-            min_rating: self.min_rating,
-            min_sales: self.min_sales,
-            exclusion_rules: self.exclusion_rules.clone(),
-        }
-    }
-}
-
 #[async_trait]
 impl AutomaticSourceService for HttpAutomaticSourceService {
     async fn scan_popular(
@@ -494,7 +474,7 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
                 keyword: " ",
                 page: page_number,
                 page_size,
-                subtitle: i32::from(config.subtitle_only),
+                subtitle: i32::from(config.filters.subtitle_only),
                 local_subtitled_works: Vec::<String>::new(),
                 with_playlist_status: Vec::<String>::new(),
             };
@@ -509,7 +489,7 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
                 candidates.push(candidate);
             }
         }
-        apply_metadata_filters(config, &mut candidates);
+        apply_metadata_filters(&config.filters, &mut candidates);
         Ok(candidates)
     }
 
@@ -546,7 +526,7 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
                 recommender_uuid,
                 page: page_number,
                 page_size,
-                subtitle: i32::from(config.subtitle_only),
+                subtitle: i32::from(config.filters.subtitle_only),
                 local_subtitled_works: Vec::<String>::new(),
                 with_playlist_status: Vec::<String>::new(),
             };
@@ -562,7 +542,7 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
                 candidates.push(work.into_candidate(rank_offset + index)?);
             }
         }
-        apply_metadata_filters(config, &mut candidates);
+        apply_metadata_filters(&config.filters, &mut candidates);
         Ok(candidates)
     }
 
@@ -886,14 +866,14 @@ fn entities_match_keys(entities: &[ApiNamedEntity]) -> Vec<String> {
     keys
 }
 
-fn apply_metadata_filters(config: &AutomaticSourceConfigView, candidates: &mut [SourceCandidate]) {
-    let age_categories = normalized_tokens(&config.age_categories);
-    let circles = normalized_tokens(&config.circles);
-    let voice_actors = normalized_tokens(&config.voice_actors);
-    let tags = normalized_tokens(&config.tags);
+fn apply_metadata_filters(filters: &AutomaticSourceFilterView, candidates: &mut [SourceCandidate]) {
+    let age_categories = normalized_tokens(&filters.age_categories);
+    let circles = normalized_tokens(&filters.circles);
+    let voice_actors = normalized_tokens(&filters.voice_actors);
+    let tags = normalized_tokens(&filters.tags);
     for candidate in candidates {
         let mut reasons = Vec::new();
-        if config.subtitle_only && !candidate.has_subtitle {
+        if filters.subtitle_only && !candidate.has_subtitle {
             reasons.push(filter_reason(
                 CandidateFilterKind::Subtitle,
                 "站点未标记该作品带字幕。",
@@ -911,13 +891,13 @@ fn apply_metadata_filters(config: &AutomaticSourceConfigView, candidates: &mut [
                 "年龄分级不符合来源筛选。",
             ));
         }
-        if config.release_from.is_some() || config.release_to.is_some() {
+        if filters.release_from.is_some() || filters.release_to.is_some() {
             let release = candidate.release_date.as_deref();
-            let outside_from = config
+            let outside_from = filters
                 .release_from
                 .as_deref()
                 .is_some_and(|from| release.is_none_or(|value| value < from));
-            let outside_to = config
+            let outside_to = filters
                 .release_to
                 .as_deref()
                 .is_some_and(|to| release.is_none_or(|value| value > to));
@@ -948,7 +928,7 @@ fn apply_metadata_filters(config: &AutomaticSourceConfigView, candidates: &mut [
                 "标签不符合来源筛选。",
             ));
         }
-        if let Some(min_rating) = config.min_rating {
+        if let Some(min_rating) = filters.min_rating {
             if candidate
                 .rating
                 .is_none_or(|rating| rating + f64::EPSILON < min_rating)
@@ -959,7 +939,7 @@ fn apply_metadata_filters(config: &AutomaticSourceConfigView, candidates: &mut [
                 ));
             }
         }
-        if let Some(min_sales) = config.min_sales {
+        if let Some(min_sales) = filters.min_sales {
             if candidate
                 .download_count
                 .is_none_or(|sales| sales < min_sales)
@@ -1458,16 +1438,18 @@ mod tests {
                     top_n: 20,
                     page_start: 1,
                     page_end: 1,
-                    subtitle_only: false,
-                    age_categories: vec![],
-                    release_from: None,
-                    release_to: None,
-                    circles: vec![],
-                    voice_actors: vec![],
-                    tags: vec![],
-                    min_rating: None,
-                    min_sales: None,
-                    exclusion_rules: vec![],
+                    filters: crate::api::AutomaticSourceFilterView {
+                        subtitle_only: false,
+                        age_categories: vec![],
+                        release_from: None,
+                        release_to: None,
+                        circles: vec![],
+                        voice_actors: vec![],
+                        tags: vec![],
+                        min_rating: None,
+                        min_sales: None,
+                        exclusion_rules: vec![],
+                    },
                 },
                 &crate::account_session::AccountCredentials {
                     token: "jwt-must-not-leak".to_owned(),
@@ -1493,16 +1475,18 @@ mod tests {
                     top_n: 20,
                     page_start: 1,
                     page_end: 1,
-                    subtitle_only: false,
-                    age_categories: vec![],
-                    release_from: None,
-                    release_to: None,
-                    circles: vec![],
-                    voice_actors: vec![],
-                    tags: vec![],
-                    min_rating: None,
-                    min_sales: None,
-                    exclusion_rules: vec![],
+                    filters: crate::api::AutomaticSourceFilterView {
+                        subtitle_only: false,
+                        age_categories: vec![],
+                        release_from: None,
+                        release_to: None,
+                        circles: vec![],
+                        voice_actors: vec![],
+                        tags: vec![],
+                        min_rating: None,
+                        min_sales: None,
+                        exclusion_rules: vec![],
+                    },
                 },
                 &crate::account_session::AccountCredentials {
                     token: "jwt-user-secret".to_owned(),
@@ -1543,16 +1527,18 @@ mod tests {
                 top_n: 20,
                 page_start: 1,
                 page_end: 1,
-                subtitle_only: false,
-                age_categories: vec![],
-                release_from: None,
-                release_to: None,
-                circles: vec![],
-                voice_actors: vec![],
-                tags: vec![],
-                min_rating: None,
-                min_sales: None,
-                exclusion_rules: vec![],
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    age_categories: vec![],
+                    release_from: None,
+                    release_to: None,
+                    circles: vec![],
+                    voice_actors: vec![],
+                    tags: vec![],
+                    min_rating: None,
+                    min_sales: None,
+                    exclusion_rules: vec![],
+                },
             })
             .await
             .expect_err("empty Work IDs must not be accepted");
@@ -1613,16 +1599,18 @@ mod tests {
                     top_n: 5,
                     page_start: 1,
                     page_end: 2,
-                    subtitle_only: false,
-                    age_categories: vec![],
-                    release_from: None,
-                    release_to: None,
-                    circles: vec![],
-                    voice_actors: vec![],
-                    tags: vec![],
-                    min_rating: None,
-                    min_sales: None,
-                    exclusion_rules: vec![],
+                    filters: crate::api::AutomaticSourceFilterView {
+                        subtitle_only: false,
+                        age_categories: vec![],
+                        release_from: None,
+                        release_to: None,
+                        circles: vec![],
+                        voice_actors: vec![],
+                        tags: vec![],
+                        min_rating: None,
+                        min_sales: None,
+                        exclusion_rules: vec![],
+                    },
                 },
                 &crate::account_session::AccountCredentials {
                     token: "jwt-user-secret".to_owned(),
@@ -1689,16 +1677,18 @@ mod tests {
                 top_n: 3,
                 page_start: 1,
                 page_end: 3,
-                subtitle_only: false,
-                age_categories: vec![],
-                release_from: None,
-                release_to: None,
-                circles: vec![],
-                voice_actors: vec![],
-                tags: vec![],
-                min_rating: None,
-                min_sales: None,
-                exclusion_rules: vec![],
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    age_categories: vec![],
+                    release_from: None,
+                    release_to: None,
+                    circles: vec![],
+                    voice_actors: vec![],
+                    tags: vec![],
+                    min_rating: None,
+                    min_sales: None,
+                    exclusion_rules: vec![],
+                },
             })
             .await
             .expect("Top N should cap the scan");
@@ -1747,16 +1737,18 @@ mod tests {
                 top_n: 20,
                 page_start: 1,
                 page_end: 1,
-                subtitle_only: true,
-                age_categories: vec!["r15".to_owned()],
-                release_from: Some("2026-01-01".to_owned()),
-                release_to: Some("2026-12-31".to_owned()),
-                circles: vec!["Target circle".to_owned()],
-                voice_actors: vec!["Target VA".to_owned()],
-                tags: vec!["Target tag".to_owned()],
-                min_rating: Some(4.5),
-                min_sales: Some(1000),
-                exclusion_rules: vec![],
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: true,
+                    age_categories: vec!["r15".to_owned()],
+                    release_from: Some("2026-01-01".to_owned()),
+                    release_to: Some("2026-12-31".to_owned()),
+                    circles: vec!["Target circle".to_owned()],
+                    voice_actors: vec!["Target VA".to_owned()],
+                    tags: vec!["Target tag".to_owned()],
+                    min_rating: Some(4.5),
+                    min_sales: Some(1000),
+                    exclusion_rules: vec![],
+                },
             })
             .await
             .expect("popular scan should return both included and filtered candidates");
@@ -1872,16 +1864,18 @@ mod tests {
                 top_n: 5,
                 page_start: 1,
                 page_end: 2,
-                subtitle_only: false,
-                age_categories: vec![],
-                release_from: None,
-                release_to: None,
-                circles: vec![],
-                voice_actors: vec![],
-                tags: vec![],
-                min_rating: None,
-                min_sales: None,
-                exclusion_rules: vec![],
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    age_categories: vec![],
+                    release_from: None,
+                    release_to: None,
+                    circles: vec![],
+                    voice_actors: vec![],
+                    tags: vec![],
+                    min_rating: None,
+                    min_sales: None,
+                    exclusion_rules: vec![],
+                },
             })
             .await
             .expect("both configured pages should be read");
@@ -2007,16 +2001,18 @@ mod tests {
                     top_n: 100,
                     page_start: 2,
                     page_end: 2,
-                    subtitle_only: true,
-                    age_categories: vec![],
-                    release_from: None,
-                    release_to: None,
-                    circles: vec![],
-                    voice_actors: vec![],
-                    tags: vec![],
-                    min_rating: None,
-                    min_sales: None,
-                    exclusion_rules: vec![],
+                    filters: crate::api::AutomaticSourceFilterView {
+                        subtitle_only: true,
+                        age_categories: vec![],
+                        release_from: None,
+                        release_to: None,
+                        circles: vec![],
+                        voice_actors: vec![],
+                        tags: vec![],
+                        min_rating: None,
+                        min_sales: None,
+                        exclusion_rules: vec![],
+                    },
                 },
                 &crate::account_session::AccountCredentials {
                     token: "jwt-user-secret".to_owned(),
@@ -2062,16 +2058,18 @@ mod tests {
                 top_n: 20,
                 page_start: 1,
                 page_end: 1,
-                subtitle_only: false,
-                age_categories: vec![],
-                release_from: None,
-                release_to: None,
-                circles: vec![],
-                voice_actors: vec![],
-                tags: vec![],
-                min_rating: None,
-                min_sales: None,
-                exclusion_rules: vec![],
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    age_categories: vec![],
+                    release_from: None,
+                    release_to: None,
+                    circles: vec![],
+                    voice_actors: vec![],
+                    tags: vec![],
+                    min_rating: None,
+                    min_sales: None,
+                    exclusion_rules: vec![],
+                },
             })
             .await
             .expect("popular scan should succeed");

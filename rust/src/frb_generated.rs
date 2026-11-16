@@ -3141,33 +3141,14 @@ impl SseDecode for crate::api::AutomaticSourceConfigView {
         let mut var_topN = <i32>::sse_decode(deserializer);
         let mut var_pageStart = <i32>::sse_decode(deserializer);
         let mut var_pageEnd = <i32>::sse_decode(deserializer);
-        let mut var_subtitleOnly = <bool>::sse_decode(deserializer);
-        let mut var_ageCategories = <Vec<String>>::sse_decode(deserializer);
-        let mut var_releaseFrom = <Option<String>>::sse_decode(deserializer);
-        let mut var_releaseTo = <Option<String>>::sse_decode(deserializer);
-        let mut var_circles = <Vec<String>>::sse_decode(deserializer);
-        let mut var_voiceActors = <Vec<String>>::sse_decode(deserializer);
-        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
-        let mut var_minRating = <Option<f64>>::sse_decode(deserializer);
-        let mut var_minSales = <Option<i64>>::sse_decode(deserializer);
-        let mut var_exclusionRules =
-            <Vec<crate::api::ExclusionRuleInput>>::sse_decode(deserializer);
+        let mut var_filters = <crate::api::AutomaticSourceFilterView>::sse_decode(deserializer);
         return crate::api::AutomaticSourceConfigView {
             kind: var_kind,
             enabled: var_enabled,
             top_n: var_topN,
             page_start: var_pageStart,
             page_end: var_pageEnd,
-            subtitle_only: var_subtitleOnly,
-            age_categories: var_ageCategories,
-            release_from: var_releaseFrom,
-            release_to: var_releaseTo,
-            circles: var_circles,
-            voice_actors: var_voiceActors,
-            tags: var_tags,
-            min_rating: var_minRating,
-            min_sales: var_minSales,
-            exclusion_rules: var_exclusionRules,
+            filters: var_filters,
         };
     }
 }
@@ -3347,7 +3328,8 @@ impl SseDecode for crate::api::CandidateFilterKind {
             5 => crate::api::CandidateFilterKind::Tag,
             6 => crate::api::CandidateFilterKind::Rating,
             7 => crate::api::CandidateFilterKind::Sales,
-            8 => crate::api::CandidateFilterKind::ExclusionEvaluationUnavailable,
+            8 => crate::api::CandidateFilterKind::NoAudioFormat,
+            9 => crate::api::CandidateFilterKind::ExclusionEvaluationUnavailable,
             _ => unreachable!("Invalid variant for CandidateFilterKind: {}", inner),
         };
     }
@@ -4608,16 +4590,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceConfigView {
             self.top_n.into_into_dart().into_dart(),
             self.page_start.into_into_dart().into_dart(),
             self.page_end.into_into_dart().into_dart(),
-            self.subtitle_only.into_into_dart().into_dart(),
-            self.age_categories.into_into_dart().into_dart(),
-            self.release_from.into_into_dart().into_dart(),
-            self.release_to.into_into_dart().into_dart(),
-            self.circles.into_into_dart().into_dart(),
-            self.voice_actors.into_into_dart().into_dart(),
-            self.tags.into_into_dart().into_dart(),
-            self.min_rating.into_into_dart().into_dart(),
-            self.min_sales.into_into_dart().into_dart(),
-            self.exclusion_rules.into_into_dart().into_dart(),
+            self.filters.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4859,7 +4832,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CandidateFilterKind {
             Self::Tag => 5.into_dart(),
             Self::Rating => 6.into_dart(),
             Self::Sales => 7.into_dart(),
-            Self::ExclusionEvaluationUnavailable => 8.into_dart(),
+            Self::NoAudioFormat => 8.into_dart(),
+            Self::ExclusionEvaluationUnavailable => 9.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5682,16 +5656,7 @@ impl SseEncode for crate::api::AutomaticSourceConfigView {
         <i32>::sse_encode(self.top_n, serializer);
         <i32>::sse_encode(self.page_start, serializer);
         <i32>::sse_encode(self.page_end, serializer);
-        <bool>::sse_encode(self.subtitle_only, serializer);
-        <Vec<String>>::sse_encode(self.age_categories, serializer);
-        <Option<String>>::sse_encode(self.release_from, serializer);
-        <Option<String>>::sse_encode(self.release_to, serializer);
-        <Vec<String>>::sse_encode(self.circles, serializer);
-        <Vec<String>>::sse_encode(self.voice_actors, serializer);
-        <Vec<String>>::sse_encode(self.tags, serializer);
-        <Option<f64>>::sse_encode(self.min_rating, serializer);
-        <Option<i64>>::sse_encode(self.min_sales, serializer);
-        <Vec<crate::api::ExclusionRuleInput>>::sse_encode(self.exclusion_rules, serializer);
+        <crate::api::AutomaticSourceFilterView>::sse_encode(self.filters, serializer);
     }
 }
 
@@ -5844,7 +5809,8 @@ impl SseEncode for crate::api::CandidateFilterKind {
                 crate::api::CandidateFilterKind::Tag => 5,
                 crate::api::CandidateFilterKind::Rating => 6,
                 crate::api::CandidateFilterKind::Sales => 7,
-                crate::api::CandidateFilterKind::ExclusionEvaluationUnavailable => 8,
+                crate::api::CandidateFilterKind::NoAudioFormat => 8,
+                crate::api::CandidateFilterKind::ExclusionEvaluationUnavailable => 9,
                 _ => {
                     unimplemented!("");
                 }

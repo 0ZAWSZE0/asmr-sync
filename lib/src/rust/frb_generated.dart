@@ -2685,24 +2685,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AutomaticSourceConfigView(
       kind: dco_decode_automatic_source_kind(arr[0]),
       enabled: dco_decode_bool(arr[1]),
       topN: dco_decode_i_32(arr[2]),
       pageStart: dco_decode_i_32(arr[3]),
       pageEnd: dco_decode_i_32(arr[4]),
-      subtitleOnly: dco_decode_bool(arr[5]),
-      ageCategories: dco_decode_list_String(arr[6]),
-      releaseFrom: dco_decode_opt_String(arr[7]),
-      releaseTo: dco_decode_opt_String(arr[8]),
-      circles: dco_decode_list_String(arr[9]),
-      voiceActors: dco_decode_list_String(arr[10]),
-      tags: dco_decode_list_String(arr[11]),
-      minRating: dco_decode_opt_box_autoadd_f_64(arr[12]),
-      minSales: dco_decode_opt_box_autoadd_i_64(arr[13]),
-      exclusionRules: dco_decode_list_exclusion_rule_input(arr[14]),
+      filters: dco_decode_automatic_source_filter_view(arr[5]),
     );
   }
 
@@ -3827,32 +3818,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_topN = sse_decode_i_32(deserializer);
     var var_pageStart = sse_decode_i_32(deserializer);
     var var_pageEnd = sse_decode_i_32(deserializer);
-    var var_subtitleOnly = sse_decode_bool(deserializer);
-    var var_ageCategories = sse_decode_list_String(deserializer);
-    var var_releaseFrom = sse_decode_opt_String(deserializer);
-    var var_releaseTo = sse_decode_opt_String(deserializer);
-    var var_circles = sse_decode_list_String(deserializer);
-    var var_voiceActors = sse_decode_list_String(deserializer);
-    var var_tags = sse_decode_list_String(deserializer);
-    var var_minRating = sse_decode_opt_box_autoadd_f_64(deserializer);
-    var var_minSales = sse_decode_opt_box_autoadd_i_64(deserializer);
-    var var_exclusionRules = sse_decode_list_exclusion_rule_input(deserializer);
+    var var_filters = sse_decode_automatic_source_filter_view(deserializer);
     return AutomaticSourceConfigView(
       kind: var_kind,
       enabled: var_enabled,
       topN: var_topN,
       pageStart: var_pageStart,
       pageEnd: var_pageEnd,
-      subtitleOnly: var_subtitleOnly,
-      ageCategories: var_ageCategories,
-      releaseFrom: var_releaseFrom,
-      releaseTo: var_releaseTo,
-      circles: var_circles,
-      voiceActors: var_voiceActors,
-      tags: var_tags,
-      minRating: var_minRating,
-      minSales: var_minSales,
-      exclusionRules: var_exclusionRules,
+      filters: var_filters,
     );
   }
 
@@ -5160,16 +5133,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.topN, serializer);
     sse_encode_i_32(self.pageStart, serializer);
     sse_encode_i_32(self.pageEnd, serializer);
-    sse_encode_bool(self.subtitleOnly, serializer);
-    sse_encode_list_String(self.ageCategories, serializer);
-    sse_encode_opt_String(self.releaseFrom, serializer);
-    sse_encode_opt_String(self.releaseTo, serializer);
-    sse_encode_list_String(self.circles, serializer);
-    sse_encode_list_String(self.voiceActors, serializer);
-    sse_encode_list_String(self.tags, serializer);
-    sse_encode_opt_box_autoadd_f_64(self.minRating, serializer);
-    sse_encode_opt_box_autoadd_i_64(self.minSales, serializer);
-    sse_encode_list_exclusion_rule_input(self.exclusionRules, serializer);
+    sse_encode_automatic_source_filter_view(self.filters, serializer);
   }
 
   @protected

@@ -53,9 +53,98 @@ struct PersistedDownloadTask {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TransferBudgetStatus {
-    Continue,
+pub(crate) enum TransferReservation {
+    Unlimited,
+    Limited {
+        bytes: u64,
+        exhausted_message: String,
+    },
     Exhausted(String),
+}
+
+impl TransferReservation {
+    fn granted_bytes(&self) -> Option<u64> {
+        match self {
+            Self::Unlimited => None,
+            Self::Limited { bytes, .. } => Some(*bytes),
+            Self::Exhausted(_) => Some(0),
+        }
+    }
+}
+
+pub(crate) trait FinalizePreflightProbe: Send + Sync {
+    fn verify(&self, finalize_directory: &Path, library_root: &Path) -> Result<(), AppError>;
+}
+
+pub(crate) struct FilesystemFinalizePreflightProbe;
+
+impl FinalizePreflightProbe for FilesystemFinalizePreflightProbe {
+    fn verify(&self, finalize_directory: &Path, library_root: &Path) -> Result<(), AppError> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        let name = format!(".asmr-sync-preflight-{}-{nonce}", std::process::id());
+        let source = finalize_directory.join(&name);
+        let target = library_root.join(&name);
+        let result = (|| {
+            fs::create_dir(&source).map_err(|error| {
+                AppError::new(
+                    "finalize_unavailable",
+                    format!(
+                        "Cannot create a finalize preflight directory in {}: {error}",
+                        finalize_directory.display()
+                    ),
+                )
+            })?;
+            fs::write(source.join("probe"), b"asmr-sync").map_err(|error| {
+                AppError::new(
+                    "finalize_unavailable",
+                    format!(
+                        "Cannot write inside the finalize preflight directory {}: {error}",
+                        source.display()
+                    ),
+                )
+            })?;
+            fs::rename(&source, &target).map_err(|error| {
+                AppError::new(
+                    "finalize_rename_unsupported",
+                    format!(
+                        "The finalize directory cannot rename a completed Work Root into the Library Root before transfer starts: {error}"
+                    ),
+                )
+            })?;
+            let marker = fs::read(target.join("probe")).map_err(|error| {
+                AppError::new(
+                    "finalize_rename_unsupported",
+                    format!(
+                        "The finalize rename probe completed but its contents could not be verified: {error}"
+                    ),
+                )
+            })?;
+            if marker != b"asmr-sync" {
+                return Err(AppError::new(
+                    "finalize_rename_unsupported",
+                    "The finalize rename probe returned unexpected contents.",
+                ));
+            }
+            Ok(())
+        })();
+        let source_cleanup = fs::remove_dir_all(&source);
+        let target_cleanup = fs::remove_dir_all(&target);
+        let cleanup_error = [source_cleanup.err(), target_cleanup.err()]
+            .into_iter()
+            .flatten()
+            .find(|error| error.kind() != std::io::ErrorKind::NotFound);
+        match (result, cleanup_error) {
+            (Err(error), _) => Err(error),
+            (Ok(()), Some(error)) => Err(AppError::new(
+                "finalize_unavailable",
+                format!("Cannot clean up the finalize preflight probe: {error}"),
+            )),
+            (Ok(()), None) => Ok(()),
+        }
+    }
 }
 
 pub(crate) trait DownloadLifecycleObserver: Send + Sync {
@@ -63,13 +152,23 @@ pub(crate) trait DownloadLifecycleObserver: Send + Sync {
     fn observe(&self, queue_id: i64, task: &DownloadTaskView);
     fn task_started(&self, _task: &DownloadTaskView) {}
     fn task_observed(&self, _task: &DownloadTaskView) {}
-    fn transferred(
+    fn reserve_transfer(
         &self,
         _queue_id: i64,
         _task_id: &str,
+        _requested_bytes: u64,
+    ) -> Result<TransferReservation, AppError> {
+        Ok(TransferReservation::Unlimited)
+    }
+
+    fn settle_transfer(
+        &self,
+        _queue_id: i64,
+        _task_id: &str,
+        _reserved_bytes: u64,
         _network_transferred_bytes: u64,
-    ) -> Result<TransferBudgetStatus, AppError> {
-        Ok(TransferBudgetStatus::Continue)
+    ) -> Result<(), AppError> {
+        Ok(())
     }
 }
 
@@ -89,6 +188,8 @@ struct DownloadManagerState {
     rate_limiter: RateLimiter,
     database_path: PathBuf,
     lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
+    finalize_preflight: Arc<dyn FinalizePreflightProbe>,
+    start_lock: Mutex<()>,
     sequence: AtomicU64,
     shutting_down: AtomicBool,
 }
@@ -98,6 +199,7 @@ impl DownloadManager {
         settings: Arc<Mutex<DownloadSettingsView>>,
         database_path: PathBuf,
         lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
+        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
     ) -> Result<Self, AppError> {
         let mut records = load_download_tasks(&database_path)?;
         let mut tasks = HashMap::new();
@@ -167,6 +269,8 @@ impl DownloadManager {
                 rate_limiter: RateLimiter::default(),
                 database_path,
                 lifecycle_observer,
+                finalize_preflight,
+                start_lock: Mutex::new(()),
                 sequence: AtomicU64::new(sequence),
                 shutting_down: AtomicBool::new(false),
             }),
@@ -293,6 +397,14 @@ impl DownloadManager {
                 "The application is shutting down and cannot start another download.",
             ));
         }
+        let _start_guard = self
+            .state
+            .start_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.state
+            .finalize_preflight
+            .verify(finalize_directory, library_root)?;
         let request = Arc::new(prepare_request(
             work,
             temp_directory,
@@ -371,13 +483,28 @@ impl DownloadManager {
         if let Some(control) = self.control(task_id) {
             control.request_pause();
         }
-        self.state
+        let paused = self
+            .state
             .update_task(task_id, |task| {
                 task.state = DownloadTaskState::Paused;
                 task.error_code = Some("download_paused".to_owned());
                 task.error_message = Some("下载已暂停，可从暂存文件继续。".to_owned());
             })
-            .ok_or_else(|| task_not_found())
+            .ok_or_else(|| task_not_found())?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self
+            .state
+            .active_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(task_id)
+        {
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(self.require_task(task_id).unwrap_or(paused))
     }
 
     pub(crate) fn resume(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
@@ -589,19 +716,17 @@ impl DownloadManager {
         }
         if let Some(staging_path) = task.staging_path.as_deref() {
             let staging_root = Path::new(staging_path);
-            if let Some(task_temp) = staging_root.parent() {
-                match fs::remove_dir_all(task_temp) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(AppError::new(
-                            "staging_cleanup_failed",
-                            format!(
-                                "Cannot remove download staging {}: {error}",
-                                task_temp.display()
-                            ),
-                        ));
-                    }
+            match fs::remove_dir_all(staging_root) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(AppError::new(
+                        "staging_cleanup_failed",
+                        format!(
+                            "Cannot remove download staging {}: {error}",
+                            staging_root.display()
+                        ),
+                    ));
                 }
             }
         }
@@ -782,7 +907,7 @@ impl DownloadManagerState {
         &self,
         task_id: &str,
         network_transferred_bytes: u64,
-    ) -> Result<TransferBudgetStatus, AppError> {
+    ) -> Result<(), AppError> {
         {
             let mut transferred = self
                 .network_transferred
@@ -791,18 +916,47 @@ impl DownloadManagerState {
             let current = transferred.entry(task_id.to_owned()).or_default();
             *current = (*current).max(network_transferred_bytes);
         }
-        self.persist_task(task_id)?;
-        let queue_id = self
-            .requests
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(task_id)
-            .and_then(|request| request.automatic_candidate_queue_id);
-        match (queue_id, self.lifecycle_observer.as_deref()) {
+        self.persist_task(task_id)
+    }
+
+    fn reserve_transfer(
+        &self,
+        request: &DownloadRequest,
+        requested_bytes: u64,
+    ) -> Result<TransferReservation, AppError> {
+        match (
+            request.automatic_candidate_queue_id,
+            self.lifecycle_observer.as_deref(),
+        ) {
             (Some(queue_id), Some(observer)) => {
-                observer.transferred(queue_id, task_id, network_transferred_bytes)
+                observer.reserve_transfer(queue_id, &request.task_id, requested_bytes)
             }
-            _ => Ok(TransferBudgetStatus::Continue),
+            _ => Ok(TransferReservation::Unlimited),
+        }
+    }
+
+    fn settle_transfer(
+        &self,
+        request: &DownloadRequest,
+        reservation: &TransferReservation,
+        network_transferred_bytes: u64,
+    ) -> Result<(), AppError> {
+        let Some(reserved_bytes) = reservation.granted_bytes() else {
+            self.record_network_progress(&request.task_id, network_transferred_bytes)?;
+            return Ok(());
+        };
+        self.record_network_progress(&request.task_id, network_transferred_bytes)?;
+        match (
+            request.automatic_candidate_queue_id,
+            self.lifecycle_observer.as_deref(),
+        ) {
+            (Some(queue_id), Some(observer)) => observer.settle_transfer(
+                queue_id,
+                &request.task_id,
+                reserved_bytes,
+                network_transferred_bytes,
+            ),
+            _ => Ok(()),
         }
     }
 
@@ -1160,10 +1314,33 @@ fn prepare_request(
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let task_id = format!("download-{}-{nonce}-{sequence}", std::process::id());
-    let staging_root = temp_directory
-        .join("downloads")
-        .join(&task_id)
-        .join(&work_id);
+    let staging_root = temp_directory.join(&work_id);
+    let existing_staging_task = state
+        .tasks
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .values()
+        .find(|task| task.work_id == work_id && task.staging_path.is_some())
+        .map(|task| task.task_id.clone());
+    if let Some(existing_task_id) = existing_staging_task {
+        return Err(AppError::new(
+            "staging_work_exists",
+            format!(
+                "Staging for {} is still owned by task {}. Resume or clean that task before starting another download for this Work.",
+                work_id, existing_task_id
+            ),
+        ));
+    }
+    if staging_root.exists() {
+        return Err(AppError::new(
+            "staging_work_exists",
+            format!(
+                "Staging for {} already exists at {}. Resume or clean the existing task before starting another download for this Work.",
+                work_id,
+                staging_root.display()
+            ),
+        ));
+    }
     Ok(DownloadRequest {
         task_id,
         work_id,
@@ -1934,10 +2111,7 @@ fn run_download(
         commit_to_finalize_directory(request, control)?;
     }
 
-    let task_parent = request.staging_work_root.parent().map(Path::to_owned);
-    if let Some(task_parent) = task_parent {
-        let _ = fs::remove_dir_all(task_parent);
-    }
+    let _ = fs::remove_dir_all(&request.staging_work_root);
     Ok(())
 }
 
@@ -2243,16 +2417,52 @@ fn download_file_once(
         })?;
 
     let remaining = file.size_bytes.saturating_sub(resume_from);
-    let mut response = response.take(remaining.saturating_add(1));
+    let requested_transfer_bytes = remaining;
+    let reservation = match state.reserve_transfer(request, requested_transfer_bytes) {
+        Ok(reservation) => reservation,
+        Err(error) => return Err(DownloadRunError::Failed(error)),
+    };
+    let (read_limit, budget_exhausted_message) = match &reservation {
+        TransferReservation::Unlimited => (requested_transfer_bytes, None),
+        TransferReservation::Limited {
+            bytes,
+            exhausted_message,
+        } => (
+            (*bytes).min(requested_transfer_bytes),
+            Some(exhausted_message.clone()),
+        ),
+        TransferReservation::Exhausted(message) => {
+            return Err(DownloadRunError::BudgetExceeded(message.clone()));
+        }
+    };
+    let budget_limited = read_limit < requested_transfer_bytes;
+    let mut response = response.take(read_limit);
     let mut buffer = vec![0_u8; READ_CHUNK_BYTES];
     let mut written = resume_from;
+    let mut attempt_read_bytes = 0_u64;
     let mut latest_network_total = network_transferred_bytes.load(Ordering::SeqCst);
     let mut last_progress = Instant::now();
     let result = loop {
+        if written == file.size_bytes {
+            break Ok(());
+        }
         if let Err(error) = check_transfer(control, abort) {
             break Err(error);
         }
-        let read = match response.read(&mut buffer) {
+        let allowed = read_limit
+            .saturating_sub(attempt_read_bytes)
+            .min(u64::try_from(buffer.len()).unwrap_or(u64::MAX));
+        if allowed == 0 {
+            break Err(DownloadRunError::BudgetExceeded(
+                budget_exhausted_message
+                    .clone()
+                    .unwrap_or_else(|| "自动下载预算已耗尽。".to_owned()),
+            ));
+        }
+        let allowed = usize::try_from(allowed)
+            .unwrap_or(buffer.len())
+            .min(buffer.len());
+        let read = match response.read(&mut buffer[..allowed]) {
             Ok(read) => read,
             Err(error) => {
                 break Err(DownloadRunError::Retryable(AppError::new(
@@ -2264,10 +2474,12 @@ fn download_file_once(
         if read == 0 {
             break Ok(());
         }
+        let read = u64::try_from(read).unwrap_or(u64::MAX);
+        attempt_read_bytes = attempt_read_bytes.saturating_add(read);
         latest_network_total = network_transferred_bytes
-            .fetch_add(u64::try_from(read).unwrap_or(u64::MAX), Ordering::SeqCst)
-            .saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
-        written = match written.checked_add(u64::try_from(read).unwrap_or(u64::MAX)) {
+            .fetch_add(read, Ordering::SeqCst)
+            .saturating_add(read);
+        written = match written.checked_add(read) {
             Some(written) => written,
             None => {
                 break Err(DownloadRunError::Failed(AppError::new(
@@ -2285,7 +2497,7 @@ fn download_file_once(
                 ),
             )));
         }
-        if let Err(error) = output.write_all(&buffer[..read]) {
+        if let Err(error) = output.write_all(&buffer[..usize::try_from(read).unwrap_or(0)]) {
             break Err(DownloadRunError::Failed(AppError::new(
                 "staging_write_failed",
                 format!("Cannot write {}: {error}", partial.display()),
@@ -2293,20 +2505,25 @@ fn download_file_once(
         }
         if let Err(error) = throttle_bytes(
             &state.rate_limiter,
-            u64::try_from(read).unwrap_or(u64::MAX),
+            read,
             speed_limit_bytes_per_second,
             control,
             abort,
         ) {
             break Err(error);
         }
+        if budget_limited && attempt_read_bytes >= read_limit && written < file.size_bytes {
+            break Err(DownloadRunError::BudgetExceeded(
+                budget_exhausted_message
+                    .clone()
+                    .unwrap_or_else(|| "自动下载预算已耗尽。".to_owned()),
+            ));
+        }
         if last_progress.elapsed() >= PROGRESS_INTERVAL {
-            match state.record_network_progress(&request.task_id, latest_network_total) {
-                Ok(TransferBudgetStatus::Continue) => {}
-                Ok(TransferBudgetStatus::Exhausted(message)) => {
-                    break Err(DownloadRunError::BudgetExceeded(message));
-                }
-                Err(error) => break Err(DownloadRunError::Failed(error)),
+            if let Err(error) =
+                state.record_network_progress(&request.task_id, latest_network_total)
+            {
+                break Err(DownloadRunError::Failed(error));
             }
             let active_files = state
                 .tasks
@@ -2325,12 +2542,8 @@ fn download_file_once(
 
     let flush_error = output.flush().err();
     drop(output);
-    match state.record_network_progress(&request.task_id, latest_network_total) {
-        Ok(TransferBudgetStatus::Continue) => {}
-        Ok(TransferBudgetStatus::Exhausted(message)) => {
-            return Err(DownloadRunError::BudgetExceeded(message));
-        }
-        Err(error) => return Err(DownloadRunError::Failed(error)),
+    if let Err(error) = state.settle_transfer(request, &reservation, latest_network_total) {
+        return Err(DownloadRunError::Failed(error));
     }
     if let Some(error) = flush_error {
         return Err(DownloadRunError::Failed(AppError::new(
@@ -2342,6 +2555,9 @@ fn download_file_once(
         return Err(error);
     }
     if written != file.size_bytes {
+        if let Some(message) = budget_exhausted_message {
+            return Err(DownloadRunError::BudgetExceeded(message));
+        }
         return Err(DownloadRunError::Retryable(AppError::new(
             "size_mismatch",
             format!(
