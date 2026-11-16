@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 async-trait = "0.1.89"
 flutter_rust_bridge = "=2.13.0"
 percent-encoding = "2.3.2"
+regex = "1.13.1"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 reqwest = { version = "0.12.24", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1.0.228", features = ["derive"] }

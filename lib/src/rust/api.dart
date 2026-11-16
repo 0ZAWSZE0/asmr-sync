@@ -8,13 +8,23 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
   Future<List<ExclusionRuleView>> addExclusionRule({
     required ExclusionRuleInput rule,
   });
+
+  Future<PlatformInt64> appendLog({
+    required LogLevelView level,
+    required String eventCode,
+    required String message,
+    String? taskId,
+    String? workId,
+  });
+
+  Future<AppSnapshot> applyLogRetention({required int days});
 
   Future<List<AutomaticCandidateQueueItemView>> automaticCandidateQueue();
 
@@ -46,6 +56,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<List<ExclusionRuleView>> exclusionRules();
 
+  Future<void> flushLogs();
+
   static Future<ApplicationApi> initialize({
     required String programDirectory,
   }) => RustLib.instance.api.crateApiApplicationApiInitialize(
@@ -57,6 +69,18 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   Future<AccountView> login({required String name, required String password});
 
   Future<AccountView> logout();
+
+  Future<void> markNotificationDelivered({
+    required String dedupeKey,
+    required PlatformInt64 atEpochSeconds,
+  });
+
+  Future<void> markNotificationSuppressed({
+    required String dedupeKey,
+    required PlatformInt64 atEpochSeconds,
+  });
+
+  Future<bool> notificationDeliveryContains({required String dedupeKey});
 
   Future<DownloadTaskView> pauseDownload({required String taskId});
 
@@ -81,6 +105,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<AutomaticSourcePreviewView> previewAutomaticSources();
 
+  Future<LogPageView> queryLogs({required LogQueryView query});
+
   Future<AutomaticCandidateRefreshView> refreshAutomaticCandidates();
 
   Future<WorkDetail> resolveWork({required String input});
@@ -95,6 +121,12 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<List<AutomaticSourceConfigView>> saveAutomaticSource({
     required AutomaticSourceConfigView config,
+  });
+
+  Future<AppSnapshot> saveDesktopPreferences({
+    required bool autoStartEnabled,
+    required bool notificationsEnabled,
+    required int logRetentionDays,
   });
 
   Future<AppSnapshot> saveDownloadSettings({
@@ -116,6 +148,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
     required PlatformInt64 id,
     required bool enabled,
   });
+
+  Future<ShutdownReportView> shutdown();
 
   Future<AppSnapshot> snapshot();
 
@@ -187,6 +221,8 @@ class AppSnapshot {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final String logsDirectory;
+  final String logDatabasePath;
   final SettingsView settings;
   final AccountView account;
   final List<AutomaticSourceConfigView> automaticSources;
@@ -197,6 +233,8 @@ class AppSnapshot {
     required this.dataDirectory,
     required this.tempDirectory,
     required this.databasePath,
+    required this.logsDirectory,
+    required this.logDatabasePath,
     required this.settings,
     required this.account,
     required this.automaticSources,
@@ -209,6 +247,8 @@ class AppSnapshot {
       dataDirectory.hashCode ^
       tempDirectory.hashCode ^
       databasePath.hashCode ^
+      logsDirectory.hashCode ^
+      logDatabasePath.hashCode ^
       settings.hashCode ^
       account.hashCode ^
       automaticSources.hashCode ^
@@ -223,6 +263,8 @@ class AppSnapshot {
           dataDirectory == other.dataDirectory &&
           tempDirectory == other.tempDirectory &&
           databasePath == other.databasePath &&
+          logsDirectory == other.logsDirectory &&
+          logDatabasePath == other.logDatabasePath &&
           settings == other.settings &&
           account == other.account &&
           automaticSources == other.automaticSources &&
@@ -1114,6 +1156,104 @@ class ExclusionRuleView {
           value == other.value;
 }
 
+class LogEntryView {
+  final PlatformInt64 id;
+  final PlatformInt64 occurredAtEpochSeconds;
+  final LogLevelView level;
+  final String eventCode;
+  final String message;
+  final String? taskId;
+  final String? workId;
+
+  const LogEntryView({
+    required this.id,
+    required this.occurredAtEpochSeconds,
+    required this.level,
+    required this.eventCode,
+    required this.message,
+    this.taskId,
+    this.workId,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      occurredAtEpochSeconds.hashCode ^
+      level.hashCode ^
+      eventCode.hashCode ^
+      message.hashCode ^
+      taskId.hashCode ^
+      workId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LogEntryView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          occurredAtEpochSeconds == other.occurredAtEpochSeconds &&
+          level == other.level &&
+          eventCode == other.eventCode &&
+          message == other.message &&
+          taskId == other.taskId &&
+          workId == other.workId;
+}
+
+enum LogLevelView { debug, info, warning, error }
+
+class LogPageView {
+  final List<LogEntryView> entries;
+  final PlatformInt64? nextCursor;
+
+  const LogPageView({required this.entries, this.nextCursor});
+
+  @override
+  int get hashCode => entries.hashCode ^ nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LogPageView &&
+          runtimeType == other.runtimeType &&
+          entries == other.entries &&
+          nextCursor == other.nextCursor;
+}
+
+class LogQueryView {
+  final LogLevelView? minimumLevel;
+  final String? eventCode;
+  final String? keyword;
+  final PlatformInt64? cursor;
+  final int limit;
+
+  const LogQueryView({
+    this.minimumLevel,
+    this.eventCode,
+    this.keyword,
+    this.cursor,
+    required this.limit,
+  });
+
+  @override
+  int get hashCode =>
+      minimumLevel.hashCode ^
+      eventCode.hashCode ^
+      keyword.hashCode ^
+      cursor.hashCode ^
+      limit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LogQueryView &&
+          runtimeType == other.runtimeType &&
+          minimumLevel == other.minimumLevel &&
+          eventCode == other.eventCode &&
+          keyword == other.keyword &&
+          cursor == other.cursor &&
+          limit == other.limit;
+}
+
 class ManualSelectionPlanView {
   final List<String> selectedPaths;
   final int selectedCount;
@@ -1333,16 +1473,27 @@ class SettingsView {
   final String? libraryRoot;
   final String? finalizeDirectory;
   final DownloadSettingsView download;
+  final bool autoStartEnabled;
+  final bool notificationsEnabled;
+  final int logRetentionDays;
 
   const SettingsView({
     this.libraryRoot,
     this.finalizeDirectory,
     required this.download,
+    required this.autoStartEnabled,
+    required this.notificationsEnabled,
+    required this.logRetentionDays,
   });
 
   @override
   int get hashCode =>
-      libraryRoot.hashCode ^ finalizeDirectory.hashCode ^ download.hashCode;
+      libraryRoot.hashCode ^
+      finalizeDirectory.hashCode ^
+      download.hashCode ^
+      autoStartEnabled.hashCode ^
+      notificationsEnabled.hashCode ^
+      logRetentionDays.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1351,7 +1502,45 @@ class SettingsView {
           runtimeType == other.runtimeType &&
           libraryRoot == other.libraryRoot &&
           finalizeDirectory == other.finalizeDirectory &&
-          download == other.download;
+          download == other.download &&
+          autoStartEnabled == other.autoStartEnabled &&
+          notificationsEnabled == other.notificationsEnabled &&
+          logRetentionDays == other.logRetentionDays;
+}
+
+class ShutdownReportView {
+  final bool schedulerStopped;
+  final int activeDownloadsPaused;
+  final bool activeDownloadsFinished;
+  final bool stagingPreserved;
+  final bool idempotentReplay;
+
+  const ShutdownReportView({
+    required this.schedulerStopped,
+    required this.activeDownloadsPaused,
+    required this.activeDownloadsFinished,
+    required this.stagingPreserved,
+    required this.idempotentReplay,
+  });
+
+  @override
+  int get hashCode =>
+      schedulerStopped.hashCode ^
+      activeDownloadsPaused.hashCode ^
+      activeDownloadsFinished.hashCode ^
+      stagingPreserved.hashCode ^
+      idempotentReplay.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShutdownReportView &&
+          runtimeType == other.runtimeType &&
+          schedulerStopped == other.schedulerStopped &&
+          activeDownloadsPaused == other.activeDownloadsPaused &&
+          activeDownloadsFinished == other.activeDownloadsFinished &&
+          stagingPreserved == other.stagingPreserved &&
+          idempotentReplay == other.idempotentReplay;
 }
 
 class WorkDetail {

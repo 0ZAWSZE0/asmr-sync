@@ -1,21 +1,59 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
+import 'desktop/desktop_integration_coordinator.dart';
+import 'desktop/desktop_ports.dart';
+import 'desktop/windows_adapters.dart';
+import 'logs/rust_log_repository.dart';
 import 'app/rust_app_controller.dart';
 import 'discovery/discovery_page.dart';
 import 'download/automatic_candidate_queue_page.dart';
 import 'rules/automatic_sources_card.dart';
 import 'rules/playlist_saved_search_card.dart';
 
-void main() {
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(AsmrSyncApp(controller: RustAppController()));
+  final programDirectory = File(Platform.resolvedExecutable).parent.path;
+  final notifications = FlutterLocalNotificationsAdapter(
+    iconPath:
+        '$programDirectory${Platform.pathSeparator}data${Platform.pathSeparator}'
+        'flutter_assets${Platform.pathSeparator}assets${Platform.pathSeparator}app_icon.ico',
+  );
+  final logs = RustLogRepository();
+  final controller = RustAppController(
+    autoStartPort: NativeApiAutoStartAdapter(),
+    notificationPort: notifications,
+    logRepository: logs,
+  );
+  final desktopIntegration = DesktopIntegrationCoordinator(
+    window: WindowsWindowAdapter(),
+    tray: WindowsTrayAdapter(
+      iconPath:
+          '$programDirectory${Platform.pathSeparator}data${Platform.pathSeparator}'
+          'flutter_assets${Platform.pathSeparator}assets${Platform.pathSeparator}tray_icon.png',
+    ),
+    notifications: notifications,
+    lifecycle: controller,
+    logs: logs,
+    executablePath: Platform.resolvedExecutable,
+    startHidden: args.contains('--autostart'),
+  );
+  runApp(
+    AsmrSyncApp(controller: controller, desktopIntegration: desktopIntegration),
+  );
 }
 
 class AsmrSyncApp extends StatefulWidget {
-  const AsmrSyncApp({super.key, required this.controller});
+  const AsmrSyncApp({
+    super.key,
+    required this.controller,
+    this.desktopIntegration,
+  });
 
   final AppController controller;
+  final DesktopIntegrationCoordinator? desktopIntegration;
 
   @override
   State<AsmrSyncApp> createState() => _AsmrSyncAppState();
@@ -26,7 +64,12 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
-    widget.controller.initialize();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await widget.controller.initialize();
+    await widget.desktopIntegration?.initialize();
   }
 
   @override
@@ -35,7 +78,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
-      widget.controller.initialize();
+      _initialize();
     }
   }
 
@@ -589,6 +632,8 @@ class _SettingsPageState extends State<_SettingsPage> {
   late final TextEditingController _automaticScheduleTimezoneController;
   late final TextEditingController _automaticScheduleMaxWorksController;
   late final TextEditingController _automaticScheduleMaxGigabytesController;
+  late final TextEditingController _logRetentionController;
+  late final TextEditingController _logKeywordController;
 
   @override
   void initState() {
@@ -629,6 +674,12 @@ class _SettingsPageState extends State<_SettingsPage> {
     _automaticScheduleMaxGigabytesController = TextEditingController(
       text: _gigabytesText(schedule.maxDownloadBytesPerDay),
     );
+    _logRetentionController = TextEditingController(
+      text: widget.state.logRetentionDays.toString(),
+    );
+    _logKeywordController = TextEditingController(
+      text: widget.state.logKeyword,
+    );
   }
 
   @override
@@ -665,6 +716,11 @@ class _SettingsPageState extends State<_SettingsPage> {
       _automaticScheduleMaxGigabytesController,
       _gigabytesText(schedule.maxDownloadBytesPerDay),
     );
+    _syncText(
+      _logRetentionController,
+      widget.state.logRetentionDays.toString(),
+    );
+    _syncText(_logKeywordController, widget.state.logKeyword);
   }
 
   void _syncText(TextEditingController controller, String value) {
@@ -691,6 +747,8 @@ class _SettingsPageState extends State<_SettingsPage> {
     _automaticScheduleTimezoneController.dispose();
     _automaticScheduleMaxWorksController.dispose();
     _automaticScheduleMaxGigabytesController.dispose();
+    _logRetentionController.dispose();
+    _logKeywordController.dispose();
     super.dispose();
   }
 
@@ -801,9 +859,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                       labelText: '每日下载上限（GB）',
                       helperText: '默认 20 GB',
                     ),
-                    onChanged: widget
-                        .controller
-                        .setAutomaticScheduleMaxGigabytesDraft,
+                    onChanged:
+                        widget.controller.setAutomaticScheduleMaxGigabytesDraft,
                   ),
                 ),
               ],
@@ -887,6 +944,227 @@ class _SettingsPageState extends State<_SettingsPage> {
                 state.automaticScheduleError!,
                 key: const Key('automaticScheduleError'),
                 style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopIntegrationSection(
+    BuildContext context,
+    AppState state,
+    ThemeData theme,
+  ) {
+    final statusColor = switch (state.autoStartEffectiveState) {
+      AutoStartEffectiveState.enabled => theme.colorScheme.primary,
+      AutoStartEffectiveState.blocked ||
+      AutoStartEffectiveState.unavailable => theme.colorScheme.error,
+      _ => theme.colorScheme.onSurfaceVariant,
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Windows 后台集成', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 6),
+            Text(
+              '关闭窗口会隐藏到系统托盘；调度和下载继续运行。请使用托盘菜单中的“退出”真正停止应用。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('autoStartEnabledSwitch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('登录 Windows 后自动启动'),
+              subtitle: Text(
+                state.autoStartStatusMessage,
+                key: const Key('autoStartStatus'),
+                style: TextStyle(color: statusColor),
+              ),
+              value: state.autoStartEnabled,
+              onChanged: widget.controller.setAutoStartEnabledDraft,
+            ),
+            SwitchListTile(
+              key: const Key('notificationsEnabledSwitch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('启用 Windows 通知'),
+              subtitle: const Text('每日摘要、下载失败、空间不足和登录失效通知；Work 完成不会单独通知。'),
+              value: state.notificationsEnabled,
+              onChanged: widget.controller.setNotificationsEnabledDraft,
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 220,
+              child: TextField(
+                key: const Key('logRetentionDaysField'),
+                controller: _logRetentionController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: '日志保留天数',
+                  helperText: '1 到 365 天，默认 30 天',
+                ),
+                onChanged: (value) {
+                  final days = int.tryParse(value);
+                  if (days != null) {
+                    widget.controller.setLogRetentionDaysDraft(days);
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('saveDesktopIntegrationButton'),
+              onPressed: state.busy ? null : widget.controller.saveSettings,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('保存后台与诊断设置'),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '便携版未使用 MSIX 包身份：通知历史查询和撤销受 Windows 限制；应用退出后点击遗留 toast 的拉起行为需人工 smoke。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLogsSection(
+    BuildContext context,
+    AppState state,
+    ThemeData theme,
+  ) {
+    final selectedLevel = state.logLevelFilter?.name ?? 'all';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                Text('日志与诊断', style: theme.textTheme.titleLarge),
+                OutlinedButton.icon(
+                  key: const Key('refreshLogsButton'),
+                  onPressed: state.logsBusy
+                      ? null
+                      : widget.controller.refreshLogs,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('刷新'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '日志保存在程序目录 data/logs 的独立 SQLite 中，不会写入 Library Root。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: 180,
+                  child: DropdownButtonFormField<String>(
+                    key: const Key('logLevelFilter'),
+                    initialValue: selectedLevel,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '最低级别',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'all', child: Text('全部级别')),
+                      DropdownMenuItem(value: 'debug', child: Text('调试')),
+                      DropdownMenuItem(value: 'info', child: Text('信息')),
+                      DropdownMenuItem(value: 'warning', child: Text('警告')),
+                      DropdownMenuItem(value: 'error', child: Text('错误')),
+                    ],
+                    onChanged: (value) {
+                      widget.controller.setLogLevelFilterDraft(switch (value) {
+                        'debug' => LogLevel.debug,
+                        'info' => LogLevel.info,
+                        'warning' => LogLevel.warning,
+                        'error' => LogLevel.error,
+                        _ => null,
+                      });
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 280,
+                  child: TextField(
+                    key: const Key('logKeywordField'),
+                    controller: _logKeywordController,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '关键词、事件或 Work ID',
+                    ),
+                    onChanged: widget.controller.setLogKeywordDraft,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _PathRow(label: '日志目录', value: state.logsDirectory),
+            if (state.logsError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                state.logsError!,
+                key: const Key('logsError'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (state.logsBusy && state.logs.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (state.logs.isEmpty)
+              Container(
+                key: const Key('logsEmptyState'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text('当前保留期内没有符合条件的日志。'),
+              )
+            else
+              Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  children: [
+                    for (var index = 0; index < state.logs.length; index++) ...[
+                      if (index > 0) const Divider(height: 1),
+                      _LogEntryTile(entry: state.logs[index]),
+                    ],
+                  ],
+                ),
+              ),
+            if (state.logsNextCursor != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                key: const Key('loadMoreLogsButton'),
+                onPressed: state.logsBusy
+                    ? null
+                    : widget.controller.loadMoreLogs,
+                child: const Text('加载更多'),
               ),
             ],
           ],
@@ -1106,6 +1384,14 @@ class _SettingsPageState extends State<_SettingsPage> {
                         const SizedBox(height: 32),
                         const Divider(),
                         const SizedBox(height: 16),
+                        _buildDesktopIntegrationSection(context, state, theme),
+                        const SizedBox(height: 32),
+                        const Divider(),
+                        const SizedBox(height: 16),
+                        _buildLogsSection(context, state, theme),
+                        const SizedBox(height: 32),
+                        const Divider(),
+                        const SizedBox(height: 16),
                         Text('应用数据', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 8),
                         _PathRow(label: '数据目录', value: state.dataDirectory),
@@ -1135,6 +1421,80 @@ class _SettingsPageState extends State<_SettingsPage> {
       ],
     );
   }
+}
+
+class _LogEntryTile extends StatelessWidget {
+  const _LogEntryTile({required this.entry});
+
+  final LogEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = switch (entry.level) {
+      LogLevel.debug => theme.colorScheme.onSurfaceVariant,
+      LogLevel.info => theme.colorScheme.primary,
+      LogLevel.warning => Colors.orange.shade800,
+      LogLevel.error => theme.colorScheme.error,
+    };
+    final localTime = entry.occurredAtUtc.toLocal();
+    final timestamp =
+        '${localTime.year.toString().padLeft(4, '0')}-'
+        '${localTime.month.toString().padLeft(2, '0')}-'
+        '${localTime.day.toString().padLeft(2, '0')} '
+        '${localTime.hour.toString().padLeft(2, '0')}:'
+        '${localTime.minute.toString().padLeft(2, '0')}:'
+        '${localTime.second.toString().padLeft(2, '0')}';
+    final contextParts = [
+      if (entry.workId != null) 'Work ${entry.workId}',
+      if (entry.taskId != null) 'Task ${entry.taskId}',
+    ];
+    return Padding(
+      key: Key('logEntry-${entry.id}'),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(timestamp, style: theme.textTheme.bodySmall),
+              Text(
+                _logLevelLabel(entry.level),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(entry.eventCode, style: theme.textTheme.labelMedium),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SelectableText(entry.message),
+          if (contextParts.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            SelectableText(
+              contextParts.join(' · '),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+String _logLevelLabel(LogLevel level) {
+  return switch (level) {
+    LogLevel.debug => '调试',
+    LogLevel.info => '信息',
+    LogLevel.warning => '警告',
+    LogLevel.error => '错误',
+  };
 }
 
 String _gigabytesText(int bytes) {

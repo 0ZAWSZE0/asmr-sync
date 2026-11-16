@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../desktop/desktop_ports.dart';
+
 enum AccountStatus { loggedOut, authenticated, loginExpired }
 
 @immutable
@@ -973,7 +975,8 @@ class AutomaticScheduleStatus {
   }
 
   @override
-  int get hashCode => Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
+  int get hashCode =>
+      Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
 }
 
 @immutable
@@ -989,6 +992,18 @@ class AppState {
     this.dataDirectory = '',
     this.tempDirectory = '',
     this.databasePath = '',
+    this.logsDirectory = '',
+    this.autoStartEnabled = true,
+    this.autoStartEffectiveState = AutoStartEffectiveState.unknown,
+    this.autoStartStatusMessage = '尚未检查 Windows 登录启动状态。',
+    this.notificationsEnabled = true,
+    this.logRetentionDays = 30,
+    this.logs = const <LogEntry>[],
+    this.logsNextCursor,
+    this.logsBusy = false,
+    this.logsError,
+    this.logLevelFilter,
+    this.logKeyword = '',
     this.maxConcurrentWorks = 1,
     this.filesPerWork = 2,
     this.timeoutSeconds = 300,
@@ -1052,6 +1067,18 @@ class AppState {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final String logsDirectory;
+  final bool autoStartEnabled;
+  final AutoStartEffectiveState autoStartEffectiveState;
+  final String autoStartStatusMessage;
+  final bool notificationsEnabled;
+  final int logRetentionDays;
+  final List<LogEntry> logs;
+  final int? logsNextCursor;
+  final bool logsBusy;
+  final String? logsError;
+  final LogLevel? logLevelFilter;
+  final String logKeyword;
   final int maxConcurrentWorks;
   final int filesPerWork;
   final int timeoutSeconds;
@@ -1129,6 +1156,18 @@ class AppState {
     String? dataDirectory,
     String? tempDirectory,
     String? databasePath,
+    String? logsDirectory,
+    bool? autoStartEnabled,
+    AutoStartEffectiveState? autoStartEffectiveState,
+    String? autoStartStatusMessage,
+    bool? notificationsEnabled,
+    int? logRetentionDays,
+    List<LogEntry>? logs,
+    int? logsNextCursor,
+    bool? logsBusy,
+    String? logsError,
+    LogLevel? logLevelFilter,
+    String? logKeyword,
     int? maxConcurrentWorks,
     int? filesPerWork,
     int? timeoutSeconds,
@@ -1198,6 +1237,10 @@ class AppState {
     bool clearSelectionError = false,
     bool clearDownloadTask = false,
     bool clearDownloadError = false,
+    bool clearLogs = false,
+    bool clearLogsError = false,
+    bool clearLogsNextCursor = false,
+    bool clearLogLevelFilter = false,
   }) {
     return AppState(
       initialized: initialized ?? this.initialized,
@@ -1210,6 +1253,24 @@ class AppState {
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
       databasePath: databasePath ?? this.databasePath,
+      logsDirectory: logsDirectory ?? this.logsDirectory,
+      autoStartEnabled: autoStartEnabled ?? this.autoStartEnabled,
+      autoStartEffectiveState:
+          autoStartEffectiveState ?? this.autoStartEffectiveState,
+      autoStartStatusMessage:
+          autoStartStatusMessage ?? this.autoStartStatusMessage,
+      notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+      logRetentionDays: logRetentionDays ?? this.logRetentionDays,
+      logs: clearLogs ? const <LogEntry>[] : logs ?? this.logs,
+      logsNextCursor: clearLogsNextCursor
+          ? null
+          : logsNextCursor ?? this.logsNextCursor,
+      logsBusy: logsBusy ?? this.logsBusy,
+      logsError: clearLogsError ? null : logsError ?? this.logsError,
+      logLevelFilter: clearLogLevelFilter
+          ? null
+          : logLevelFilter ?? this.logLevelFilter,
+      logKeyword: logKeyword ?? this.logKeyword,
       maxConcurrentWorks: maxConcurrentWorks ?? this.maxConcurrentWorks,
       filesPerWork: filesPerWork ?? this.filesPerWork,
       timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
@@ -1264,8 +1325,7 @@ class AppState {
           automaticScheduleStatus ?? this.automaticScheduleStatus,
       automaticScheduleBusy:
           automaticScheduleBusy ?? this.automaticScheduleBusy,
-      automaticSyncRunning:
-          automaticSyncRunning ?? this.automaticSyncRunning,
+      automaticSyncRunning: automaticSyncRunning ?? this.automaticSyncRunning,
       automaticScheduleError: clearAutomaticScheduleError
           ? null
           : automaticScheduleError ?? this.automaticScheduleError,
@@ -1326,6 +1386,20 @@ abstract class AppController extends ChangeNotifier {
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
+
+  void setAutoStartEnabledDraft(bool value) {}
+
+  void setNotificationsEnabledDraft(bool value) {}
+
+  void setLogRetentionDaysDraft(int value) {}
+
+  void setLogLevelFilterDraft(LogLevel? value) {}
+
+  void setLogKeywordDraft(String value) {}
+
+  Future<void> refreshLogs({bool reset = true}) async {}
+
+  Future<void> loadMoreLogs() async {}
 
   void setAutomaticScheduleEnabledDraft(bool value) {}
 

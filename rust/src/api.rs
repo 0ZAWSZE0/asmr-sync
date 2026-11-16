@@ -367,6 +367,49 @@ impl Default for DownloadSettingsView {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevelView {
+    Debug,
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogQueryView {
+    pub minimum_level: Option<LogLevelView>,
+    pub event_code: Option<String>,
+    pub keyword: Option<String>,
+    pub cursor: Option<i64>,
+    pub limit: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntryView {
+    pub id: i64,
+    pub occurred_at_epoch_seconds: i64,
+    pub level: LogLevelView,
+    pub event_code: String,
+    pub message: String,
+    pub task_id: Option<String>,
+    pub work_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPageView {
+    pub entries: Vec<LogEntryView>,
+    pub next_cursor: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShutdownReportView {
+    pub scheduler_stopped: bool,
+    pub active_downloads_paused: i32,
+    pub active_downloads_finished: bool,
+    pub staging_preserved: bool,
+    pub idempotent_replay: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomaticScheduleConfigView {
     pub enabled: bool,
@@ -434,6 +477,9 @@ pub struct SettingsView {
     pub library_root: Option<String>,
     pub finalize_directory: Option<String>,
     pub download: DownloadSettingsView,
+    pub auto_start_enabled: bool,
+    pub notifications_enabled: bool,
+    pub log_retention_days: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -507,6 +553,8 @@ pub struct AppSnapshot {
     pub data_directory: String,
     pub temp_directory: String,
     pub database_path: String,
+    pub logs_directory: String,
+    pub log_database_path: String,
     pub settings: SettingsView,
     pub account: AccountView,
     pub automatic_sources: Vec<AutomaticSourceConfigView>,
@@ -846,6 +894,69 @@ impl ApplicationApi {
     pub fn cleanup_download_staging(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
         self.inner.cleanup_download_staging(&task_id)
     }
+
+    pub fn save_desktop_preferences(
+        &self,
+        auto_start_enabled: bool,
+        notifications_enabled: bool,
+        log_retention_days: i32,
+    ) -> Result<AppSnapshot, AppError> {
+        self.inner.save_desktop_preferences(
+            auto_start_enabled,
+            notifications_enabled,
+            log_retention_days,
+        )
+    }
+
+    pub fn apply_log_retention(&self, days: i32) -> Result<AppSnapshot, AppError> {
+        self.inner.apply_log_retention(days)
+    }
+
+    pub fn append_log(
+        &self,
+        level: LogLevelView,
+        event_code: String,
+        message: String,
+        task_id: Option<String>,
+        work_id: Option<String>,
+    ) -> Result<i64, AppError> {
+        self.inner
+            .append_log(level, event_code, message, task_id, work_id)
+    }
+
+    pub fn query_logs(&self, query: LogQueryView) -> Result<LogPageView, AppError> {
+        self.inner.query_logs(query)
+    }
+
+    pub fn flush_logs(&self) -> Result<(), AppError> {
+        self.inner.flush_logs()
+    }
+
+    pub fn notification_delivery_contains(&self, dedupe_key: String) -> bool {
+        self.inner.notification_delivery_contains(&dedupe_key)
+    }
+
+    pub fn mark_notification_delivered(
+        &self,
+        dedupe_key: String,
+        at_epoch_seconds: i64,
+    ) -> Result<(), AppError> {
+        self.inner
+            .mark_notification_delivered(&dedupe_key, at_epoch_seconds)
+    }
+
+    pub fn mark_notification_suppressed(
+        &self,
+        dedupe_key: String,
+        at_epoch_seconds: i64,
+    ) -> Result<(), AppError> {
+        self.inner
+            .mark_notification_suppressed(&dedupe_key, at_epoch_seconds)
+    }
+
+    pub fn shutdown(&self) -> Result<ShutdownReportView, AppError> {
+        self.inner.shutdown()
+    }
 }
 
 #[cfg(test)]
@@ -871,6 +982,9 @@ mod automatic_execution_api_tests;
 
 #[cfg(test)]
 mod daily_schedule_api_tests;
+
+#[cfg(test)]
+mod windows_integration_api_tests;
 
 #[cfg(test)]
 mod tests {

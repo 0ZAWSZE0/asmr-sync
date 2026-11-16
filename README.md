@@ -3,7 +3,13 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements tickets 01 through 06:
+The current desktop foundation includes portable storage, account handling, manual
+and automatic Work discovery, scheduling, downloads, Windows tray integration,
+login auto-start, portable notifications, and SQLite diagnostics. Ticket 14
+details are covered by the Windows smoke checklist in
+[`docs/windows-smoke-checklist.md`](docs/windows-smoke-checklist.md).
+
+The earlier accumulated feature set includes:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -40,19 +46,24 @@ This branch implements tickets 01 through 06:
 - pre-start free-space checks for application staging and the finalize volume
 
 Passwords are only sent in the login request and are never written to SQLite,
-settings, logs, or the Credential Manager. Overlay Download, automatic sources,
-scheduling, and exclusion rules remain outside this branch. New downloads never
-write manifests or downloader state inside a Work Root; task metadata lives in
-`data/` and resumable bytes live in `temp/`.
+settings, logs, or the Credential Manager. Diagnostic logs are redacted and stored
+separately under `data/logs/`; notification dedupe state lives in the main SQLite
+database. New downloads never write manifests or downloader state inside a Work
+Root; task metadata lives in `data/` and resumable bytes live in `temp/`.
 
 ## Runtime layout
 
 ```text
 asmr_sync.exe
 asmr_sync_core.dll
+cnativeapi.dll
+flutter_local_notifications_windows.dll
 data/
   flutter_assets/   # Flutter runtime bundle shipped with the app
   asmr_sync.sqlite3
+  logs/
+    app_logs.sqlite3
+assets source: assets/tray_icon.png + assets/app_icon.ico
 temp/
 ```
 
@@ -68,6 +79,7 @@ runtime assets.
 - Visual Studio 2022 Desktop development with C++
 - `flutter_rust_bridge_codegen` 2.13.0
 - `cargo-expand` for bridge generation
+- Windows Developer Mode (or an elevated terminal) for Flutter plugin symlinks
 
 ## Commands
 

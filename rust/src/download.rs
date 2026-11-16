@@ -61,6 +61,8 @@ pub(crate) enum TransferBudgetStatus {
 pub(crate) trait DownloadLifecycleObserver: Send + Sync {
     fn started(&self, queue_id: i64, task: &DownloadTaskView) -> Result<(), AppError>;
     fn observe(&self, queue_id: i64, task: &DownloadTaskView);
+    fn task_started(&self, _task: &DownloadTaskView) {}
+    fn task_observed(&self, _task: &DownloadTaskView) {}
     fn transferred(
         &self,
         _queue_id: i64,
@@ -88,6 +90,7 @@ struct DownloadManagerState {
     database_path: PathBuf,
     lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
     sequence: AtomicU64,
+    shutting_down: AtomicBool,
 }
 
 impl DownloadManager {
@@ -165,6 +168,7 @@ impl DownloadManager {
                 database_path,
                 lifecycle_observer,
                 sequence: AtomicU64::new(sequence),
+                shutting_down: AtomicBool::new(false),
             }),
         })
     }
@@ -204,6 +208,63 @@ impl DownloadManager {
         self.state.schedule_queued()
     }
 
+    pub(crate) fn begin_shutdown(&self) -> usize {
+        let _scheduling = self
+            .state
+            .scheduling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.state.shutting_down.store(true, Ordering::SeqCst);
+        let controls = self
+            .state
+            .controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for control in &controls {
+            control.request_pause();
+        }
+        let queued_ids = self
+            .state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .filter(|task| task.state == DownloadTaskState::Queued)
+            .map(|task| task.task_id.clone())
+            .collect::<Vec<_>>();
+        for task_id in queued_ids {
+            let _ = self.state.update_task(&task_id, |task| {
+                task.state = DownloadTaskState::Paused;
+                task.active_files = 0;
+                task.error_code = Some("download_paused_on_shutdown".to_owned());
+                task.error_message = Some("应用退出前已暂停下载，暂存文件已保留。".to_owned());
+            });
+        }
+        controls.len()
+    }
+
+    pub(crate) fn wait_for_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self
+                .state
+                .active_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_empty()
+            {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub(crate) fn tasks(&self) -> Vec<DownloadTaskView> {
         let mut tasks: Vec<_> = self
             .state
@@ -226,6 +287,12 @@ impl DownloadManager {
         allow_overlay_download: bool,
         automatic_candidate_queue_id: Option<i64>,
     ) -> Result<DownloadTaskView, AppError> {
+        if self.state.shutting_down.load(Ordering::SeqCst) {
+            return Err(AppError::new(
+                "application_shutting_down",
+                "The application is shutting down and cannot start another download.",
+            ));
+        }
         let request = Arc::new(prepare_request(
             work,
             temp_directory,
@@ -261,6 +328,9 @@ impl DownloadManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(request.task_id.clone(), 0);
         self.state.persist_task(&request.task_id)?;
+        if let Some(observer) = self.state.lifecycle_observer.as_deref() {
+            observer.task_started(&task);
+        }
         if let (Some(queue_id), Some(observer)) = (
             request.automatic_candidate_queue_id,
             self.state.lifecycle_observer.as_deref(),
@@ -566,10 +636,16 @@ impl DownloadManager {
 
 impl DownloadManagerState {
     fn schedule_queued(self: &Arc<Self>) -> Result<(), AppError> {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let _scheduling = self
             .scheduling
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         loop {
             let max_concurrent_works = self
                 .settings
@@ -695,6 +771,7 @@ impl DownloadManagerState {
         };
         let _ = self.persist_task(task_id);
         if let Some(observer) = self.lifecycle_observer.as_deref() {
+            observer.task_observed(&task);
             let queue_id = self
                 .requests
                 .lock()

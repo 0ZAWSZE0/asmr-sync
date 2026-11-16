@@ -1,10 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::account_session::AccountSession;
@@ -16,9 +18,10 @@ use crate::api::{
     AutomaticSourceKind, AutomaticSourcePreviewState, AutomaticSourcePreviewView,
     AutomaticSourceResultView, CandidateExcludedFileView, CandidateFilterKind,
     CandidateFilterReasonView, CandidateSizeBasis, DownloadSettingsView, DownloadTaskView,
-    ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, PlaylistOptionView,
-    PlaylistSourceConfigView, RemoteFileEntry, SavedSearchRuleInputView, SavedSearchRuleView,
-    SettingsView, WorkDetail, WorkSummary,
+    ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, LogLevelView, LogPageView,
+    LogQueryView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
+    SavedSearchRuleInputView, SavedSearchRuleView, SettingsView, ShutdownReportView, WorkDetail,
+    WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::automatic_source::{
@@ -33,6 +36,7 @@ use crate::exclusion::{
     normalized_rule_from_view,
 };
 use crate::frb_generated::StreamSink;
+use crate::logging::{LogService, system_time_epoch_seconds, validate_retention_days};
 use crate::schedule::{
     AutomaticScheduleRuntime, Clock, SystemClock, next_run_epoch_seconds, schedule_status,
     shanghai_day_key, validate_schedule_config,
@@ -92,6 +96,8 @@ struct AutomaticCandidateLifecycleObserver {
     database_path: PathBuf,
     automatic_schedule: Arc<Mutex<crate::api::AutomaticScheduleConfigView>>,
     clock: Arc<dyn Clock>,
+    logs: Arc<LogService>,
+    last_logged_states: Mutex<HashMap<String, crate::api::DownloadTaskState>>,
 }
 
 impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
@@ -135,6 +141,87 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
         } else {
             Ok(TransferBudgetStatus::Continue)
         }
+    }
+
+    fn task_started(&self, task: &DownloadTaskView) {
+        self.logs.record_best_effort(
+            LogLevelView::Info,
+            "download_started",
+            "下载任务已启动。",
+            Some(&task.task_id),
+            Some(&task.work_id),
+        );
+    }
+
+    fn task_observed(&self, task: &DownloadTaskView) {
+        let should_log = {
+            let states = self
+                .last_logged_states
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            states.get(&task.task_id) != Some(&task.state)
+        };
+        if !should_log {
+            return;
+        }
+        self.last_logged_states
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(task.task_id.clone(), task.state);
+        let (level, event_code, message) = match task.state {
+            crate::api::DownloadTaskState::Queued => (
+                LogLevelView::Info,
+                "download_queued",
+                "下载任务已进入队列。",
+            ),
+            crate::api::DownloadTaskState::Preparing => (
+                LogLevelView::Info,
+                "download_preparing",
+                "正在准备下载暂存目录。",
+            ),
+            crate::api::DownloadTaskState::Downloading => (
+                LogLevelView::Info,
+                "download_progress",
+                "下载任务正在执行。",
+            ),
+            crate::api::DownloadTaskState::Paused => (
+                LogLevelView::Warning,
+                "download_paused",
+                task.error_message.as_deref().unwrap_or("下载任务已暂停。"),
+            ),
+            crate::api::DownloadTaskState::Finalizing => (
+                LogLevelView::Info,
+                "download_finalizing",
+                "正在提交下载文件。",
+            ),
+            crate::api::DownloadTaskState::Completed => {
+                (LogLevelView::Info, "download_completed", "下载任务已完成。")
+            }
+            crate::api::DownloadTaskState::Failed => (
+                LogLevelView::Error,
+                task.error_code.as_deref().unwrap_or("download_failed"),
+                task.error_message.as_deref().unwrap_or("下载任务失败。"),
+            ),
+            crate::api::DownloadTaskState::Cancelling => (
+                LogLevelView::Warning,
+                "download_cancelling",
+                "正在取消下载任务。",
+            ),
+            crate::api::DownloadTaskState::Cancelled => (
+                LogLevelView::Warning,
+                "download_cancelled",
+                task.error_message
+                    .as_deref()
+                    .unwrap_or("下载任务已取消，暂存文件已保留。"),
+            ),
+        };
+        self.logs.record_best_effort(
+            level,
+            event_code,
+            message,
+            Some(&task.task_id),
+            Some(&task.work_id),
+        );
     }
 
     fn observe(&self, queue_id: i64, task: &DownloadTaskView) {
@@ -189,6 +276,11 @@ pub(crate) struct ApplicationCore {
     // Preview populates this so a subsequent planning refresh reuses the same Remote File Tree.
     candidate_tree_cache: Mutex<HashMap<i64, Vec<RemoteFileEntry>>>,
     downloads: DownloadManager,
+    logs: Arc<LogService>,
+    shutdown_requested: AtomicBool,
+    shutdown_complete: AtomicBool,
+    shutdown_lock: Mutex<()>,
+    scheduler_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ApplicationCore {
@@ -275,11 +367,13 @@ impl ApplicationCore {
         let temp_directory = program_directory.join("temp");
         ensure_writable_directory(&data_directory)?;
         ensure_writable_directory(&temp_directory)?;
+        let logs = Arc::new(LogService::open(&data_directory, clock.clone()));
 
         let database_path = data_directory.join(DATABASE_FILE_NAME);
         let connection = open_database(&database_path)?;
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
+        let _ = logs.apply_retention(settings.log_retention_days);
         let automatic_schedule = load_automatic_schedule(&connection)?;
         let schedule_runtime =
             AutomaticScheduleRuntime::new(&automatic_schedule, clock.now_epoch_seconds());
@@ -289,10 +383,21 @@ impl ApplicationCore {
         let saved_search_rules = load_saved_search_rules(&connection)?;
         let download_settings = Arc::new(Mutex::new(settings.download.clone()));
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
+        if account.view().status == crate::api::AccountStatus::LoginExpired {
+            logs.record_best_effort(
+                LogLevelView::Warning,
+                "account_login_expired",
+                "ASMR.one 登录已失效；推荐和账户来源将暂停。",
+                None,
+                None,
+            );
+        }
         let lifecycle_observer = Arc::new(AutomaticCandidateLifecycleObserver {
             database_path: database_path.clone(),
             automatic_schedule: automatic_schedule.clone(),
             clock: clock.clone(),
+            logs: logs.clone(),
+            last_logged_states: Mutex::new(HashMap::new()),
         });
 
         Ok(Self {
@@ -317,12 +422,27 @@ impl ApplicationCore {
                 database_path.clone(),
                 Some(lifecycle_observer),
             )?,
+            logs,
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_complete: AtomicBool::new(false),
+            shutdown_lock: Mutex::new(()),
+            scheduler_thread: Mutex::new(None),
         })
     }
 
     pub(crate) fn start_background_scheduler(self: &Arc<Self>) {
+        if self.shutdown_requested.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut slot = self
+            .scheduler_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.is_some() {
+            return;
+        }
         let weak = Arc::downgrade(self);
-        let _ = std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("asmr-schedule".to_owned())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -333,13 +453,26 @@ impl ApplicationCore {
                     Err(_) => return,
                 };
                 loop {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    for _ in 0..50 {
+                        if weak
+                            .upgrade()
+                            .is_none_or(|core| core.shutdown_requested.load(Ordering::SeqCst))
+                        {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
                     let Some(core) = weak.upgrade() else {
-                        break;
+                        return;
                     };
+                    if core.shutdown_requested.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let _ = runtime.block_on(core.run_scheduled_sync_if_due());
                 }
-            });
+            })
+            .ok();
+        *slot = handle;
     }
 
     pub(crate) fn snapshot(&self) -> AppSnapshot {
@@ -347,6 +480,8 @@ impl ApplicationCore {
             data_directory: self.data_directory.to_string_lossy().into_owned(),
             temp_directory: self.temp_directory.to_string_lossy().into_owned(),
             database_path: self.database_path.to_string_lossy().into_owned(),
+            logs_directory: self.logs.directory().to_string_lossy().into_owned(),
+            log_database_path: self.logs.database_path().to_string_lossy().into_owned(),
             settings: self
                 .settings
                 .lock()
@@ -445,11 +580,20 @@ impl ApplicationCore {
     pub(crate) async fn sync_now(
         &self,
     ) -> Result<crate::api::AutomaticScheduleStatusView, AppError> {
+        if self.shutdown_requested.load(Ordering::SeqCst) {
+            return Err(AppError::new(
+                "application_shutting_down",
+                "The application is shutting down and cannot start synchronization.",
+            ));
+        }
         self.run_automatic_sync(crate::api::AutomaticSyncTrigger::SyncNow, false)
             .await
     }
 
     pub(crate) async fn run_scheduled_sync_if_due(&self) -> Result<bool, AppError> {
+        if self.shutdown_requested.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         let config = self
             .automatic_schedule
             .lock()
@@ -489,6 +633,13 @@ impl ApplicationCore {
             ));
         };
         let started_at = self.clock.now_epoch_seconds();
+        self.logs.record_best_effort(
+            LogLevelView::Info,
+            "automatic_sync_started",
+            &format!("自动同步已开始（{trigger:?}）。"),
+            None,
+            None,
+        );
         let mut summary = crate::api::AutomaticSyncRunSummaryView {
             trigger,
             status: crate::api::AutomaticSyncRunStatus::Completed,
@@ -505,6 +656,17 @@ impl ApplicationCore {
             summary.status = crate::api::AutomaticSyncRunStatus::Failed;
             summary.message = format!("自动同步失败：{}", error.message);
         }
+        self.logs.record_best_effort(
+            if summary.status == crate::api::AutomaticSyncRunStatus::Failed {
+                LogLevelView::Error
+            } else {
+                LogLevelView::Info
+            },
+            "automatic_sync_finished",
+            &format!("自动同步结束（{:?}）：{}", summary.status, summary.message),
+            None,
+            None,
+        );
         let connection = open_database(&self.database_path)?;
         save_last_run_summary(&connection, &summary)?;
         if update_next_scheduled_run {
@@ -806,7 +968,7 @@ impl ApplicationCore {
             Err(error) => {
                 let kind = error.kind;
                 if kind == AutomaticSourceErrorKind::LoginRequired {
-                    let _ = self.account.mark_login_expired();
+                    let _ = self.mark_login_expired();
                     Err(AppError::new(
                         "login_required",
                         "The ASMR.one session expired while loading playlists.",
@@ -1470,7 +1632,7 @@ impl ApplicationCore {
                     if config.kind == AutomaticSourceKind::Recommended
                         && kind == AutomaticSourceErrorKind::LoginRequired
                     {
-                        if let Err(cleanup_error) = self.account.mark_login_expired() {
+                        if let Err(cleanup_error) = self.mark_login_expired() {
                             message.push_str(&format!(
                                 "；会话已暂停，但无法清除本地凭据：{}",
                                 cleanup_error.message
@@ -1547,7 +1709,7 @@ impl ApplicationCore {
                     let kind = error.kind;
                     let mut message = error.detail;
                     if kind == AutomaticSourceErrorKind::LoginRequired {
-                        if let Err(cleanup_error) = self.account.mark_login_expired() {
+                        if let Err(cleanup_error) = self.mark_login_expired() {
                             message.push_str(&format!(
                                 "；会话已暂停，但无法清除本地凭据：{}",
                                 cleanup_error.message
@@ -2083,15 +2245,18 @@ impl ApplicationCore {
             ));
         }
 
+        let current_settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let settings = SettingsView {
             library_root: Some(library_root),
             finalize_directory: Some(finalize_directory),
-            download: self
-                .settings
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .download
-                .clone(),
+            download: current_settings.download,
+            auto_start_enabled: current_settings.auto_start_enabled,
+            notifications_enabled: current_settings.notifications_enabled,
+            log_retention_days: current_settings.log_retention_days,
         };
         let connection = open_database(&self.database_path)?;
         let transaction = connection.unchecked_transaction().map_err(|error| {
@@ -2177,6 +2342,259 @@ impl ApplicationCore {
         self.downloads.schedule()?;
         Ok(self.snapshot())
     }
+
+    pub(crate) fn save_desktop_preferences(
+        &self,
+        auto_start_enabled: bool,
+        notifications_enabled: bool,
+        log_retention_days: i32,
+    ) -> Result<AppSnapshot, AppError> {
+        validate_retention_days(log_retention_days)?;
+        let connection = open_database(&self.database_path)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin saving desktop preferences: {error}"),
+            )
+        })?;
+        for (key, value) in [
+            ("auto_start_enabled", bool_storage(auto_start_enabled)),
+            ("notifications_enabled", bool_storage(notifications_enabled)),
+            ("log_retention_days", log_retention_days.to_string()),
+        ] {
+            transaction
+                .execute(
+                    "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [key, value.as_str()],
+                )
+                .map_err(|error| {
+                    AppError::new(
+                        "database_unavailable",
+                        format!("Cannot save desktop preferences: {error}"),
+                    )
+                })?;
+        }
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot commit desktop preferences: {error}"),
+            )
+        })?;
+        {
+            let mut settings = self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            settings.auto_start_enabled = auto_start_enabled;
+            settings.notifications_enabled = notifications_enabled;
+            settings.log_retention_days = log_retention_days;
+        }
+        Ok(self.snapshot())
+    }
+
+    pub(crate) fn apply_log_retention(&self, days: i32) -> Result<AppSnapshot, AppError> {
+        validate_retention_days(days)?;
+        let snapshot = self.save_desktop_preferences(
+            self.settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .auto_start_enabled,
+            self.settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .notifications_enabled,
+            days,
+        )?;
+        self.logs.apply_retention(days)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn append_log(
+        &self,
+        level: LogLevelView,
+        event_code: String,
+        message: String,
+        task_id: Option<String>,
+        work_id: Option<String>,
+    ) -> Result<i64, AppError> {
+        self.logs.record_at(
+            level,
+            &event_code,
+            &message,
+            task_id.as_deref(),
+            work_id.as_deref(),
+            system_time_epoch_seconds(),
+        )
+    }
+
+    pub(crate) fn query_logs(&self, query: LogQueryView) -> Result<LogPageView, AppError> {
+        self.logs.query(query)
+    }
+
+    pub(crate) fn flush_logs(&self) -> Result<(), AppError> {
+        self.logs.flush()
+    }
+
+    pub(crate) fn notification_delivery_contains(&self, dedupe_key: &str) -> bool {
+        let Ok(connection) = open_database(&self.database_path) else {
+            return false;
+        };
+        connection
+            .query_row(
+                "SELECT 1 FROM notification_delivery_state
+                 WHERE dedupe_key = ?1
+                   AND (delivered_at_epoch_seconds IS NOT NULL
+                        OR suppressed_at_epoch_seconds IS NOT NULL)",
+                [dedupe_key],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub(crate) fn mark_notification_delivered(
+        &self,
+        dedupe_key: &str,
+        at_epoch_seconds: i64,
+    ) -> Result<(), AppError> {
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute(
+                "INSERT INTO notification_delivery_state
+                    (dedupe_key, delivered_at_epoch_seconds, suppressed_at_epoch_seconds, updated_at_epoch_seconds)
+                 VALUES (?1, ?2, NULL, ?2)
+                 ON CONFLICT(dedupe_key) DO UPDATE SET
+                    delivered_at_epoch_seconds = excluded.delivered_at_epoch_seconds,
+                    suppressed_at_epoch_seconds = NULL,
+                    updated_at_epoch_seconds = excluded.updated_at_epoch_seconds",
+                params![dedupe_key, at_epoch_seconds],
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot mark notification delivery: {error}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn mark_notification_suppressed(
+        &self,
+        dedupe_key: &str,
+        at_epoch_seconds: i64,
+    ) -> Result<(), AppError> {
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute(
+                "INSERT INTO notification_delivery_state
+                    (dedupe_key, delivered_at_epoch_seconds, suppressed_at_epoch_seconds, updated_at_epoch_seconds)
+                 VALUES (?1, NULL, ?2, ?2)
+                 ON CONFLICT(dedupe_key) DO UPDATE SET
+                    suppressed_at_epoch_seconds = COALESCE(
+                        notification_delivery_state.suppressed_at_epoch_seconds,
+                        excluded.suppressed_at_epoch_seconds
+                    ),
+                    updated_at_epoch_seconds = excluded.updated_at_epoch_seconds",
+                params![dedupe_key, at_epoch_seconds],
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot mark suppressed notification: {error}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    fn mark_login_expired(&self) -> Result<(), AppError> {
+        let result = self.account.mark_login_expired();
+        if result.is_ok() {
+            self.logs.record_best_effort(
+                LogLevelView::Warning,
+                "account_login_expired",
+                "ASMR.one 登录已失效；推荐和账户来源将暂停。",
+                None,
+                None,
+            );
+        }
+        result
+    }
+
+    pub(crate) fn shutdown(&self) -> Result<ShutdownReportView, AppError> {
+        let _shutdown_guard = self
+            .shutdown_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.shutdown_complete.load(Ordering::SeqCst) {
+            return Ok(ShutdownReportView {
+                scheduler_stopped: true,
+                active_downloads_paused: 0,
+                active_downloads_finished: true,
+                staging_preserved: true,
+                idempotent_replay: true,
+            });
+        }
+
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.logs.record_best_effort(
+            LogLevelView::Info,
+            "application_shutdown_started",
+            "应用正在停止后台调度和活动下载。",
+            None,
+            None,
+        );
+        let scheduler_stopped = self.stop_scheduler(Duration::from_secs(5));
+        let active_downloads_paused = self.downloads.begin_shutdown();
+        let active_downloads_finished = self.downloads.wait_for_idle(Duration::from_secs(5));
+        self.logs.record_best_effort(
+            if active_downloads_finished {
+                LogLevelView::Info
+            } else {
+                LogLevelView::Warning
+            },
+            "application_shutdown_finished",
+            &format!(
+                "调度线程已停止：{}；暂停活动下载：{}；下载线程已结束：{}；暂存文件已保留。",
+                scheduler_stopped, active_downloads_paused, active_downloads_finished
+            ),
+            None,
+            None,
+        );
+        let _ = self.logs.flush();
+        self.shutdown_complete.store(true, Ordering::SeqCst);
+        Ok(ShutdownReportView {
+            scheduler_stopped,
+            active_downloads_paused: i32::try_from(active_downloads_paused).unwrap_or(i32::MAX),
+            active_downloads_finished,
+            staging_preserved: true,
+            idempotent_replay: false,
+        })
+    }
+
+    fn stop_scheduler(&self, timeout: Duration) -> bool {
+        let handle = self
+            .scheduler_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let Some(handle) = handle else {
+            return true;
+        };
+        let (sender, receiver) = mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("asmr-schedule-stop".to_owned())
+            .spawn(move || {
+                let _ = sender.send(handle.join().is_ok());
+            });
+        receiver.recv_timeout(timeout).unwrap_or(false)
+    }
+}
+
+fn bool_storage(value: bool) -> String {
+    if value { "1" } else { "0" }.to_owned()
 }
 
 fn automatic_source_identity(kind: AutomaticSourceKind) -> (String, String) {
@@ -2326,6 +2744,12 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  task_id TEXT PRIMARY KEY NOT NULL,
                  queue_id INTEGER NOT NULL,
                  transferred_bytes INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS notification_delivery_state (
+                 dedupe_key TEXT PRIMARY KEY NOT NULL,
+                 delivered_at_epoch_seconds INTEGER,
+                 suppressed_at_epoch_seconds INTEGER,
+                 updated_at_epoch_seconds INTEGER NOT NULL
              );",
         )
         .map_err(|error| {
@@ -3155,10 +3579,15 @@ fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
         max_retries: read_i32_setting(connection, "download_max_retries", defaults.max_retries)?,
     };
     validate_download_settings(&download)?;
+    let log_retention_days = read_i32_setting(connection, "log_retention_days", 30)?;
+    validate_retention_days(log_retention_days)?;
     Ok(SettingsView {
         library_root,
         finalize_directory,
         download,
+        auto_start_enabled: read_bool_setting(connection, "auto_start_enabled", true)?,
+        notifications_enabled: read_bool_setting(connection, "notifications_enabled", true)?,
+        log_retention_days,
     })
 }
 
