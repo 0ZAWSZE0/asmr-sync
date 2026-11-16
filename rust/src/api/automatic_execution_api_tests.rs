@@ -96,6 +96,7 @@ impl AutomaticSourceService for FixtureSourceService {
 struct FixtureCatalog {
     tree_requests: Mutex<usize>,
     tree: Mutex<Vec<RemoteFileEntry>>,
+    tree_error: Mutex<Option<AppError>>,
 }
 
 impl Default for FixtureCatalog {
@@ -109,6 +110,7 @@ impl FixtureCatalog {
         Self {
             tree_requests: Mutex::new(0),
             tree: Mutex::new(tree),
+            tree_error: Mutex::new(None),
         }
     }
 
@@ -124,6 +126,13 @@ impl FixtureCatalog {
             .tree
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = tree;
+    }
+
+    fn fail_tree_requests(&self, error: AppError) {
+        *self
+            .tree_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
     }
 }
 
@@ -146,6 +155,14 @@ impl CatalogService for FixtureCatalog {
             .tree_requests
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
+        if let Some(error) = self
+            .tree_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            return Err(error);
+        }
         Ok(self
             .tree
             .lock()
@@ -236,6 +253,33 @@ fn start_retrying_download_server() -> (String, std::thread::JoinHandle<()>) {
             .expect("retry budget headers");
             stream.write_all(body).expect("retry budget body");
             stream.flush().expect("retry budget flush");
+        }
+    });
+    (base_url, handle)
+}
+
+fn start_short_body_server() -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("short response server");
+    let base_url = format!(
+        "http://{}",
+        listener
+            .local_addr()
+            .expect("short response server address")
+    );
+    let handle = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().expect("short response connection");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("short response timeout");
+            let mut request = [0_u8; 4096];
+            let read = stream
+                .read(&mut request)
+                .expect("short response request headers");
+            assert!(read > 0, "download client closed before sending headers");
+            write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc")
+                .expect("short response");
+            stream.flush().expect("short response flush");
         }
     });
     (base_url, handle)
@@ -341,6 +385,52 @@ async fn execution_skips_when_the_exact_work_root_appears_after_planning_without
             .iter()
             .all(|candidate| candidate.status != AutomaticCandidateQueueStatus::Pending)
     );
+}
+
+#[tokio::test]
+async fn execution_tree_failure_reports_chinese_reason_and_error_code_without_upstream_english() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(FixtureCatalog::default());
+    let api = initialize_api(program_dir.path(), catalog.clone());
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config())
+        .expect("popular source should save");
+    let refreshed = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("candidate should be planned");
+    let queue_id = refreshed.pending[0].queue_id;
+
+    catalog.fail_tree_requests(AppError::new(
+        "catalog_unavailable",
+        "Failed to load the Remote File Tree: upstream returned HTTP 503",
+    ));
+    let execution = api
+        .start_automatic_candidate(queue_id)
+        .await
+        .expect("known tree failure should be returned as candidate state");
+
+    assert_eq!(
+        execution.candidate.status,
+        AutomaticCandidateQueueStatus::Failed
+    );
+    assert!(execution.task.is_none());
+    let reason = execution
+        .candidate
+        .reason
+        .as_deref()
+        .expect("failed execution should expose a user-visible reason");
+    assert!(reason.contains("无法重新读取作品的 Remote File Tree"));
+    assert!(reason.contains("catalog_unavailable"));
+    assert!(!reason.contains("Failed to load"));
+    assert!(!reason.contains("HTTP 503"));
+    assert!(!library_root.join(WORK_ID).exists());
 }
 
 #[tokio::test]
@@ -567,12 +657,9 @@ async fn failed_execution_keeps_no_final_root_and_persists_a_readable_failure() 
         planned.queue_id,
         AutomaticCandidateQueueStatus::Failed,
     );
-    assert!(
-        candidate
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("403"))
-    );
+    assert!(candidate.reason.as_deref().is_some_and(
+        |reason| reason.contains("下载任务未完成") && reason.contains("download_http_error")
+    ));
     assert!(!library_root.join(WORK_ID).exists());
     assert_eq!(
         std::fs::read_dir(&library_root)
@@ -590,25 +677,34 @@ async fn failed_execution_keeps_no_final_root_and_persists_a_readable_failure() 
         .find(|candidate| candidate.queue_id == planned.queue_id)
         .expect("failed candidate should persist");
     assert_eq!(persisted.status, AutomaticCandidateQueueStatus::Failed);
+    assert!(persisted.reason.as_deref().is_some_and(
+        |reason| reason.contains("下载任务未完成") && reason.contains("download_http_error")
+    ));
     assert!(
         persisted
             .reason
             .as_deref()
-            .is_some_and(|reason| reason.contains("403"))
+            .is_none_or(|reason| !reason.contains("403"))
     );
 
     let replanned = restarted
         .refresh_automatic_candidates()
         .await
-        .expect("failed candidate should become plannable again");
-    let replanned = replanned
-        .pending
+        .expect("refresh must preserve the failed candidate");
+    assert!(replanned.pending.is_empty());
+    let preserved = restarted
+        .automatic_candidate_queue()
+        .expect("queue should load")
         .into_iter()
         .find(|candidate| candidate.queue_id == planned.queue_id)
-        .expect("terminal candidate should be reset to pending with its queue ID");
-    assert_eq!(replanned.status, AutomaticCandidateQueueStatus::Pending);
-    assert!(replanned.task_id.is_none());
-    assert!(replanned.reason.is_none());
+        .expect("failed candidate should retain its queue ID");
+    assert_eq!(preserved.status, AutomaticCandidateQueueStatus::Failed);
+    assert_eq!(preserved.task_id.as_deref(), Some(started.task_id.as_str()));
+    assert!(preserved.reason.is_some());
+    assert!(replanned.skipped.iter().any(|item| {
+        item.candidate.work_id == WORK_ID
+            && item.kind == super::AutomaticCandidateSkipKind::Duplicate
+    }));
 }
 
 #[tokio::test]
@@ -811,4 +907,54 @@ async fn automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_e
         "the retry may only write the six bytes left in the daily budget"
     );
     server.join().expect("retry server");
+}
+
+#[tokio::test]
+async fn automatic_short_http_response_is_not_reported_as_budget_exhaustion() {
+    let (base_url, server) = start_short_body_server();
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(FixtureCatalog::new(vec![RemoteFileEntry {
+        path: "audio/track.mp3".to_owned(),
+        name: "track.mp3".to_owned(),
+        depth: 1,
+        is_directory: false,
+        size_bytes: 8,
+        download_url: Some(format!("{base_url}/short-response.mp3")),
+    }]));
+    let api = initialize_api(program_dir.path(), catalog);
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config())
+        .expect("popular source should save");
+    api.save_automatic_schedule(super::AutomaticScheduleConfigView {
+        max_download_bytes_per_day: 1024,
+        ..super::AutomaticScheduleConfigView::default()
+    })
+    .expect("budget should remain above the advertised file size");
+
+    let refreshed = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("candidate should be planned");
+    let execution = api
+        .start_automatic_candidate(refreshed.pending[0].queue_id)
+        .await
+        .expect("automatic task should start");
+    let started = execution.task.expect("task should be created");
+    let failed = wait_for_task(&api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Failed
+    });
+
+    assert_eq!(failed.error_code.as_deref(), Some("size_mismatch"));
+    assert_ne!(
+        failed.error_code.as_deref(),
+        Some("automatic_download_budget_exhausted")
+    );
+    assert!(!library_root.join(WORK_ID).exists());
+    server.join().expect("short response server");
 }

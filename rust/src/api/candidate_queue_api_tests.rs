@@ -336,6 +336,112 @@ async fn refresh_deduplicates_all_source_kinds_and_persists_planned_selection() 
 }
 
 #[tokio::test]
+async fn preview_uses_queue_planning_and_reports_planned_selection_size() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(FixtureCatalog::default());
+    let api = initialize_api(program_dir.path(), catalog);
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Popular))
+        .expect("popular source should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Recommended))
+        .expect("recommended source should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should use the same planning path as refresh");
+
+    assert_eq!(preview.candidates.len(), 1);
+    let candidate = &preview.candidates[0];
+    assert_eq!(candidate.work_id, "RJ01700001");
+    assert_eq!(candidate.estimated_size_bytes, Some(20));
+    assert_eq!(
+        candidate.size_basis,
+        super::CandidateSizeBasis::PlannedSelection
+    );
+    assert_eq!(
+        preview
+            .skipped
+            .iter()
+            .filter(|item| item.kind == AutomaticCandidateSkipKind::Duplicate)
+            .count(),
+        1,
+        "the later source occurrence must be visible as a duplicate skip"
+    );
+}
+
+#[tokio::test]
+async fn preview_reuses_pending_and_downloaded_skip_semantics() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(FixtureCatalog::default());
+    let api = initialize_api(program_dir.path(), catalog.clone());
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Popular))
+        .expect("popular source should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Recommended))
+        .expect("recommended source should save");
+    api.save_playlist_sources(vec![PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000011".to_owned(),
+        name_snapshot: "Fixture playlist".to_owned(),
+        max_pages: 1,
+        filters: AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    }])
+    .expect("playlist source should save");
+    api.create_saved_search_rule(SavedSearchRuleInputView {
+        name: "Fixture saved search".to_owned(),
+        enabled: true,
+        keywords: vec!["fixture".to_owned()],
+        top_n: 20,
+        page_start: 1,
+        page_end: 1,
+        filters: AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    })
+    .expect("saved search should save");
+    std::fs::create_dir_all(library_root.join("RJ01700001")).expect("Downloaded Work");
+
+    let refreshed = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("refresh should persist the remaining candidates");
+    assert_eq!(refreshed.pending.len(), 2);
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should reuse queue planning");
+    assert!(preview.candidates.is_empty());
+    assert!(preview.skipped.iter().any(|item| {
+        item.candidate.work_id == "RJ01700001"
+            && item.kind == AutomaticCandidateSkipKind::AlreadyDownloaded
+    }));
+    assert!(preview.skipped.iter().any(|item| {
+        item.candidate.work_id == "RJ01700002"
+            && item.kind == AutomaticCandidateSkipKind::Duplicate
+            && item.reason.contains("待处理")
+    }));
+    assert_eq!(catalog.request_count(1_700_002), 1);
+    assert_eq!(catalog.request_count(1_700_003), 1);
+}
+
+#[tokio::test]
 async fn downloaded_detection_uses_only_an_exact_direct_child_directory() {
     let program_dir = TempDir::new().expect("program directory");
     let library_root = program_dir.path().join("library");
@@ -426,6 +532,19 @@ async fn missing_library_root_safely_skips_instead_of_queueing_an_unverified_can
     assert_eq!(skipped.kind, AutomaticCandidateSkipKind::LibraryUnavailable);
     assert!(skipped.reason.contains("媒体库根目录"));
     assert_eq!(catalog.request_count(1_700_001), 0);
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview must safely defer candidates without a Library Root");
+    assert!(preview.candidates.is_empty());
+    let skipped = preview
+        .skipped
+        .iter()
+        .find(|item| item.candidate.work_id == "RJ01700001")
+        .expect("preview should explain the unavailable Library Root");
+    assert_eq!(skipped.kind, AutomaticCandidateSkipKind::LibraryUnavailable);
+    assert!(skipped.reason.contains("媒体库根目录"));
 }
 
 struct AudioPlanningSourceService;
@@ -714,6 +833,26 @@ where
     .expect("fixture application should initialize")
 }
 
+fn set_stored_candidate_status(database_path: &Path, queue_id: i64, status: &str) {
+    let connection = rusqlite::Connection::open(database_path).expect("open queue database");
+    let payload: String = connection
+        .query_row(
+            "SELECT payload_json FROM automatic_candidate_queue WHERE queue_id = ?1",
+            [queue_id],
+            |row| row.get(0),
+        )
+        .expect("stored candidate payload");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&payload).expect("candidate payload JSON");
+    value["item"]["status"] = serde_json::Value::String(status.to_owned());
+    connection
+        .execute(
+            "UPDATE automatic_candidate_queue SET payload_json = ?1 WHERE queue_id = ?2",
+            rusqlite::params![value.to_string(), queue_id],
+        )
+        .expect("update stored candidate status");
+}
+
 #[tokio::test]
 async fn queue_survives_restart_keeps_old_payload_and_appends_new_candidates_stably() {
     let program_dir = TempDir::new().expect("program directory");
@@ -809,6 +948,69 @@ async fn queue_survives_restart_keeps_old_payload_and_appends_new_candidates_sta
             .expect("deleted queue item should stay deleted"),
         after_delete
     );
+}
+
+#[tokio::test]
+async fn refresh_preserves_active_and_finalizing_candidate_payloads() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(QueueLifecycleCatalog::default());
+    let source_service = Arc::new(MutablePopularSourceService::default());
+    source_service.replace(vec![candidate(1_720_001, "RJ01720001", 1)]);
+    let api =
+        initialize_api_with_source_service(program_dir.path(), catalog, source_service.clone());
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Popular))
+        .expect("popular source should save");
+    let first = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("first refresh should persist a candidate");
+    let original = first.pending[0].clone();
+    let database_path = api.snapshot().database_path;
+
+    for (stored_status, expected_status, label) in [
+        ("Active", AutomaticCandidateQueueStatus::Active, "下载中"),
+        (
+            "Finalizing",
+            AutomaticCandidateQueueStatus::Finalizing,
+            "正在提交",
+        ),
+    ] {
+        set_stored_candidate_status(Path::new(&database_path), original.queue_id, stored_status);
+        let mut changed = candidate(1_720_001, "RJ01720001", 9);
+        changed.title = format!("Changed while {stored_status}");
+        source_service.replace(vec![changed]);
+
+        let refreshed = api
+            .refresh_automatic_candidates()
+            .await
+            .expect("refresh must preserve a non-pending candidate");
+        assert!(refreshed.pending.is_empty());
+        let skip = refreshed
+            .skipped
+            .iter()
+            .find(|item| item.candidate.work_id == "RJ01720001")
+            .expect("preserved row should be reported as a skip");
+        assert_eq!(skip.kind, AutomaticCandidateSkipKind::Duplicate);
+        assert!(skip.reason.contains(label));
+
+        let stored = api
+            .automatic_candidate_queue()
+            .expect("queue should load")
+            .into_iter()
+            .find(|item| item.queue_id == original.queue_id)
+            .expect("original row should remain");
+        assert_eq!(stored.status, expected_status);
+        assert_eq!(stored.task_id, original.task_id);
+        assert_eq!(stored.planned_selection, original.planned_selection);
+        assert_eq!(stored.candidate.title, original.candidate.title);
+    }
 }
 
 #[tokio::test]

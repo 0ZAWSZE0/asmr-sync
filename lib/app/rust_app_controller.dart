@@ -10,6 +10,7 @@ import '../notifications/notification_policy.dart';
 import '../notifications/rust_notification_delivery_store.dart';
 import '../src/rust/api.dart' as bridge;
 import '../src/rust/frb_generated.dart';
+import '../ui/formatters.dart';
 import 'app_controller.dart';
 import 'bridge_error_messages.dart';
 
@@ -266,7 +267,13 @@ class RustAppController extends AppController implements DesktopLifecycle {
       );
     } catch (error) {
       _setState(
-        _state.copyWith(busy: false, startupError: '无法启动 ASMR Sync：$error'),
+        _state.copyWith(
+          busy: false,
+          startupError: unexpectedOperationMessage(
+            error,
+            fallback: '无法启动 ASMR Sync，请稍后重试。',
+          ),
+        ),
       );
     }
   }
@@ -385,7 +392,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticSourcesBusy: false,
-          automaticSourcesError: '保存自动来源失败：$error',
+          automaticSourcesError: unexpectedOperationMessage(
+            error,
+            fallback: '保存自动来源失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -429,7 +439,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticPreviewBusy: false,
-          automaticPreviewError: '预览自动来源失败：$error',
+          automaticPreviewError: unexpectedOperationMessage(
+            error,
+            fallback: '预览自动来源失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -472,7 +485,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: '读取候选队列失败：$error',
+          automaticCandidateError: unexpectedOperationMessage(
+            error,
+            fallback: '读取候选队列失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -526,7 +542,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: '刷新自动候选失败：$error',
+          automaticCandidateError: unexpectedOperationMessage(
+            error,
+            fallback: '刷新自动候选失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -557,7 +576,14 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(automaticCandidateError: '删除待处理候选失败：$error'));
+      _setState(
+        _state.copyWith(
+          automaticCandidateError: unexpectedOperationMessage(
+            error,
+            fallback: '删除待处理候选失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -630,7 +656,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: '下载此候选失败：$error',
+          automaticCandidateError: unexpectedOperationMessage(
+            error,
+            fallback: '下载此候选失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -676,7 +705,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           playlistOptionsBusy: false,
-          playlistOptionsError: '加载播放列表失败：$error',
+          playlistOptionsError: unexpectedOperationMessage(
+            error,
+            fallback: '加载播放列表失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -720,7 +752,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           playlistSourcesBusy: false,
-          playlistSourcesError: '保存播放列表来源失败：$error',
+          playlistSourcesError: unexpectedOperationMessage(
+            error,
+            fallback: '保存播放列表来源失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -755,7 +790,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: '创建搜索规则失败：$error',
+          savedSearchRulesError: unexpectedOperationMessage(
+            error,
+            fallback: '创建搜索规则失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -793,7 +831,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: '编辑搜索规则失败：$error',
+          savedSearchRulesError: unexpectedOperationMessage(
+            error,
+            fallback: '编辑搜索规则失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -828,7 +869,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: '切换搜索规则失败：$error',
+          savedSearchRulesError: unexpectedOperationMessage(
+            error,
+            fallback: '切换搜索规则失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -863,7 +907,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: '删除搜索规则失败：$error',
+          savedSearchRulesError: unexpectedOperationMessage(
+            error,
+            fallback: '删除搜索规则失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -974,7 +1021,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(busy: false, accountError: '登录失败：$error'));
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountError: unexpectedOperationMessage(
+            error,
+            fallback: '登录失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1008,7 +1063,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(busy: false, accountError: '退出登录失败：$error'));
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountError: unexpectedOperationMessage(
+            error,
+            fallback: '退出登录失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1083,7 +1146,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(logsBusy: false, logsError: '读取日志失败：$error'));
+      _setState(
+        _state.copyWith(
+          logsBusy: false,
+          logsError: unexpectedOperationMessage(
+            error,
+            fallback: '读取日志失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1118,7 +1189,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(logsBusy: false, logsError: '加载更多日志失败：$error'));
+      _setState(
+        _state.copyWith(
+          logsBusy: false,
+          logsError: unexpectedOperationMessage(
+            error,
+            fallback: '加载更多日志失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1223,7 +1302,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticScheduleBusy: false,
-          automaticScheduleError: '保存自动同步设置失败：$error',
+          automaticScheduleError: unexpectedOperationMessage(
+            error,
+            fallback: '保存自动同步设置失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -1279,7 +1361,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticSyncRunning: false,
-          automaticScheduleError: '立即同步失败：$error',
+          automaticScheduleError: unexpectedOperationMessage(
+            error,
+            fallback: '立即同步失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -1344,7 +1429,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(busy: false, settingsError: '保存设置失败：$error'));
+      _setState(
+        _state.copyWith(
+          busy: false,
+          settingsError: unexpectedOperationMessage(
+            error,
+            fallback: '保存设置失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1623,7 +1716,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           selectionBusy: false,
-          selectionError: '按音频优先级选择失败：$error',
+          selectionError: unexpectedOperationMessage(
+            error,
+            fallback: '按音频优先级选择失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -1686,7 +1782,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           downloadStarting: false,
-          downloadError: '启动下载失败：$error',
+          downloadError: unexpectedOperationMessage(
+            error,
+            fallback: '启动下载失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -1807,7 +1906,14 @@ class RustAppController extends AppController implements DesktopLifecycle {
         _state.copyWith(downloadError: downloadBridgeErrorMessage(error)),
       );
     } catch (error) {
-      _setState(_state.copyWith(downloadError: '$operation失败：$error'));
+      _setState(
+        _state.copyWith(
+          downloadError: unexpectedOperationMessage(
+            error,
+            fallback: '$operation失败，请稍后重试。',
+          ),
+        ),
+      );
     }
   }
 
@@ -1882,7 +1988,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       onError: (Object error) {
         final message = error is bridge.AppError
             ? downloadBridgeErrorMessage(error)
-            : '读取下载进度失败：$error';
+            : '读取下载进度失败，请稍后重试。';
         _setState(
           _state.copyWith(downloadStarting: false, downloadError: message),
         );
@@ -1965,7 +2071,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
     final reason = switch (task.state) {
       DownloadTaskState.paused ||
       DownloadTaskState.failed ||
-      DownloadTaskState.cancelled => task.errorMessage,
+      DownloadTaskState.cancelled => downloadFailureMessage(
+        task.errorCode,
+        task.errorMessage ?? '',
+      ),
       _ => null,
     };
     return [
@@ -2055,7 +2164,14 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } catch (error) {
-      _setState(_state.copyWith(automaticScheduleError: '刷新自动同步状态失败：$error'));
+      _setState(
+        _state.copyWith(
+          automaticScheduleError: unexpectedOperationMessage(
+            error,
+            fallback: '刷新自动同步状态失败，请稍后重试。',
+          ),
+        ),
+      );
     } finally {
       _automaticScheduleStatusLoading = false;
     }
@@ -2092,7 +2208,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: const [],
-          discoveryError: '查询作品失败：$error',
+          discoveryError: unexpectedOperationMessage(
+            error,
+            fallback: '查询作品失败，请稍后重试。',
+          ),
         ),
       );
     }
@@ -2135,7 +2254,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
         _state.copyWith(
           discoveryBusy: false,
           discoverySearchPerformed: true,
-          discoveryError: '读取作品信息失败：$error',
+          discoveryError: unexpectedOperationMessage(
+            error,
+            fallback: '读取作品信息失败，请稍后重试。',
+          ),
           clearSelectedWork: true,
         ),
       );
@@ -2284,7 +2406,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       await _application?.appendLog(
         level: bridge.LogLevelView.warning,
         eventCode: error.code,
-        message: error.message,
+        message: downloadFailureMessage(error.code, error.message),
         taskId: null,
         workId: null,
       );
@@ -2340,7 +2462,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
         await _application?.appendLog(
           level: bridge.LogLevelView.warning,
           eventCode: 'notification_delivery_failed',
-          message: '通知发送失败：$error',
+          message: unexpectedOperationMessage(error, fallback: '通知发送失败，请稍后重试。'),
           taskId: null,
           workId: null,
         );
@@ -2559,6 +2681,15 @@ class RustAutomaticSourceGateway implements AutomaticSourceGateway {
           .toList(growable: false),
       sources: preview.sources
           .map(_mapAutomaticSourceResult)
+          .toList(growable: false),
+      skipped: preview.skipped
+          .map(
+            (item) => AutomaticCandidateSkip(
+              candidate: _mapAutomaticCandidate(item.candidate),
+              kind: _automaticCandidateSkipKind(item.kind),
+              reason: item.reason,
+            ),
+          )
           .toList(growable: false),
       accountStatus: _mapAccountStatus(preview.account.status),
       accountUserName: preview.account.userName,
@@ -2974,6 +3105,8 @@ AutomaticCandidate _mapAutomaticCandidate(
     sizeBasis: switch (candidate.sizeBasis) {
       bridge.CandidateSizeBasis.remoteFileTreeTotal =>
         CandidateSizeBasis.remoteFileTreeTotal,
+      bridge.CandidateSizeBasis.plannedSelection =>
+        CandidateSizeBasis.plannedSelection,
       bridge.CandidateSizeBasis.unavailable => CandidateSizeBasis.unavailable,
     },
   );
@@ -2987,6 +3120,7 @@ AutomaticSourceResult _mapAutomaticSourceResult(
     sourceKey: source.sourceKey,
     sourceLabel: source.sourceLabel,
     state: _automaticSourcePreviewState(source.state),
+    errorCode: source.errorCode,
     message: source.message,
     candidateCount: source.candidateCount,
   );
@@ -3016,7 +3150,9 @@ AutomaticCandidateQueueItem _mapAutomaticCandidateQueueItem(
     plannedCount: _nullableInt(item.plannedSelection.selectedCount) ?? 0,
     plannedSizeBytes:
         _nullableInt(item.plannedSelection.selectedSizeBytes) ?? 0,
-    reason: item.reason,
+    reason: item.reason == null
+        ? null
+        : localizedCandidateQueueReason(item.reason!),
     taskId: item.taskId,
   );
 }

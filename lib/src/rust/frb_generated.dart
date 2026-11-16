@@ -2739,12 +2739,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return AutomaticSourcePreviewView(
       candidates: dco_decode_list_automatic_candidate_view(arr[0]),
-      sources: dco_decode_list_automatic_source_result_view(arr[1]),
-      account: dco_decode_account_view(arr[2]),
+      skipped: dco_decode_list_automatic_candidate_skip_view(arr[1]),
+      sources: dco_decode_list_automatic_source_result_view(arr[2]),
+      account: dco_decode_account_view(arr[3]),
     );
   }
 
@@ -2754,15 +2755,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return AutomaticSourceResultView(
       kind: dco_decode_automatic_source_kind(arr[0]),
       sourceKey: dco_decode_String(arr[1]),
       sourceLabel: dco_decode_String(arr[2]),
       state: dco_decode_automatic_source_preview_state(arr[3]),
-      message: dco_decode_opt_String(arr[4]),
-      candidateCount: dco_decode_i_32(arr[5]),
+      errorCode: dco_decode_opt_String(arr[4]),
+      message: dco_decode_opt_String(arr[5]),
+      candidateCount: dco_decode_i_32(arr[6]),
     );
   }
 
@@ -3882,12 +3884,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_candidates = sse_decode_list_automatic_candidate_view(deserializer);
+    var var_skipped = sse_decode_list_automatic_candidate_skip_view(
+      deserializer,
+    );
     var var_sources = sse_decode_list_automatic_source_result_view(
       deserializer,
     );
     var var_account = sse_decode_account_view(deserializer);
     return AutomaticSourcePreviewView(
       candidates: var_candidates,
+      skipped: var_skipped,
       sources: var_sources,
       account: var_account,
     );
@@ -3902,6 +3908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sourceKey = sse_decode_String(deserializer);
     var var_sourceLabel = sse_decode_String(deserializer);
     var var_state = sse_decode_automatic_source_preview_state(deserializer);
+    var var_errorCode = sse_decode_opt_String(deserializer);
     var var_message = sse_decode_opt_String(deserializer);
     var var_candidateCount = sse_decode_i_32(deserializer);
     return AutomaticSourceResultView(
@@ -3909,6 +3916,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sourceKey: var_sourceKey,
       sourceLabel: var_sourceLabel,
       state: var_state,
+      errorCode: var_errorCode,
       message: var_message,
       candidateCount: var_candidateCount,
     );
@@ -5179,6 +5187,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_automatic_candidate_view(self.candidates, serializer);
+    sse_encode_list_automatic_candidate_skip_view(self.skipped, serializer);
     sse_encode_list_automatic_source_result_view(self.sources, serializer);
     sse_encode_account_view(self.account, serializer);
   }
@@ -5193,6 +5202,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.sourceKey, serializer);
     sse_encode_String(self.sourceLabel, serializer);
     sse_encode_automatic_source_preview_state(self.state, serializer);
+    sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_opt_String(self.message, serializer);
     sse_encode_i_32(self.candidateCount, serializer);
   }

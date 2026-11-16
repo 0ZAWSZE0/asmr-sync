@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../app/bridge_error_messages.dart';
 import '../ui/formatters.dart';
 
 class DiscoveryPage extends StatefulWidget {
@@ -730,12 +731,12 @@ class _DownloadPanel extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-            ] else if (task?.errorMessage != null &&
-                (task!.state == DownloadTaskState.failed ||
-                    task.state == DownloadTaskState.cancelled)) ...[
+            ] else if (task != null &&
+                task.canRetry &&
+                task.errorMessage != null) ...[
               const SizedBox(height: 12),
               Text(
-                task.errorMessage!,
+                downloadFailureMessage(task.errorCode, task.errorMessage ?? ''),
                 key: const Key('downloadError'),
                 style: TextStyle(
                   color: theme.colorScheme.error,
@@ -743,9 +744,7 @@ class _DownloadPanel extends StatelessWidget {
                 ),
               ),
             ],
-            if (task?.stagingPath != null &&
-                (task!.state == DownloadTaskState.failed ||
-                    task.state == DownloadTaskState.cancelled)) ...[
+            if (task != null && task.canCleanupStaging) ...[
               const SizedBox(height: 8),
               SelectableText(
                 '可恢复暂存：${task.stagingPath}',

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import 'automatic_sources_card.dart';
+import 'exclusion_rules_editor.dart';
 
 class PlaylistSavedSearchCard extends StatefulWidget {
   const PlaylistSavedSearchCard({
@@ -93,6 +94,26 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
       } else {
         _selected.remove(option.playlistId);
       }
+    });
+  }
+
+  Future<void> _editPlaylistExclusions(String playlistId) async {
+    final source = _selected[playlistId];
+    if (source == null) {
+      return;
+    }
+    final rules = await showExclusionRulesDialog(
+      context,
+      rules: source.filters.exclusionRules,
+      prefix: 'playlistSourceExclusionRule',
+    );
+    if (rules == null || !mounted) {
+      return;
+    }
+    setState(() {
+      _selected[playlistId] = source.copyWith(
+        filters: source.filters.copyWith(exclusionRules: rules),
+      );
     });
   }
 
@@ -243,6 +264,14 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
                           _selected[options[index].playlistId]?.maxPages ?? 1,
                         ),
                         enabled: !state.playlistSourcesBusy,
+                        exclusionRuleCount:
+                            _selected[options[index].playlistId]
+                                ?.filters
+                                .exclusionRules
+                                .length ??
+                            0,
+                        onEditExclusions: () =>
+                            _editPlaylistExclusions(options[index].playlistId),
                         onSelected: (selected) =>
                             _togglePlaylist(options[index], selected),
                       ),
@@ -266,17 +295,14 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
                   for (final id in visiblePlaylistIds)
                     if (_selected.containsKey(id))
                       InputChip(
+                        key: Key(
+                          'playlistSelected-${_selected[id]!.playlistId}',
+                        ),
+                        onPressed: state.playlistSourcesBusy
+                            ? null
+                            : () => _editPlaylistExclusions(id),
                         label: Text(
-                          _playlistDisplayName(
-                            _selected[id]!.nameSnapshot,
-                            options
-                                    .where((option) => option.playlistId == id)
-                                    .firstOrNull
-                                    ?.isSystem ??
-                                _selected[id]!.nameSnapshot.startsWith(
-                                  '__SYS_PLAYLIST_',
-                                ),
-                          ),
+                          '${_playlistDisplayName(_selected[id]!.nameSnapshot, options.where((option) => option.playlistId == id).firstOrNull?.isSystem ?? _selected[id]!.nameSnapshot.startsWith('__SYS_PLAYLIST_'))} · 排除 ${_selected[id]!.filters.exclusionRules.length}',
                         ),
                       ),
                 ],
@@ -426,6 +452,8 @@ class _PlaylistOptionRow extends StatelessWidget {
     required this.selected,
     required this.maxPagesController,
     required this.enabled,
+    required this.exclusionRuleCount,
+    required this.onEditExclusions,
     required this.onSelected,
   });
 
@@ -433,6 +461,8 @@ class _PlaylistOptionRow extends StatelessWidget {
   final bool selected;
   final TextEditingController maxPagesController;
   final bool enabled;
+  final int exclusionRuleCount;
+  final VoidCallback onEditExclusions;
   final ValueChanged<bool> onSelected;
 
   @override
@@ -469,6 +499,13 @@ class _PlaylistOptionRow extends StatelessWidget {
                 helperText: '1 - 1000',
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            key: Key('playlistExclusionRules-${option.playlistId}'),
+            onPressed: enabled && selected ? onEditExclusions : null,
+            icon: const Icon(Icons.filter_alt_outlined, size: 18),
+            label: Text('排除 $exclusionRuleCount'),
           ),
         ],
       ),
@@ -547,6 +584,7 @@ class _SavedSearchRuleDialogState extends State<_SavedSearchRuleDialog> {
   late final TextEditingController _ageCategoriesController;
   late final TextEditingController _minRatingController;
   late final TextEditingController _minSalesController;
+  late List<ExclusionRuleInputView> _exclusionRules;
   late bool _subtitleOnly;
 
   @override
@@ -587,6 +625,7 @@ class _SavedSearchRuleDialogState extends State<_SavedSearchRuleDialog> {
     _minSalesController = TextEditingController(
       text: filters.minSales?.toString() ?? '',
     );
+    _exclusionRules = List<ExclusionRuleInputView>.of(filters.exclusionRules);
     _subtitleOnly = filters.subtitleOnly;
   }
 
@@ -801,6 +840,17 @@ class _SavedSearchRuleDialogState extends State<_SavedSearchRuleDialog> {
                 value: _subtitleOnly,
                 onChanged: (value) => setState(() => _subtitleOnly = value),
               ),
+              const SizedBox(height: 8),
+              ExclusionRulesEditor(
+                rules: _exclusionRules,
+                prefix: 'savedSearchExclusionRule',
+                emptyMessage: '该保存搜索没有额外文件排除规则。',
+                onChanged: (rules) {
+                  setState(() {
+                    _exclusionRules = rules;
+                  });
+                },
+              ),
               Text(
                 '默认按最新收录（create_date 降序）读取；日期范围在本地复核。',
                 style: Theme.of(context).textTheme.bodySmall,
@@ -828,8 +878,6 @@ class _SavedSearchRuleDialogState extends State<_SavedSearchRuleDialog> {
     if (name.isEmpty) {
       return;
     }
-    final existingFilters =
-        widget.rule?.filters ?? const AutomaticSourceFilterConfig();
     final input = SavedSearchRuleInput(
       name: name,
       enabled: widget.rule?.enabled ?? true,
@@ -847,7 +895,9 @@ class _SavedSearchRuleDialogState extends State<_SavedSearchRuleDialog> {
         tags: _splitValues(_tagsController.text),
         minRating: double.tryParse(_minRatingController.text.trim()),
         minSales: int.tryParse(_minSalesController.text.trim()),
-        exclusionRules: existingFilters.exclusionRules,
+        exclusionRules: List<ExclusionRuleInputView>.unmodifiable(
+          _exclusionRules,
+        ),
       ),
     );
     Navigator.of(context).pop(input);

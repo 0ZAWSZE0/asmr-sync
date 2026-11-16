@@ -106,6 +106,7 @@ pub enum AutomaticSourceKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AutomaticSourceFilterView {
     pub subtitle_only: bool,
     pub age_categories: Vec<String>,
@@ -136,7 +137,7 @@ impl Default for AutomaticSourceFilterView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SavedSearchRuleInputView {
     pub name: String,
     pub enabled: bool,
@@ -146,6 +147,38 @@ pub struct SavedSearchRuleInputView {
     pub page_end: i32,
     #[serde(flatten)]
     pub filters: AutomaticSourceFilterView,
+}
+
+#[derive(Deserialize)]
+struct SavedSearchRuleInputRepr {
+    name: String,
+    enabled: bool,
+    keywords: Vec<String>,
+    top_n: i32,
+    page_start: i32,
+    page_end: i32,
+    #[serde(default)]
+    filters: Option<AutomaticSourceFilterView>,
+    #[serde(flatten)]
+    flat_filters: AutomaticSourceFilterView,
+}
+
+impl<'de> Deserialize<'de> for SavedSearchRuleInputView {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let repr = SavedSearchRuleInputRepr::deserialize(deserializer)?;
+        Ok(Self {
+            name: repr.name,
+            enabled: repr.enabled,
+            keywords: repr.keywords,
+            top_n: repr.top_n,
+            page_start: repr.page_start,
+            page_end: repr.page_end,
+            filters: repr.filters.unwrap_or(repr.flat_filters),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,7 +208,7 @@ pub struct PlaylistSourceConfigView {
     pub filters: AutomaticSourceFilterView,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AutomaticSourceConfigView {
     pub kind: AutomaticSourceKind,
     pub enabled: bool,
@@ -183,6 +216,36 @@ pub struct AutomaticSourceConfigView {
     pub page_start: i32,
     pub page_end: i32,
     pub filters: AutomaticSourceFilterView,
+}
+
+#[derive(Deserialize)]
+struct AutomaticSourceConfigRepr {
+    kind: AutomaticSourceKind,
+    enabled: bool,
+    top_n: i32,
+    page_start: i32,
+    page_end: i32,
+    #[serde(default)]
+    filters: Option<AutomaticSourceFilterView>,
+    #[serde(flatten)]
+    flat_filters: AutomaticSourceFilterView,
+}
+
+impl<'de> Deserialize<'de> for AutomaticSourceConfigView {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let repr = AutomaticSourceConfigRepr::deserialize(deserializer)?;
+        Ok(Self {
+            kind: repr.kind,
+            enabled: repr.enabled,
+            top_n: repr.top_n,
+            page_start: repr.page_start,
+            page_end: repr.page_end,
+            filters: repr.filters.unwrap_or(repr.flat_filters),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +287,7 @@ pub enum AutomaticCandidateStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CandidateSizeBasis {
     RemoteFileTreeTotal,
+    PlannedSelection,
     Unavailable,
 }
 
@@ -267,6 +331,7 @@ pub struct AutomaticSourceResultView {
     pub source_key: String,
     pub source_label: String,
     pub state: AutomaticSourcePreviewState,
+    pub error_code: Option<String>,
     pub message: Option<String>,
     pub candidate_count: i32,
 }
@@ -274,6 +339,7 @@ pub struct AutomaticSourceResultView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomaticSourcePreviewView {
     pub candidates: Vec<AutomaticCandidateView>,
+    pub skipped: Vec<AutomaticCandidateSkipView>,
     pub sources: Vec<AutomaticSourceResultView>,
     pub account: AccountView,
 }

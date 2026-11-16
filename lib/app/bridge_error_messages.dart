@@ -49,7 +49,7 @@ const Map<String, String> _bridgeErrorMessages = {
   'invalid_download_selection': '选择中包含不属于该作品的文件，请重新选择。',
   'invalid_download_settings': '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
   'invalid_exclusion_rule': '排除规则无效，请检查扩展名或 Work Root 内的相对文件夹路径。',
-  'invalid_finalize_directory': '网络盘最终目录必须位于媒体库根目录之外。',
+  'invalid_finalize_directory': '网络盘最终目录必须是媒体库父目录下的独立目录，不能位于媒体库内。',
   'invalid_library_root': '媒体库根目录无效，且不能包含应用数据目录。',
   'invalid_log_retention': '日志保留天数无效，请输入允许的整数天数。',
   'invalid_playlist_source': '播放列表配置无效，请选择实际 UUID 列表并检查最大页数。',
@@ -97,19 +97,22 @@ String localizedBridgeError(String? code) {
   return '操作失败，请稍后重试（错误码：$errorCode）。';
 }
 
+String unexpectedOperationMessage(
+  Object error, {
+  String fallback = '操作失败，请稍后重试。',
+}) {
+  if (error is bridge.AppError) {
+    return localizedBridgeError(error.code);
+  }
+  return fallback;
+}
+
 String localizeTaskFailure(String? code, String rawMessage) {
   final mapped = code == null ? null : _bridgeErrorMessages[code];
   if (mapped != null) {
     return mapped;
   }
-  if (_containsChinese(rawMessage)) {
-    return rawMessage;
-  }
   return localizedBridgeError(code);
-}
-
-bool _containsChinese(String value) {
-  return value.runes.any((rune) => rune >= 0x4e00 && rune <= 0x9fff);
 }
 
 String settingsBridgeErrorMessage(
@@ -120,7 +123,7 @@ String settingsBridgeErrorMessage(
     'storage_unavailable' => '无法写入应用数据或临时目录，请检查目录权限。',
     'database_unavailable' => '无法初始化或写入本地数据库。',
     'invalid_library_root' => '媒体库根目录不能包含应用数据目录。',
-    'invalid_finalize_directory' => '网络盘最终目录必须位于媒体库根目录之外。',
+    'invalid_finalize_directory' => '网络盘最终目录必须是媒体库父目录下的独立目录，不能位于媒体库内。',
     'different_volumes' => '媒体库根目录与网络盘最终目录必须位于同一磁盘卷。',
     'invalid_settings' => localizedBridgeError(error.code),
     'invalid_credentials' => '用户名或密码错误。',
@@ -143,7 +146,7 @@ String rulesBridgeErrorMessage(Object error) {
       _ => localizedBridgeError(error.code),
     };
   }
-  return '保存排除规则失败：$error';
+  return unexpectedOperationMessage(error, fallback: '保存排除规则失败，请稍后重试。');
 }
 
 String automaticScheduleBridgeErrorMessage(bridge.AppError error) {

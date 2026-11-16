@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:asmr_sync/app/app_controller.dart';
 import 'package:asmr_sync/desktop/desktop_ports.dart';
 import 'package:asmr_sync/main.dart';
+import 'package:asmr_sync/rules/automatic_sources_card.dart';
 
 class FakeAppController extends AppController {
   FakeAppController(this._state);
@@ -613,17 +614,39 @@ void main() {
       circle: 'Fixture circle',
       coverUrl: '',
       hasSubtitle: true,
-      tags: const [],
-      voiceActors: const [],
+      tags: [],
+      voiceActors: [],
       status: AutomaticCandidateStatus.included,
-      filterReasons: const [],
-      excludedFiles: const [],
+      filterReasons: [],
+      excludedFiles: [],
       estimatedSizeBytes: 4096,
       sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+    );
+    final previewCandidate = AutomaticCandidate(
+      source: AutomaticSourceKind.popular,
+      sourceRank: 1,
+      workId: 'RJ01000005',
+      title: '仅计入今日候选',
+      circle: 'Fixture circle',
+      coverUrl: '',
+      hasSubtitle: true,
+      tags: [],
+      voiceActors: [],
+      status: AutomaticCandidateStatus.included,
+      filterReasons: [],
+      excludedFiles: [],
+      estimatedSizeBytes: 2048,
+      sizeBasis: CandidateSizeBasis.plannedSelection,
     );
     final controller = FakeAppController(
       AppState(
         initialized: true,
+        automaticPreview: AutomaticSourcePreview(
+          candidates: [previewCandidate],
+          sources: const [],
+          accountStatus: AccountStatus.loggedOut,
+          accountUserName: null,
+        ),
         automaticCandidateQueue: [
           AutomaticCandidateQueueItem(
             queueId: 1,
@@ -664,13 +687,31 @@ void main() {
 
     expect(find.byKey(const Key('homePage')), findsOneWidget);
     expect(find.text('今日候选'), findsWidgets);
-    expect(find.text('待处理任务'), findsWidgets);
+    expect(find.text('待处理'), findsWidgets);
     expect(find.text('活动任务'), findsWidgets);
     expect(find.text('失败任务'), findsWidgets);
     expect(find.byKey(const Key('homeTodayCandidates')), findsOneWidget);
     expect(find.byKey(const Key('homePendingTasks')), findsOneWidget);
     expect(find.byKey(const Key('homeActiveTasks')), findsOneWidget);
     expect(find.byKey(const Key('homeFailedTasks')), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('homeTodayCandidatesValue')))
+          .data,
+      '1',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('homePendingTasksValue'))).data,
+      '2',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('homeActiveTasksValue'))).data,
+      '1',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('homeFailedTasksValue'))).data,
+      '1',
+    );
     expect(find.textContaining('RJ01000001'), findsWidgets);
     expect(find.textContaining('RJ01000002'), findsWidgets);
     expect(find.textContaining('RJ01000003'), findsWidgets);
@@ -758,6 +799,96 @@ void main() {
     expect(controller.pausedDownloadTaskId, 'active-1');
     expect(controller.resumedDownloadTaskId, 'paused-1');
     expect(controller.retriedDownloadTaskId, 'failed-1');
+  });
+
+  testWidgets('download task errors never render raw upstream English', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      AppState(
+        initialized: true,
+        downloadTasks: [
+          downloadTaskFixture(
+            taskId: 'unknown-error',
+            workId: 'RJ01000013',
+            state: DownloadTaskState.failed,
+            errorCode: 'unknown_download_failure',
+            errorMessage: 'HTTP 403 for disc/track.mp3',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+
+    expect(find.textContaining('unknown_download_failure'), findsOneWidget);
+    expect(find.textContaining('HTTP 403'), findsNothing);
+    expect(find.textContaining('disc/track.mp3'), findsNothing);
+  });
+
+  testWidgets('preview source and skip messages use Chinese fallbacks', (
+    tester,
+  ) async {
+    const candidate = AutomaticCandidate(
+      source: AutomaticSourceKind.popular,
+      sourceKey: 'popular',
+      sourceLabel: '热门',
+      sourceRank: 1,
+      workId: 'RJ01000020',
+      title: 'English fallback candidate',
+      circle: 'Fixture circle',
+      coverUrl: '',
+      hasSubtitle: true,
+      tags: [],
+      voiceActors: [],
+      status: AutomaticCandidateStatus.included,
+      filterReasons: [],
+      excludedFiles: [],
+      sizeBasis: CandidateSizeBasis.unavailable,
+    );
+    const preview = AutomaticSourcePreview(
+      candidates: [],
+      skipped: [
+        AutomaticCandidateSkip(
+          candidate: candidate,
+          kind: AutomaticCandidateSkipKind.planningUnavailable,
+          reason: 'remote tree request failed with HTTP 503',
+        ),
+      ],
+      sources: [
+        AutomaticSourceResult(
+          kind: AutomaticSourceKind.popular,
+          sourceKey: 'popular',
+          sourceLabel: '热门',
+          state: AutomaticSourcePreviewState.unavailable,
+          errorCode: 'asmr_one_unavailable',
+          message: 'connection refused by upstream',
+          candidateCount: 1,
+        ),
+      ],
+      accountStatus: AccountStatus.loggedOut,
+      accountUserName: null,
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AutomaticCandidatePreview(preview: preview),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('asmr_one_unavailable'), findsOneWidget);
+    expect(find.textContaining('HTTP 503'), findsNothing);
+    expect(find.textContaining('connection refused'), findsNothing);
+    expect(find.textContaining('规划失败'), findsWidgets);
   });
 
   testWidgets('user can add, edit, and delete global exclusion rules', (
@@ -934,7 +1065,7 @@ void main() {
     expect(find.text('RJ01700554'), findsOneWidget);
     expect(find.text('候选预览作品'), findsOneWidget);
     expect(find.text('销量低于来源门槛。'), findsOneWidget);
-    expect(find.text('大小未知（候选列表无可靠大小）'), findsOneWidget);
+    expect(find.text('预计下载大小暂不可用'), findsOneWidget);
     expect(find.text('个性化推荐需要有效登录。'), findsOneWidget);
     expect(find.byKey(const Key('candidateDownloadButton')), findsNothing);
   });
@@ -1140,6 +1271,10 @@ void main() {
   testWidgets(
     'user selects playlists with per-source max pages and manages saved searches',
     (tester) async {
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       const marked = PlaylistOption(
         playlistId: '00000000-0000-0000-0000-000000000001',
         name: '__SYS_PLAYLIST_MARKED',
@@ -1198,6 +1333,30 @@ void main() {
       );
       await tester.ensureVisible(maxPages);
       await tester.enterText(maxPages, '4');
+      final playlistRules = find.byKey(
+        const Key(
+          'playlistExclusionRules-00000000-0000-0000-0000-000000000001',
+        ),
+      );
+      await tester.ensureVisible(playlistRules);
+      await tester.tap(playlistRules);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('playlistSourceExclusionRuleAddButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('playlistSourceExclusionRuleValueField')),
+        'wav',
+      );
+      await tester.tap(
+        find.byKey(const Key('playlistSourceExclusionRuleSaveButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('playlistSourceExclusionRuleDialogSaveButton')),
+      );
+      await tester.pumpAndSettle();
       final savePlaylists = find.byKey(const Key('savePlaylistSourcesButton'));
       await tester.ensureVisible(savePlaylists);
       await tester.tap(savePlaylists);
@@ -1209,6 +1368,16 @@ void main() {
         marked.playlistId,
       );
       expect(controller.savedPlaylistSources!.single.maxPages, 4);
+      expect(
+        controller
+            .savedPlaylistSources!
+            .single
+            .filters
+            .exclusionRules
+            .single
+            .value,
+        'wav',
+      );
       expect(
         controller.savedPlaylistSources!.single.nameSnapshot,
         '__SYS_PLAYLIST_MARKED',
@@ -1229,10 +1398,33 @@ void main() {
         find.byKey(const Key('savedSearchNameField')),
         '编辑后的搜索',
       );
-      await tester.tap(find.byKey(const Key('saveSavedSearchRuleButton')));
+      final savedSearchAddRule = find.byKey(
+        const Key('savedSearchExclusionRuleAddButton'),
+      );
+      await tester.ensureVisible(savedSearchAddRule);
+      await tester.pump();
+      await tester.tap(savedSearchAddRule);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('savedSearchExclusionRuleValueField')),
+        'cover',
+      );
+      await tester.tap(
+        find.byKey(const Key('savedSearchExclusionRuleSaveButton')),
+      );
+      await tester.pumpAndSettle();
+      final saveSavedSearch = find.byKey(
+        const Key('saveSavedSearchRuleButton'),
+      );
+      await tester.ensureVisible(saveSavedSearch);
+      await tester.tap(saveSavedSearch);
       await tester.pumpAndSettle();
       expect(controller.updatedSavedSearchRuleId, '7');
       expect(controller.updatedSavedSearchRule?.name, '编辑后的搜索');
+      expect(
+        controller.updatedSavedSearchRule?.filters.exclusionRules.single.value,
+        'cover',
+      );
 
       final deleteRule = find.byKey(const Key('deleteSavedSearchRule-7'));
       await tester.ensureVisible(deleteRule);
@@ -1418,11 +1610,11 @@ void main() {
       circle: 'Fixture circle',
       coverUrl: '',
       hasSubtitle: true,
-      tags: const [],
-      voiceActors: const [],
+      tags: [],
+      voiceActors: [],
       status: AutomaticCandidateStatus.included,
-      filterReasons: const [],
-      excludedFiles: const [],
+      filterReasons: [],
+      excludedFiles: [],
       estimatedSizeBytes: 1024,
       sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
     );

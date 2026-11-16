@@ -307,7 +307,8 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     final failed = controller.state.automaticCandidateQueue.single;
     expect(failed.status, AutomaticCandidateQueueStatus.failed);
-    expect(failed.reason, contains('HTTP 403'));
+    expect(failed.reason, contains('ASMR.one 拒绝'));
+    expect(failed.reason, isNot(contains('HTTP 403')));
     expect(controller.state.downloadTask?.errorMessage, contains('HTTP 403'));
   });
 }

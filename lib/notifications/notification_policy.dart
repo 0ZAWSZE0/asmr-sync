@@ -18,7 +18,6 @@ enum NotificationEventType {
   downloadFailure,
   insufficientSpace,
   authExpired,
-  workCompleted,
 }
 
 class NotificationEvent {
@@ -44,7 +43,6 @@ class NotificationEvent {
     NotificationEventType.insufficientSpace =>
       NotificationKind.insufficientSpace,
     NotificationEventType.authExpired => NotificationKind.authExpired,
-    NotificationEventType.workCompleted => NotificationKind.downloadFailure,
   };
 
   AppNotification toAppNotification() {
@@ -59,7 +57,7 @@ class NotificationEvent {
   }
 }
 
-enum NotificationDispatchResult { delivered, disabled, duplicate, ignored }
+enum NotificationDispatchResult { delivered, disabled, duplicate }
 
 abstract interface class NotificationDeliveryStore {
   Future<bool> contains(String dedupeKey);
@@ -90,9 +88,6 @@ class NotificationDispatcher {
   }
 
   Future<NotificationDispatchResult> show(NotificationEvent event) async {
-    if (event.type == NotificationEventType.workCompleted) {
-      return NotificationDispatchResult.ignored;
-    }
     if (await _store.contains(event.dedupeKey)) {
       return NotificationDispatchResult.duplicate;
     }

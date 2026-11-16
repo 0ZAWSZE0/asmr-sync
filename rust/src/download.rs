@@ -40,7 +40,7 @@ struct DownloadRequest {
     files: Vec<DownloadFile>,
     total_bytes: u64,
     library_root: PathBuf,
-    finalize_directory: PathBuf,
+    finalize_directory: Option<PathBuf>,
     staging_work_root: PathBuf,
 }
 
@@ -79,14 +79,19 @@ pub(crate) trait FinalizePreflightProbe: Send + Sync {
 pub(crate) struct FilesystemFinalizePreflightProbe;
 
 impl FinalizePreflightProbe for FilesystemFinalizePreflightProbe {
-    fn verify(&self, finalize_directory: &Path, library_root: &Path) -> Result<(), AppError> {
+    fn verify(&self, finalize_directory: &Path, _library_root: &Path) -> Result<(), AppError> {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
-        let name = format!(".asmr-sync-preflight-{}-{nonce}", std::process::id());
-        let source = finalize_directory.join(&name);
-        let target = library_root.join(&name);
+        let source = finalize_directory.join(format!(
+            ".asmr-sync-preflight-source-{}-{nonce}",
+            std::process::id()
+        ));
+        let target = finalize_directory.join(format!(
+            ".asmr-sync-preflight-target-{}-{nonce}",
+            std::process::id()
+        ));
         let result = (|| {
             fs::create_dir(&source).map_err(|error| {
                 AppError::new(
@@ -387,7 +392,7 @@ impl DownloadManager {
         work: WorkDetail,
         temp_directory: &Path,
         library_root: &Path,
-        finalize_directory: &Path,
+        finalize_directory: Option<&Path>,
         allow_overlay_download: bool,
         automatic_candidate_queue_id: Option<i64>,
     ) -> Result<DownloadTaskView, AppError> {
@@ -402,9 +407,6 @@ impl DownloadManager {
             .start_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.state
-            .finalize_preflight
-            .verify(finalize_directory, library_root)?;
         let request = Arc::new(prepare_request(
             work,
             temp_directory,
@@ -412,6 +414,7 @@ impl DownloadManager {
             finalize_directory,
             allow_overlay_download,
             automatic_candidate_queue_id,
+            self.state.finalize_preflight.as_ref(),
             &self.state,
         )?);
         let task = task_view_for_request(
@@ -855,7 +858,10 @@ impl DownloadManagerState {
                     task.state = DownloadTaskState::Failed;
                     task.active_files = 0;
                     task.error_code = Some("download_worker_unavailable".to_owned());
-                    task.error_message = Some(format!("Cannot start the download worker: {error}"));
+                    task.error_message = Some(
+                        "下载工作线程启动失败，请重启应用后重试（错误码：download_worker_unavailable）。"
+                            .to_owned(),
+                    );
                 });
                 if terminal.is_some() {
                     self.clear_active(&failure_task_id);
@@ -1257,9 +1263,10 @@ fn prepare_request(
     work: WorkDetail,
     temp_directory: &Path,
     library_root: &Path,
-    finalize_directory: &Path,
+    finalize_directory: Option<&Path>,
     allow_overlay_download: bool,
     automatic_candidate_queue_id: Option<i64>,
+    finalize_preflight: &dyn FinalizePreflightProbe,
     state: &DownloadManagerState,
 ) -> Result<DownloadRequest, AppError> {
     let work_id = normalize_work_id(&work.work_id)?;
@@ -1273,7 +1280,6 @@ fn prepare_request(
         })
     })?;
     ensure_sufficient_space(temp_directory, total_bytes, "download staging")?;
-    ensure_sufficient_space(finalize_directory, total_bytes, "finalize directory")?;
 
     let target_work_root = library_root.join(&work_id);
     let overlay_download = match fs::symlink_metadata(&target_work_root) {
@@ -1306,6 +1312,20 @@ fn prepare_request(
                 ),
             ));
         }
+    };
+
+    let finalize_directory = if overlay_download {
+        None
+    } else {
+        let finalize_directory = finalize_directory.ok_or_else(|| {
+            AppError::new(
+                "invalid_download_settings",
+                "Saving a new Work Root requires a valid finalize directory.",
+            )
+        })?;
+        finalize_preflight.verify(finalize_directory, library_root)?;
+        ensure_sufficient_space(finalize_directory, total_bytes, "finalize directory")?;
+        Some(finalize_directory.to_owned())
     };
 
     let sequence = state.sequence.fetch_add(1, Ordering::Relaxed);
@@ -1349,7 +1369,7 @@ fn prepare_request(
         files,
         total_bytes,
         library_root: library_root.to_owned(),
-        finalize_directory: finalize_directory.to_owned(),
+        finalize_directory,
         staging_work_root: staging_root,
     })
 }
@@ -1966,12 +1986,14 @@ fn run_download(
         .unwrap_or_else(|| Path::new("."));
     ensure_sufficient_space(staging_space_path, request.total_bytes, "download staging")
         .map_err(DownloadRunError::Failed)?;
-    ensure_sufficient_space(
-        &request.finalize_directory,
-        request.total_bytes,
-        "finalize directory",
-    )
-    .map_err(DownloadRunError::Failed)?;
+    if let Some(finalize_directory) = &request.finalize_directory {
+        ensure_sufficient_space(
+            finalize_directory,
+            request.total_bytes,
+            "finalize directory",
+        )
+        .map_err(DownloadRunError::Failed)?;
+    }
     create_staging_directory(&request.staging_work_root)?;
     let settings = state
         .settings
@@ -2453,11 +2475,21 @@ fn download_file_once(
             .saturating_sub(attempt_read_bytes)
             .min(u64::try_from(buffer.len()).unwrap_or(u64::MAX));
         if allowed == 0 {
-            break Err(DownloadRunError::BudgetExceeded(
-                budget_exhausted_message
-                    .clone()
-                    .unwrap_or_else(|| "自动下载预算已耗尽。".to_owned()),
-            ));
+            break if budget_limited {
+                Err(DownloadRunError::BudgetExceeded(
+                    budget_exhausted_message
+                        .clone()
+                        .unwrap_or_else(|| "自动下载预算已耗尽。".to_owned()),
+                ))
+            } else {
+                Err(DownloadRunError::Retryable(AppError::new(
+                    "size_mismatch",
+                    format!(
+                        "{} ended before the expected {} bytes were received.",
+                        file.display_path, file.size_bytes
+                    ),
+                )))
+            };
         }
         let allowed = usize::try_from(allowed)
             .unwrap_or(buffer.len())
@@ -2555,7 +2587,9 @@ fn download_file_once(
         return Err(error);
     }
     if written != file.size_bytes {
-        if let Some(message) = budget_exhausted_message {
+        if budget_limited && attempt_read_bytes >= read_limit {
+            let message =
+                budget_exhausted_message.unwrap_or_else(|| "自动下载预算已耗尽。".to_owned());
             return Err(DownloadRunError::BudgetExceeded(message));
         }
         return Err(DownloadRunError::Retryable(AppError::new(
@@ -2694,56 +2728,11 @@ fn commit_overlay_download(
         }
     }
 
-    let finalize_stage =
-        create_unique_finalize_stage(&request.finalize_directory, &request.task_id)?;
+    let mut temporary_files = Vec::new();
     let result = (|| -> DownloadRunResult<()> {
-        for file in &request.files {
+        for (index, file) in request.files.iter().enumerate() {
             check_control(control)?;
             let source = request.staging_work_root.join(&file.relative_path);
-            let temporary = finalize_stage.join(&file.relative_path);
-            let temporary_parent = temporary.parent().ok_or_else(|| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!("Cannot determine the parent of {}.", temporary.display()),
-                ))
-            })?;
-            fs::create_dir_all(temporary_parent).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!(
-                        "Cannot create the same-volume temporary directory {}: {error}",
-                        temporary_parent.display()
-                    ),
-                ))
-            })?;
-            fs::copy(&source, &temporary).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!(
-                        "Cannot copy {} to the same-volume replacement area: {error}",
-                        file.display_path
-                    ),
-                ))
-            })?;
-            let temporary_metadata = fs::metadata(&temporary).map_err(|error| {
-                DownloadRunError::Failed(AppError::new(
-                    "overlay_temporary_failed",
-                    format!(
-                        "Cannot verify temporary replacement {}: {error}",
-                        temporary.display()
-                    ),
-                ))
-            })?;
-            if !temporary_metadata.is_file() || temporary_metadata.len() != file.size_bytes {
-                return Err(DownloadRunError::Failed(AppError::new(
-                    "size_mismatch",
-                    format!(
-                        "{} changed size while entering the same-volume replacement area.",
-                        file.display_path
-                    ),
-                )));
-            }
-
             check_control(control)?;
             let destination = work_root.join(&file.relative_path);
             if !destination.starts_with(&work_root) {
@@ -2781,6 +2770,42 @@ fn commit_overlay_download(
                     )));
                 }
             }
+            let temporary = destination_parent.join(format!(
+                ".{}.asmr-sync-overlay-{}-{index}",
+                destination
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
+                request.task_id
+            ));
+            temporary_files.push(temporary.clone());
+            fs::copy(&source, &temporary).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!(
+                        "Cannot copy {} to the same-volume replacement area: {error}",
+                        file.display_path
+                    ),
+                ))
+            })?;
+            let temporary_metadata = fs::metadata(&temporary).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!(
+                        "Cannot verify temporary replacement {}: {error}",
+                        temporary.display()
+                    ),
+                ))
+            })?;
+            if !temporary_metadata.is_file() || temporary_metadata.len() != file.size_bytes {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "size_mismatch",
+                    format!(
+                        "{} changed size while entering the same-volume replacement area.",
+                        file.display_path
+                    ),
+                )));
+            }
             check_control(control)?;
             replace_file_atomically(&temporary, &destination).map_err(|error| {
                 DownloadRunError::Failed(AppError::new(
@@ -2795,7 +2820,18 @@ fn commit_overlay_download(
         Ok(())
     })();
 
-    let _ = fs::remove_dir_all(&finalize_stage);
+    for temporary in temporary_files {
+        match fs::remove_file(&temporary) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!("Cannot clean up overlay temporary file: {error}"),
+                )));
+            }
+        }
+    }
     result
 }
 
@@ -2899,8 +2935,13 @@ fn commit_to_finalize_directory(
     control: &DownloadControl,
 ) -> DownloadRunResult<()> {
     check_control(control)?;
-    let finalize_stage =
-        create_unique_finalize_stage(&request.finalize_directory, &request.task_id)?;
+    let finalize_directory = request.finalize_directory.as_deref().ok_or_else(|| {
+        DownloadRunError::Failed(AppError::new(
+            "finalize_unavailable",
+            "A new Work Root cannot be committed without a finalize directory.",
+        ))
+    })?;
+    let finalize_stage = create_unique_finalize_stage(finalize_directory, &request.task_id)?;
     let copy_result = (|| -> DownloadRunResult<()> {
         for file in &request.files {
             check_control(control)?;

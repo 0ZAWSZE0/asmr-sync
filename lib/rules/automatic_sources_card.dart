@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import '../ui/formatters.dart';
+import 'exclusion_rules_editor.dart';
 
 class AutomaticSourcesCard extends StatefulWidget {
   const AutomaticSourcesCard({
@@ -175,22 +176,6 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
       _enabled = enabled;
     });
     unawaited(widget.controller.saveAutomaticSource(_draft(enabled: enabled)));
-  }
-
-  Future<void> _addExclusionRule() async {
-    final draft = await showDialog<_SourceRuleDraft>(
-      context: context,
-      builder: (context) => const _SourceExclusionRuleDialog(),
-    );
-    if (draft == null || !mounted) {
-      return;
-    }
-    setState(() {
-      _exclusionRules = [
-        ..._exclusionRules,
-        ExclusionRuleInputView(kind: draft.kind, value: draft.value),
-      ];
-    });
   }
 
   @override
@@ -431,60 +416,22 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
               ],
             ),
             const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('来源级排除规则', style: theme.textTheme.titleMedium),
-                      const SizedBox(height: 4),
-                      Text(
-                        '与全局排除规则合并使用，仅保存在当前来源；不会修改全局规则。',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const Key('addSourceExclusionRuleButton'),
-                  onPressed: _addExclusionRule,
-                  icon: const Icon(Icons.add),
-                  label: const Text('新增来源规则'),
-                ),
-              ],
+            Text(
+              '与全局排除规则合并使用，仅保存在当前来源；不会修改全局规则。',
+              style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 10),
-            if (_exclusionRules.isEmpty)
-              Text(
-                '当前来源没有额外文件排除规则。',
-                key: const Key('emptySourceExclusionRules'),
-                style: theme.textTheme.bodySmall,
-              )
-            else
-              Wrap(
-                key: const Key('sourceExclusionRules'),
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var index = 0; index < _exclusionRules.length; index++)
-                    InputChip(
-                      label: Text(_displayInputRule(_exclusionRules[index])),
-                      onDeleted: () {
-                        setState(() {
-                          _exclusionRules = [
-                            for (
-                              var current = 0;
-                              current < _exclusionRules.length;
-                              current++
-                            )
-                              if (current != index) _exclusionRules[current],
-                          ];
-                        });
-                      },
-                    ),
-                ],
-              ),
+            ExclusionRulesEditor(
+              rules: _exclusionRules,
+              prefix: 'sourceExclusionRule',
+              addButtonKey: const Key('addSourceExclusionRuleButton'),
+              emptyMessage: '当前来源没有额外文件排除规则。',
+              onChanged: (rules) {
+                setState(() {
+                  _exclusionRules = rules;
+                });
+              },
+            ),
             if (state.automaticSourcesError != null) ...[
               const SizedBox(height: 14),
               Text(
@@ -580,6 +527,11 @@ class AutomaticCandidatePreview extends StatelessWidget {
         : value.candidates
               .where((candidate) => sourceKinds!.contains(candidate.source))
               .toList(growable: false);
+    final skipped = sourceKinds == null
+        ? value.skipped
+        : value.skipped
+              .where((item) => sourceKinds!.contains(item.candidate.source))
+              .toList(growable: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -601,7 +553,7 @@ class AutomaticCandidatePreview extends StatelessWidget {
                 ),
                 label: Text(
                   '${source.sourceLabel.isEmpty ? automaticSourceLabel(source.kind) : source.sourceLabel}：'
-                  '${_previewStateLabel(source.state)}（${source.candidateCount}）',
+                  '${automaticSourcePreviewStateLabel(source.state)}（${source.candidateCount}）',
                 ),
               ),
           ],
@@ -611,12 +563,12 @@ class AutomaticCandidatePreview extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                source.message!,
+                localizedAutomaticSourceMessage(source),
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
         const SizedBox(height: 12),
-        if (candidates.isEmpty)
+        if (candidates.isEmpty && skipped.isEmpty)
           Container(
             padding: const EdgeInsets.all(24),
             alignment: Alignment.center,
@@ -631,6 +583,15 @@ class AutomaticCandidatePreview extends StatelessWidget {
             _CandidateCard(candidate: candidate),
             const SizedBox(height: 10),
           ],
+        if (skipped.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text('未进入可排队候选', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          for (final item in skipped) ...[
+            _SkippedCandidateCard(skip: item),
+            const SizedBox(height: 8),
+          ],
+        ],
       ],
     );
   }
@@ -697,7 +658,9 @@ class _CandidateCard extends StatelessWidget {
                         ),
                       ),
                       Chip(
-                        label: Text(_candidateStatusLabel(candidate.status)),
+                        label: Text(
+                          automaticCandidateStatusLabel(candidate.status),
+                        ),
                         labelStyle: TextStyle(color: statusColor),
                         visualDensity: VisualDensity.compact,
                       ),
@@ -734,9 +697,9 @@ class _CandidateCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     candidate.estimatedSizeBytes == null
-                        ? '大小未知（候选列表无可靠大小）'
-                        : '预计大小：${formatByteCount(candidate.estimatedSizeBytes!)}'
-                              '（远程文件树总计，未扣除排除项）',
+                        ? '预计下载大小暂不可用'
+                        : '预计下载大小：${formatByteCount(candidate.estimatedSizeBytes!)}'
+                              '${candidate.sizeBasis == CandidateSizeBasis.plannedSelection ? '（按实际选择计划）' : ''}',
                     key: Key('candidateSize-${candidate.workId}'),
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontWeight: FontWeight.w600,
@@ -746,7 +709,9 @@ class _CandidateCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        reason.message,
+                        containsChinese(reason.message)
+                            ? reason.message
+                            : '该作品未通过来源筛选。',
                         style: TextStyle(color: theme.colorScheme.error),
                       ),
                     ),
@@ -775,121 +740,54 @@ class _CandidateCard extends StatelessWidget {
   }
 }
 
-class _SourceRuleDraft {
-  const _SourceRuleDraft({required this.kind, required this.value});
+class _SkippedCandidateCard extends StatelessWidget {
+  const _SkippedCandidateCard({required this.skip});
 
-  final ExclusionRuleKind kind;
-  final String value;
-}
-
-class _SourceExclusionRuleDialog extends StatefulWidget {
-  const _SourceExclusionRuleDialog();
-
-  @override
-  State<_SourceExclusionRuleDialog> createState() =>
-      _SourceExclusionRuleDialogState();
-}
-
-class _SourceExclusionRuleDialogState
-    extends State<_SourceExclusionRuleDialog> {
-  final TextEditingController _valueController = TextEditingController();
-  ExclusionRuleKind _kind = ExclusionRuleKind.fileExtension;
-
-  @override
-  void dispose() {
-    _valueController.dispose();
-    super.dispose();
-  }
+  final AutomaticCandidateSkip skip;
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('新增来源级排除规则'),
-      content: SizedBox(
-        width: 460,
+    final theme = Theme.of(context);
+    return Card(
+      key: Key('automaticCandidateSkip-${skip.candidate.workId}'),
+      color: theme.colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DropdownButtonFormField<ExclusionRuleKind>(
-              key: const Key('sourceRuleTypeField'),
-              initialValue: _kind,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                labelText: '规则类型',
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: ExclusionRuleKind.fileExtension,
-                  child: Text('扩展名'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  skip.candidate.workId,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-                DropdownMenuItem(
-                  value: ExclusionRuleKind.folderPrefix,
-                  child: Text('文件夹前缀'),
+                Chip(
+                  label: Text(automaticCandidateSkipKindLabel(skip.kind)),
+                  visualDensity: VisualDensity.compact,
+                  labelStyle: TextStyle(color: theme.colorScheme.error),
                 ),
               ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _kind = value);
-                }
-              },
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('sourceRuleValueField'),
-              controller: _valueController,
-              autofocus: true,
-              decoration: InputDecoration(
-                border: const OutlineInputBorder(),
-                labelText: '规则值',
-                hintText: _kind == ExclusionRuleKind.fileExtension
-                    ? '例如 .mp3'
-                    : r'例如 特典\CD2',
+            const SizedBox(height: 4),
+            Text(skip.candidate.title),
+            const SizedBox(height: 4),
+            Text(
+              localizedCandidateSkipReason(skip),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
               ),
-              onSubmitted: (_) => _save(),
             ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          key: const Key('saveSourceRuleButton'),
-          onPressed: _save,
-          child: const Text('添加'),
-        ),
-      ],
     );
   }
-
-  void _save() {
-    final value = _valueController.text.trim();
-    if (value.isEmpty) {
-      return;
-    }
-    Navigator.of(context).pop(_SourceRuleDraft(kind: _kind, value: value));
-  }
-}
-
-String _previewStateLabel(AutomaticSourcePreviewState state) {
-  return switch (state) {
-    AutomaticSourcePreviewState.disabled => '已禁用',
-    AutomaticSourcePreviewState.ready => '可用',
-    AutomaticSourcePreviewState.loginRequired => '需要登录',
-    AutomaticSourcePreviewState.unavailable => '暂不可用',
-  };
-}
-
-String _candidateStatusLabel(AutomaticCandidateStatus status) {
-  return switch (status) {
-    AutomaticCandidateStatus.included => '匹配',
-    AutomaticCandidateStatus.filtered => '已过滤',
-    AutomaticCandidateStatus.excluded => '已排除',
-    AutomaticCandidateStatus.evaluationUnavailable => '排除未判断',
-  };
 }
 
 String _ageLabel(String age) {
@@ -912,13 +810,6 @@ String _metadataLine(AutomaticCandidate candidate) {
       '声优 ${candidate.voiceActors.join(' / ')}',
   ];
   return values.isEmpty ? '站点未提供更多可用元数据。' : values.join(' · ');
-}
-
-String _displayInputRule(ExclusionRuleInputView rule) {
-  return switch (rule.kind) {
-    ExclusionRuleKind.fileExtension => '.${rule.value}',
-    ExclusionRuleKind.folderPrefix => '${rule.value}/',
-  };
 }
 
 String _displayMatchRule(ExclusionRuleMatchView rule) {

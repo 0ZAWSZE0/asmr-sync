@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -16,10 +16,9 @@ use crate::api::{
     AutomaticCandidateSkipKind, AutomaticCandidateSkipView, AutomaticCandidateStatus,
     AutomaticCandidateView, AutomaticSourceConfigView, AutomaticSourceFilterView,
     AutomaticSourceKind, AutomaticSourcePreviewState, AutomaticSourcePreviewView,
-    AutomaticSourceResultView, CandidateExcludedFileView, CandidateFilterKind,
-    CandidateFilterReasonView, CandidateSizeBasis, DownloadSettingsView, DownloadTaskView,
-    ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, LogLevelView, LogPageView,
-    LogQueryView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
+    AutomaticSourceResultView, CandidateExcludedFileView, CandidateSizeBasis, DownloadSettingsView,
+    DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, LogLevelView,
+    LogPageView, LogQueryView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
     SavedSearchRuleInputView, SavedSearchRuleView, SettingsView, ShutdownReportView, WorkDetail,
     WorkSummary,
 };
@@ -56,6 +55,24 @@ struct PlanningObservation {
     source_label: String,
     candidate: SourceCandidate,
     rules: Vec<NormalizedExclusionRule>,
+}
+
+struct PlannedAutomaticCandidate {
+    view: AutomaticCandidateView,
+    internal_work_id: i64,
+    tree: Vec<RemoteFileEntry>,
+    planned_selection: crate::api::DownloadSelectionPlan,
+}
+
+struct AutomaticPlanningResult {
+    planned: Vec<PlannedAutomaticCandidate>,
+    skipped: Vec<AutomaticCandidateSkipView>,
+    sources: Vec<AutomaticSourceResultView>,
+}
+
+enum PersistPendingCandidateOutcome {
+    Inserted,
+    Existing(AutomaticCandidateQueueStatus),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,6 +246,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(task.task_id.clone(), task.state);
+        let user_reason = download_task_user_reason(task);
         let (level, event_code, message) = match task.state {
             crate::api::DownloadTaskState::Queued => (
                 LogLevelView::Info,
@@ -248,7 +266,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             crate::api::DownloadTaskState::Paused => (
                 LogLevelView::Warning,
                 "download_paused",
-                task.error_message.as_deref().unwrap_or("下载任务已暂停。"),
+                user_reason.as_str(),
             ),
             crate::api::DownloadTaskState::Finalizing => (
                 LogLevelView::Info,
@@ -261,7 +279,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             crate::api::DownloadTaskState::Failed => (
                 LogLevelView::Error,
                 task.error_code.as_deref().unwrap_or("download_failed"),
-                task.error_message.as_deref().unwrap_or("下载任务失败。"),
+                user_reason.as_str(),
             ),
             crate::api::DownloadTaskState::Cancelling => (
                 LogLevelView::Warning,
@@ -271,9 +289,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             crate::api::DownloadTaskState::Cancelled => (
                 LogLevelView::Warning,
                 "download_cancelled",
-                task.error_message
-                    .as_deref()
-                    .unwrap_or("下载任务已取消，暂存文件已保留。"),
+                user_reason.as_str(),
             ),
         };
         self.logs.record_best_effort(
@@ -295,7 +311,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             }
             crate::api::DownloadTaskState::Paused => (
                 AutomaticCandidateQueueStatus::Active,
-                task.error_message.clone(),
+                Some(download_task_user_reason(task)),
             ),
             crate::api::DownloadTaskState::Finalizing => {
                 (AutomaticCandidateQueueStatus::Finalizing, None)
@@ -305,7 +321,7 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             }
             crate::api::DownloadTaskState::Failed | crate::api::DownloadTaskState::Cancelled => (
                 AutomaticCandidateQueueStatus::Failed,
-                task.error_message.clone(),
+                Some(download_task_user_reason(task)),
             ),
         };
         let _ = update_automatic_candidate_state(
@@ -764,7 +780,7 @@ impl ApplicationCore {
         summary.finished_at_epoch_seconds = self.clock.now_epoch_seconds();
         if let Err(error) = &outcome {
             summary.status = crate::api::AutomaticSyncRunStatus::Failed;
-            summary.message = format!("自动同步失败：{}", error.message);
+            summary.message = automatic_sync_error_message(error);
         }
         self.logs.record_best_effort(
             if summary.status == crate::api::AutomaticSyncRunStatus::Failed {
@@ -825,10 +841,7 @@ impl ApplicationCore {
                 } else {
                     crate::api::AutomaticSyncRunStatus::Paused
                 };
-                summary.message = finished
-                    .error_message
-                    .clone()
-                    .unwrap_or_else(|| "自动任务已暂停，本次同步停止。".to_owned());
+                summary.message = download_task_user_reason(&finished);
                 return Ok(());
             }
         }
@@ -847,7 +860,7 @@ impl ApplicationCore {
                 Err(error) if automatic_budget_error(&error) => {
                     summary.status = crate::api::AutomaticSyncRunStatus::BudgetExhausted;
                     summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
-                    summary.message = error.message;
+                    summary.message = automatic_sync_error_message(&error);
                     return Ok(());
                 }
                 Err(error) => return Err(error),
@@ -882,7 +895,7 @@ impl ApplicationCore {
                 Err(error) if automatic_budget_error(&error) => {
                     summary.status = crate::api::AutomaticSyncRunStatus::BudgetExhausted;
                     summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
-                    summary.message = error.message;
+                    summary.message = automatic_sync_error_message(&error);
                     return Ok(());
                 }
                 Err(error) => return Err(error),
@@ -917,10 +930,7 @@ impl ApplicationCore {
             } else {
                 crate::api::AutomaticSyncRunStatus::Paused
             };
-            summary.message = finished
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "自动任务已暂停，本次同步停止。".to_owned());
+            summary.message = download_task_user_reason(&finished);
             return Ok(false);
         }
         if matches!(
@@ -928,14 +938,12 @@ impl ApplicationCore {
             crate::api::DownloadTaskState::Failed | crate::api::DownloadTaskState::Cancelled
         ) {
             summary.status = crate::api::AutomaticSyncRunStatus::Failed;
-            summary.message = finished
-                .error_message
-                .clone()
-                .unwrap_or_else(|| "自动下载任务失败。".to_owned());
-            return Err(AppError::new(
-                "automatic_download_failed",
-                summary.message.clone(),
-            ));
+            summary.message = download_task_user_reason(&finished);
+            let error_code = finished
+                .error_code
+                .as_deref()
+                .unwrap_or("automatic_download_failed");
+            return Err(AppError::new(error_code, summary.message.clone()));
         }
         Ok(true)
     }
@@ -1097,23 +1105,18 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
-        let (observations, source_results) = self.scan_automatic_sources_for_planning().await?;
-        let mut candidates = Vec::with_capacity(observations.len());
-        for observation in observations {
-            candidates.push(
-                self.preview_candidate(
-                    observation.source,
-                    observation.source_key,
-                    observation.source_label,
-                    observation.candidate,
-                    &observation.rules,
-                )
-                .await,
-            );
-        }
+        let (observations, sources) = self.scan_automatic_sources_for_planning().await?;
+        let planning = self
+            .plan_automatic_candidates(observations, sources)
+            .await?;
         Ok(AutomaticSourcePreviewView {
-            candidates,
-            sources: source_results,
+            candidates: planning
+                .planned
+                .into_iter()
+                .map(|candidate| candidate.view)
+                .collect(),
+            skipped: planning.skipped,
+            sources: planning.sources,
             account: self.account.view(),
         })
     }
@@ -1121,144 +1124,34 @@ impl ApplicationCore {
     pub(crate) async fn refresh_automatic_candidates(
         &self,
     ) -> Result<AutomaticCandidateRefreshView, AppError> {
-        let (observations, source_results) = self.scan_automatic_sources_for_planning().await?;
-        let pending_before = {
-            let connection = open_database(&self.database_path)?;
-            load_pending_candidates(&connection)?
-        };
-        let pending_work_ids = pending_before
-            .iter()
-            .map(|item| item.candidate.work_id.clone())
-            .collect::<HashSet<_>>();
-        let settings = self
-            .settings
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        let mut seen_work_ids = HashSet::new();
-        let mut skipped = Vec::new();
-
-        for observation in observations {
-            let source = observation.source;
-            let source_key = observation.source_key;
-            let source_label = observation.source_label;
-            let rules = observation.rules;
-            let internal_work_id = observation.candidate.internal_work_id;
-            let mut view = candidate_view(source, source_key, source_label, observation.candidate);
-            let work_id = view.work_id.clone();
-
-            if !seen_work_ids.insert(work_id.clone()) {
-                skipped.push(AutomaticCandidateSkipView {
-                    reason: format!(
-                        "本作品已由先扫描到的来源加入本次候选，{} 的后续出现按重复记录。",
-                        view.source_label
-                    ),
-                    candidate: view,
-                    kind: AutomaticCandidateSkipKind::Duplicate,
-                });
-                continue;
-            }
-            if pending_work_ids.contains(&work_id) {
-                skipped.push(AutomaticCandidateSkipView {
-                    reason:
-                        "该作品已在持久化待处理队列中；既有候选的选择、顺序和 payload 保持不变。"
-                            .to_owned(),
-                    candidate: view,
-                    kind: AutomaticCandidateSkipKind::Duplicate,
-                });
-                continue;
-            }
-            if view.status != AutomaticCandidateStatus::Included {
-                let reason = if view.filter_reasons.is_empty() {
-                    "该作品未通过来源筛选。".to_owned()
-                } else {
-                    view.filter_reasons
-                        .iter()
-                        .map(|reason| reason.message.as_str())
-                        .collect::<Vec<_>>()
-                        .join("；")
-                };
-                skipped.push(AutomaticCandidateSkipView {
-                    candidate: view,
-                    kind: AutomaticCandidateSkipKind::Filtered,
-                    reason,
-                });
-                continue;
-            }
-
-            match check_downloaded_work(settings.library_root.as_deref(), &work_id) {
-                DownloadedWorkCheck::Unavailable(reason) => {
-                    skipped.push(AutomaticCandidateSkipView {
-                        candidate: view,
-                        kind: AutomaticCandidateSkipKind::LibraryUnavailable,
-                        reason,
-                    });
-                    continue;
-                }
-                DownloadedWorkCheck::Downloaded => {
+        let (observations, sources) = self.scan_automatic_sources_for_planning().await?;
+        let planning = self
+            .plan_automatic_candidates(observations, sources)
+            .await?;
+        let mut skipped = planning.skipped;
+        for planned in planning.planned {
+            let queue_item = AutomaticCandidateQueueItemView {
+                queue_id: 0,
+                candidate: planned.view.clone(),
+                status: AutomaticCandidateQueueStatus::Pending,
+                reason: None,
+                planned_selection: planned.planned_selection,
+                task_id: None,
+            };
+            match self.persist_pending_candidate(
+                queue_item,
+                planned.internal_work_id,
+                &planned.tree,
+            )? {
+                PersistPendingCandidateOutcome::Inserted => {}
+                PersistPendingCandidateOutcome::Existing(status) => {
                     skipped.push(AutomaticCandidateSkipView {
                         reason: format!(
-                            "媒体库根目录的直接子目录 {work_id} 已存在，按已下载作品跳过。"
+                            "该 Work ID 已有{}候选，既有状态、payload 和任务关联保持不变；本次刷新未重新排队。",
+                            automatic_candidate_queue_status_label(status)
                         ),
-                        candidate: view,
-                        kind: AutomaticCandidateSkipKind::AlreadyDownloaded,
-                    });
-                    continue;
-                }
-                DownloadedWorkCheck::NotDownloaded => {}
-            }
-
-            let tree = match self.candidate_remote_tree_cached(internal_work_id).await {
-                Ok(tree) => tree,
-                Err(error) => {
-                    skipped.push(AutomaticCandidateSkipView {
-                        reason: format!("无法读取作品的 Remote File Tree：{}", error.message),
-                        candidate: view,
-                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
-                    });
-                    continue;
-                }
-            };
-            view.estimated_size_bytes = Some(total_file_size(&tree));
-            view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
-            view.excluded_files = excluded_candidate_files(&tree, &rules);
-            let work = work_detail_from_candidate(&view, tree.clone());
-
-            match crate::download::plan_audio_priority_selection_with_exclusions(&work, &rules) {
-                Ok(planned_selection) => {
-                    let skipped_candidate = view.clone();
-                    let queue_item = AutomaticCandidateQueueItemView {
-                        queue_id: 0,
-                        candidate: view,
-                        status: AutomaticCandidateQueueStatus::Pending,
-                        reason: None,
-                        planned_selection,
-                        task_id: None,
-                    };
-                    if self
-                        .persist_pending_candidate(queue_item, internal_work_id, &tree)?
-                        .is_none()
-                    {
-                        skipped.push(AutomaticCandidateSkipView {
-                            reason: "持久化队列已存在同一 Work ID，按重复记录。".to_owned(),
-                            candidate: skipped_candidate,
-                            kind: AutomaticCandidateSkipKind::Duplicate,
-                        });
-                    }
-                }
-                Err(error) if error.code == "no_audio_format_available" => {
-                    let (kind, reason) = classify_unavailable_audio(&tree, &rules);
-                    skipped.push(AutomaticCandidateSkipView {
-                        candidate: view,
-                        kind,
-                        reason,
-                    });
-                }
-                Err(error) => {
-                    skipped.push(AutomaticCandidateSkipView {
-                        reason: format!("无法生成自动 Download Selection：{}", error.message),
-                        candidate: view,
-                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
+                        candidate: planned.view,
+                        kind: AutomaticCandidateSkipKind::Duplicate,
                     });
                 }
             }
@@ -1275,7 +1168,7 @@ impl ApplicationCore {
         Ok(AutomaticCandidateRefreshView {
             pending,
             skipped,
-            sources: source_results,
+            sources: planning.sources,
             account: self.account.view(),
         })
     }
@@ -1386,20 +1279,7 @@ impl ApplicationCore {
         let finalize_path =
             validate_existing_writable_directory(finalize_directory, "finalize directory")
                 .map_err(download_settings_error)?;
-        if finalize_path.starts_with(&library_path) {
-            return Err(AppError::new(
-                "invalid_finalize_directory",
-                "The finalize directory must be outside the Library Root.",
-            ));
-        }
-        let library_volume = self.volume_resolver.volume_key(&library_path)?;
-        let finalize_volume = self.volume_resolver.volume_key(&finalize_path)?;
-        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
-            return Err(AppError::new(
-                "different_volumes",
-                "The Library Root and finalize directory must be on the same volume.",
-            ));
-        }
+        self.validate_finalize_storage(&library_path, &finalize_path)?;
 
         let Some(internal_work_id) = candidate.internal_work_id else {
             return self.automatic_candidate_outcome(
@@ -1417,7 +1297,10 @@ impl ApplicationCore {
                 return self.automatic_candidate_outcome(
                     queue_id,
                     AutomaticCandidateQueueStatus::Failed,
-                    Some(format!("重新读取 Remote File Tree 失败：{}", error.message)),
+                    Some(format!(
+                        "无法重新读取作品的 Remote File Tree，请稍后重试（错误码：{}）。",
+                        error.code
+                    )),
                 );
             }
         };
@@ -1472,8 +1355,8 @@ impl ApplicationCore {
                     queue_id,
                     AutomaticCandidateQueueStatus::Skipped,
                     Some(format!(
-                        "持久化 Download Selection 与最新 Remote File Tree 不一致：{}；未创建 Work Root。",
-                        error.message
+                        "持久化 Download Selection 与最新 Remote File Tree 不一致，未创建 Work Root（错误码：{}）。",
+                        error.code
                     )),
                 );
             }
@@ -1509,7 +1392,7 @@ impl ApplicationCore {
             selected_work,
             &self.temp_directory,
             &library_path,
-            &finalize_path,
+            Some(&finalize_path),
             false,
             Some(queue_id),
         ) {
@@ -1530,7 +1413,10 @@ impl ApplicationCore {
             Err(error) => self.automatic_candidate_outcome(
                 queue_id,
                 AutomaticCandidateQueueStatus::Failed,
-                Some(format!("无法启动自动下载：{}", error.message)),
+                Some(format!(
+                    "无法启动自动下载，请稍后重试（错误码：{}）。",
+                    error.code
+                )),
             ),
         }
     }
@@ -1553,7 +1439,7 @@ impl ApplicationCore {
         mut item: AutomaticCandidateQueueItemView,
         internal_work_id: i64,
         tree: &[RemoteFileEntry],
-    ) -> Result<Option<AutomaticCandidateQueueItemView>, AppError> {
+    ) -> Result<PersistPendingCandidateOutcome, AppError> {
         let tree_fingerprint = candidate_tree_fingerprint(tree);
         let mut connection = open_database(&self.database_path)?;
         let transaction = connection
@@ -1588,34 +1474,12 @@ impl ApplicationCore {
                         "The duplicate automatic candidate could not be loaded.",
                     )
                 })?;
-            if existing.item.status == AutomaticCandidateQueueStatus::Pending {
-                transaction
-                    .commit()
-                    .map_err(candidate_queue_storage_error)?;
-                return Ok(None);
-            }
-            item.queue_id = existing.item.queue_id;
-            let payload = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
-                internal_work_id,
-                item: item.clone(),
-                tree_fingerprint,
-            })
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Cannot serialize a pending candidate: {error}"),
-                )
-            })?;
-            transaction
-                .execute(
-                    "UPDATE automatic_candidate_queue SET payload_json = ?1 WHERE queue_id = ?2",
-                    rusqlite::params![payload, item.queue_id],
-                )
-                .map_err(candidate_queue_storage_error)?;
             transaction
                 .commit()
                 .map_err(candidate_queue_storage_error)?;
-            return Ok(Some(item));
+            return Ok(PersistPendingCandidateOutcome::Existing(
+                existing.item.status,
+            ));
         }
         item.queue_id = transaction.last_insert_rowid();
         let payload = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
@@ -1638,7 +1502,7 @@ impl ApplicationCore {
         transaction
             .commit()
             .map_err(candidate_queue_storage_error)?;
-        Ok(Some(item))
+        Ok(PersistPendingCandidateOutcome::Inserted)
     }
 
     fn update_automatic_candidate_state(
@@ -1686,6 +1550,7 @@ impl ApplicationCore {
                     source_key,
                     source_label,
                     state: AutomaticSourcePreviewState::Disabled,
+                    error_code: None,
                     message: None,
                     candidate_count: 0,
                 });
@@ -1704,6 +1569,7 @@ impl ApplicationCore {
                             source_key,
                             source_label,
                             state: AutomaticSourcePreviewState::LoginRequired,
+                            error_code: Some("login_required".to_owned()),
                             message: Some("个性化推荐需要有效的 ASMR.one 登录会话。".to_owned()),
                             candidate_count: 0,
                         });
@@ -1732,20 +1598,21 @@ impl ApplicationCore {
                         source_key,
                         source_label,
                         state: AutomaticSourcePreviewState::Ready,
+                        error_code: None,
                         message: None,
                         candidate_count,
                     });
                 }
                 Err(error) => {
                     let kind = error.kind;
-                    let mut message = error.detail;
+                    let mut message = automatic_source_error_message(kind).to_owned();
                     if config.kind == AutomaticSourceKind::Recommended
                         && kind == AutomaticSourceErrorKind::LoginRequired
                     {
                         if let Err(cleanup_error) = self.mark_login_expired() {
                             message.push_str(&format!(
-                                "；会话已暂停，但无法清除本地凭据：{}",
-                                cleanup_error.message
+                                "；会话已暂停，但无法清除本地凭据（错误码：{}）。",
+                                cleanup_error.code
                             ));
                         }
                         credentials = None;
@@ -1755,6 +1622,7 @@ impl ApplicationCore {
                         source_key,
                         source_label,
                         state: source_preview_state(kind),
+                        error_code: Some(automatic_source_error_code(kind).to_owned()),
                         message: Some(message),
                         candidate_count: 0,
                     });
@@ -1774,6 +1642,7 @@ impl ApplicationCore {
                     source_key,
                     source_label,
                     state: AutomaticSourcePreviewState::LoginRequired,
+                    error_code: Some("login_required".to_owned()),
                     message: Some(playlist_paused_message.clone().unwrap_or_else(|| {
                         "播放列表/收藏夹来源需要有效的 ASMR.one 登录会话。".to_owned()
                     })),
@@ -1787,6 +1656,7 @@ impl ApplicationCore {
                     source_key,
                     source_label,
                     state: AutomaticSourcePreviewState::LoginRequired,
+                    error_code: Some("login_required".to_owned()),
                     message: playlist_paused_message.clone(),
                     candidate_count: 0,
                 });
@@ -1811,18 +1681,19 @@ impl ApplicationCore {
                         source_key,
                         source_label,
                         state: AutomaticSourcePreviewState::Ready,
+                        error_code: None,
                         message: None,
                         candidate_count,
                     });
                 }
                 Err(error) => {
                     let kind = error.kind;
-                    let mut message = error.detail;
+                    let mut message = automatic_source_error_message(kind).to_owned();
                     if kind == AutomaticSourceErrorKind::LoginRequired {
                         if let Err(cleanup_error) = self.mark_login_expired() {
                             message.push_str(&format!(
-                                "；会话已暂停，但无法清除本地凭据：{}",
-                                cleanup_error.message
+                                "；会话已暂停，但无法清除本地凭据（错误码：{}）。",
+                                cleanup_error.code
                             ));
                         }
                         playlist_paused_message = Some(message.clone());
@@ -1833,6 +1704,7 @@ impl ApplicationCore {
                         source_key,
                         source_label,
                         state: source_preview_state(kind),
+                        error_code: Some(automatic_source_error_code(kind).to_owned()),
                         message: Some(message),
                         candidate_count: 0,
                     });
@@ -1849,6 +1721,7 @@ impl ApplicationCore {
                     source_key,
                     source_label,
                     state: AutomaticSourcePreviewState::Disabled,
+                    error_code: None,
                     message: None,
                     candidate_count: 0,
                 });
@@ -1871,6 +1744,7 @@ impl ApplicationCore {
                         source_key,
                         source_label,
                         state: AutomaticSourcePreviewState::Ready,
+                        error_code: None,
                         message: None,
                         candidate_count,
                     });
@@ -1880,13 +1754,166 @@ impl ApplicationCore {
                     source_key,
                     source_label,
                     state: source_preview_state(error.kind),
-                    message: Some(error.detail),
+                    error_code: Some(automatic_source_error_code(error.kind).to_owned()),
+                    message: Some(automatic_source_error_message(error.kind).to_owned()),
                     candidate_count: 0,
                 }),
             }
         }
 
         Ok((observations, source_results))
+    }
+
+    async fn plan_automatic_candidates(
+        &self,
+        observations: Vec<PlanningObservation>,
+        sources: Vec<AutomaticSourceResultView>,
+    ) -> Result<AutomaticPlanningResult, AppError> {
+        let existing_candidates = {
+            let connection = open_database(&self.database_path)?;
+            load_all_candidates(&connection)?
+        };
+        let existing_by_work_id = existing_candidates
+            .into_iter()
+            .map(|item| (item.candidate.work_id.clone(), item))
+            .collect::<HashMap<_, _>>();
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mut seen_work_ids = HashSet::new();
+        let mut planned = Vec::new();
+        let mut skipped = Vec::new();
+
+        for observation in observations {
+            let internal_work_id = observation.candidate.internal_work_id;
+            let rules = observation.rules;
+            let mut view = candidate_view(
+                observation.source,
+                observation.source_key,
+                observation.source_label,
+                observation.candidate,
+            );
+            let work_id = view.work_id.clone();
+
+            if !seen_work_ids.insert(work_id.clone()) {
+                skipped.push(AutomaticCandidateSkipView {
+                    reason: format!(
+                        "本作品已由先扫描到的来源加入本次候选，{} 的后续出现按重复记录。",
+                        view.source_label
+                    ),
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Duplicate,
+                });
+                continue;
+            }
+            if let Some(existing) = existing_by_work_id.get(&work_id) {
+                skipped.push(AutomaticCandidateSkipView {
+                    reason: format!(
+                        "该 Work ID 已有{}候选，既有状态、payload 和任务关联保持不变。",
+                        automatic_candidate_queue_status_label(existing.status)
+                    ),
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Duplicate,
+                });
+                continue;
+            }
+            if view.status != AutomaticCandidateStatus::Included {
+                let reason = if view.filter_reasons.is_empty() {
+                    "该作品未通过来源筛选。".to_owned()
+                } else {
+                    view.filter_reasons
+                        .iter()
+                        .map(|reason| reason.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("；")
+                };
+                skipped.push(AutomaticCandidateSkipView {
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Filtered,
+                    reason,
+                });
+                continue;
+            }
+
+            match check_downloaded_work(settings.library_root.as_deref(), &work_id) {
+                DownloadedWorkCheck::Unavailable(reason) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::LibraryUnavailable,
+                        reason,
+                    });
+                    continue;
+                }
+                DownloadedWorkCheck::Downloaded => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!(
+                            "媒体库根目录的直接子目录 {work_id} 已存在，按已下载作品跳过。"
+                        ),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::AlreadyDownloaded,
+                    });
+                    continue;
+                }
+                DownloadedWorkCheck::NotDownloaded => {}
+            }
+
+            let tree = match self.candidate_remote_tree_cached(internal_work_id).await {
+                Ok(tree) => tree,
+                Err(error) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!(
+                            "无法读取作品的 Remote File Tree（错误码：{}）。",
+                            error.code
+                        ),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
+                    });
+                    continue;
+                }
+            };
+            view.excluded_files = excluded_candidate_files(&tree, &rules);
+            let work = work_detail_from_candidate(&view, tree.clone());
+
+            match crate::download::plan_audio_priority_selection_with_exclusions(&work, &rules) {
+                Ok(planned_selection) => {
+                    view.estimated_size_bytes = Some(planned_selection.selected_size_bytes);
+                    view.size_basis = CandidateSizeBasis::PlannedSelection;
+                    planned.push(PlannedAutomaticCandidate {
+                        view,
+                        internal_work_id,
+                        tree,
+                        planned_selection,
+                    });
+                }
+                Err(error) if error.code == "no_audio_format_available" => {
+                    let (kind, reason) = classify_unavailable_audio(&tree, &rules);
+                    view.status = AutomaticCandidateStatus::Excluded;
+                    skipped.push(AutomaticCandidateSkipView {
+                        candidate: view,
+                        kind,
+                        reason,
+                    });
+                }
+                Err(error) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!(
+                            "无法生成自动 Download Selection（错误码：{}）。",
+                            error.code
+                        ),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
+                    });
+                }
+            }
+        }
+
+        Ok(AutomaticPlanningResult {
+            planned,
+            skipped,
+            sources,
+        })
     }
 
     pub(crate) fn save_playlist_sources(
@@ -2167,39 +2194,42 @@ impl ApplicationCore {
         let library_root = settings.library_root.as_deref().ok_or_else(|| {
             AppError::new(
                 "invalid_download_settings",
-                "Save a valid Library Root and finalize directory before downloading.",
-            )
-        })?;
-        let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
-            AppError::new(
-                "invalid_download_settings",
-                "Save a valid Library Root and finalize directory before downloading.",
+                "Save a valid Library Root before downloading.",
             )
         })?;
         let library_path = validate_existing_writable_directory(library_root, "Library Root")
             .map_err(download_settings_error)?;
-        let finalize_path =
-            validate_existing_writable_directory(finalize_directory, "finalize directory")
-                .map_err(download_settings_error)?;
-        if finalize_path.starts_with(&library_path) {
-            return Err(AppError::new(
-                "invalid_finalize_directory",
-                "The finalize directory must be outside the Library Root.",
-            ));
-        }
-        let library_volume = self.volume_resolver.volume_key(&library_path)?;
-        let finalize_volume = self.volume_resolver.volume_key(&finalize_path)?;
-        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
-            return Err(AppError::new(
-                "different_volumes",
-                "The Library Root and finalize directory must be on the same volume.",
-            ));
-        }
+        let target_work_root = library_path.join(&work.work_id);
+        let target_exists = match fs::symlink_metadata(&target_work_root) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(AppError::new(
+                    "library_unavailable",
+                    format!("Cannot inspect the target Work Root before downloading: {error}"),
+                ));
+            }
+        };
+        let finalize_path = if target_exists {
+            None
+        } else {
+            let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
+                AppError::new(
+                    "invalid_download_settings",
+                    "Saving a new Work Root requires a valid finalize directory.",
+                )
+            })?;
+            let path =
+                validate_existing_writable_directory(finalize_directory, "finalize directory")
+                    .map_err(download_settings_error)?;
+            self.validate_finalize_storage(&library_path, &path)?;
+            Some(path)
+        };
         self.downloads.start(
             work,
             &self.temp_directory,
             &library_path,
-            &finalize_path,
+            finalize_path.as_deref(),
             true,
             None,
         )
@@ -2234,58 +2264,6 @@ impl ApplicationCore {
         task_id: &str,
     ) -> Result<DownloadTaskView, AppError> {
         self.downloads.cleanup_staging(task_id)
-    }
-
-    async fn preview_candidate(
-        &self,
-        source: AutomaticSourceKind,
-        source_key: String,
-        source_label: String,
-        candidate: SourceCandidate,
-        rules: &[NormalizedExclusionRule],
-    ) -> AutomaticCandidateView {
-        let internal_work_id = candidate.internal_work_id;
-        let mut view = candidate_view(source, source_key, source_label, candidate);
-        if view.status != AutomaticCandidateStatus::Included {
-            return view;
-        }
-
-        match self.candidate_remote_tree_cached(internal_work_id).await {
-            Ok(tree) => {
-                view.estimated_size_bytes = Some(total_file_size(&tree));
-                view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
-                view.excluded_files = excluded_candidate_files(&tree, rules);
-                let work = work_detail_from_candidate(&view, tree);
-                match crate::download::plan_audio_priority_selection_with_exclusions(&work, rules) {
-                    Ok(_) => {}
-                    Err(error) if error.code == "no_audio_format_available" => {
-                        view.status = AutomaticCandidateStatus::Excluded;
-                        view.filter_reasons.push(CandidateFilterReasonView {
-                            kind: CandidateFilterKind::NoAudioFormat,
-                            message: "排除规则应用后没有可用的 MP3、WAV 或 FLAC 音频。".to_owned(),
-                        });
-                    }
-                    Err(error) => {
-                        view.status = AutomaticCandidateStatus::EvaluationUnavailable;
-                        view.filter_reasons.push(CandidateFilterReasonView {
-                            kind: CandidateFilterKind::ExclusionEvaluationUnavailable,
-                            message: format!(
-                                "无法判断排除规则下是否仍有可用音频：{}",
-                                error.message
-                            ),
-                        });
-                    }
-                }
-            }
-            Err(error) => {
-                view.status = AutomaticCandidateStatus::EvaluationUnavailable;
-                view.filter_reasons.push(CandidateFilterReasonView {
-                    kind: CandidateFilterKind::ExclusionEvaluationUnavailable,
-                    message: format!("无法读取远程文件树，排除规则尚未判断：{}", error.message),
-                });
-            }
-        }
-        view
     }
 
     async fn candidate_remote_tree_cached(
@@ -2328,15 +2306,6 @@ impl ApplicationCore {
             ));
         }
 
-        let absolute_finalize =
-            absolute_configured_path(&finalize_directory, "finalize directory")?;
-        if absolute_finalize.starts_with(&absolute_library) {
-            return Err(AppError::new(
-                "invalid_finalize_directory",
-                "The finalize directory must be outside the Library Root.",
-            ));
-        }
-
         let library_path = validate_configured_directory(&library_root, "Library Root")?;
         let finalize_existed = Path::new(&finalize_directory).exists();
         let finalize_path =
@@ -2354,23 +2323,11 @@ impl ApplicationCore {
                 "The Library Root cannot contain the application data directory.",
             ));
         }
-        if finalize_path.starts_with(&library_path) {
+        if let Err(error) = self.validate_finalize_storage(&library_path, &finalize_path) {
             if !finalize_existed {
                 let _ = fs::remove_dir(&finalize_path);
             }
-            return Err(AppError::new(
-                "invalid_finalize_directory",
-                "The finalize directory must be outside the Library Root.",
-            ));
-        }
-
-        let library_volume = self.volume_resolver.volume_key(&library_path)?;
-        let finalize_volume = self.volume_resolver.volume_key(&finalize_path)?;
-        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
-            return Err(AppError::new(
-                "different_volumes",
-                "The Library Root and finalize directory must be on the same volume.",
-            ));
+            return Err(error);
         }
 
         let current_settings = self
@@ -2424,6 +2381,37 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         Ok(self.snapshot())
+    }
+
+    fn validate_finalize_storage(
+        &self,
+        library_path: &Path,
+        finalize_path: &Path,
+    ) -> Result<(), AppError> {
+        let library_parent = library_path.parent().ok_or_else(|| {
+            AppError::new(
+                "invalid_finalize_directory",
+                "The Library Root must have a parent directory for the finalize directory.",
+            )
+        })?;
+        if path_is_same_or_descendant(finalize_path, library_path)
+            || !path_is_strictly_below(finalize_path, library_parent)
+        {
+            return Err(AppError::new(
+                "invalid_finalize_directory",
+                "The finalize directory must be outside the Library Root and beneath the Library Root parent directory.",
+            ));
+        }
+
+        let library_volume = self.volume_resolver.volume_key(library_path)?;
+        let finalize_volume = self.volume_resolver.volume_key(finalize_path)?;
+        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
+            return Err(AppError::new(
+                "different_volumes",
+                "The Library Root and finalize directory must be on the same volume.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn save_download_settings(
@@ -2746,16 +2734,30 @@ fn source_preview_state(kind: AutomaticSourceErrorKind) -> AutomaticSourcePrevie
     }
 }
 
-fn map_automatic_source_error(kind: AutomaticSourceErrorKind, detail: String) -> AppError {
-    let code = match kind {
+fn automatic_source_error_code(kind: AutomaticSourceErrorKind) -> &'static str {
+    match kind {
         AutomaticSourceErrorKind::LoginRequired => "login_required",
         AutomaticSourceErrorKind::AccessDenied => "playlist_access_denied",
         AutomaticSourceErrorKind::QueryInvalid => "source_query_invalid",
         AutomaticSourceErrorKind::NotFound => "playlist_not_found",
         AutomaticSourceErrorKind::Unavailable => "asmr_one_unavailable",
         AutomaticSourceErrorKind::InvalidResponse => "asmr_one_invalid_response",
-    };
-    AppError::new(code, detail)
+    }
+}
+
+fn automatic_source_error_message(kind: AutomaticSourceErrorKind) -> &'static str {
+    match kind {
+        AutomaticSourceErrorKind::LoginRequired => "ASMR.one 登录已失效，请重新登录。",
+        AutomaticSourceErrorKind::AccessDenied => "当前账号无权访问该来源。",
+        AutomaticSourceErrorKind::QueryInvalid => "来源请求无效，请检查筛选与分页配置。",
+        AutomaticSourceErrorKind::NotFound => "来源不存在或当前账号不可见。",
+        AutomaticSourceErrorKind::Unavailable => "无法连接 ASMR.one，请稍后重试。",
+        AutomaticSourceErrorKind::InvalidResponse => "ASMR.one 返回了无法识别的来源数据。",
+    }
+}
+
+fn map_automatic_source_error(kind: AutomaticSourceErrorKind, detail: String) -> AppError {
+    AppError::new(automatic_source_error_code(kind), detail)
 }
 
 fn ensure_writable_directory(path: &Path) -> Result<(), AppError> {
@@ -2954,10 +2956,11 @@ fn check_downloaded_work(library_root: Option<&str>, work_id: &str) -> Downloade
                 "媒体库根目录不是目录，无法确认作品是否已下载；已安全暂缓该候选。".to_owned(),
             );
         }
-        Err(error) => {
-            return DownloadedWorkCheck::Unavailable(format!(
-                "无法读取媒体库根目录，无法确认作品是否已下载：{error}"
-            ));
+        Err(_) => {
+            return DownloadedWorkCheck::Unavailable(
+                "无法读取媒体库根目录，无法确认作品是否已下载；已安全暂缓该候选（错误码：library_unavailable）。"
+                    .to_owned(),
+            );
         }
     }
     match fs::metadata(root.join(work_id)) {
@@ -2966,8 +2969,8 @@ fn check_downloaded_work(library_root: Option<&str>, work_id: &str) -> Downloade
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             DownloadedWorkCheck::NotDownloaded
         }
-        Err(error) => DownloadedWorkCheck::Unavailable(format!(
-            "无法检查媒体库直接子目录 {work_id}，无法确认作品是否已下载：{error}"
+        Err(_) => DownloadedWorkCheck::Unavailable(format!(
+            "无法检查媒体库直接子目录 {work_id}，无法确认作品是否已下载；已安全暂缓该候选（错误码：library_unavailable）。"
         )),
     }
 }
@@ -3753,6 +3756,49 @@ fn automatic_budget_error(error: &AppError) -> bool {
     )
 }
 
+fn automatic_sync_error_message(error: &AppError) -> String {
+    match error.code.as_str() {
+        "automatic_new_work_budget_exhausted" => {
+            "今日新自动作品数量已达上限，剩余候选已保留（错误码：automatic_new_work_budget_exhausted）。"
+                .to_owned()
+        }
+        "automatic_download_budget_exhausted" => format!(
+            "{}（错误码：automatic_download_budget_exhausted）",
+            error.message.trim_end_matches(['。', '；', ';', '.'])
+        ),
+        _ => format!("自动同步失败，请稍后重试（错误码：{}）。", error.code),
+    }
+}
+
+fn download_task_user_reason(task: &DownloadTaskView) -> String {
+    let error_code = task.error_code.as_deref().unwrap_or("download_failed");
+    match error_code {
+        "download_paused" => "下载已暂停，可从暂存文件继续（错误码：download_paused）。".to_owned(),
+        "download_cancelled" => {
+            "下载已取消，暂存文件已保留（错误码：download_cancelled）。".to_owned()
+        }
+        "automatic_download_budget_exhausted" => {
+            "今日自动下载字节预算不足，任务已暂停（错误码：automatic_download_budget_exhausted）。"
+                .to_owned()
+        }
+        "size_mismatch" => {
+            "下载文件大小与作品目录不一致，任务已停止（错误码：size_mismatch）。".to_owned()
+        }
+        _ => format!("下载任务未完成，请查看任务详情（错误码：{error_code}）。"),
+    }
+}
+
+fn automatic_candidate_queue_status_label(status: AutomaticCandidateQueueStatus) -> &'static str {
+    match status {
+        AutomaticCandidateQueueStatus::Pending => "待处理",
+        AutomaticCandidateQueueStatus::Active => "下载中",
+        AutomaticCandidateQueueStatus::Finalizing => "正在提交",
+        AutomaticCandidateQueueStatus::Completed => "已完成",
+        AutomaticCandidateQueueStatus::Failed => "失败",
+        AutomaticCandidateQueueStatus::Skipped => "已跳过",
+    }
+}
+
 fn load_last_run_summary(
     connection: &Connection,
 ) -> Result<Option<crate::api::AutomaticSyncRunSummaryView>, AppError> {
@@ -3951,6 +3997,36 @@ fn absolute_configured_path(path: &str, label: &str) -> Result<PathBuf, AppError
             format!("Cannot resolve {label} at {path}: {error}"),
         )
     })
+}
+
+fn path_is_same_or_descendant(path: &Path, ancestor: &Path) -> bool {
+    let path_components = path.components().collect::<Vec<_>>();
+    let ancestor_components = ancestor.components().collect::<Vec<_>>();
+    if path_components.len() < ancestor_components.len() {
+        return false;
+    }
+    path_components.iter().zip(ancestor_components.iter()).all(
+        |(path_component, ancestor_component)| {
+            path_component_eq(*path_component, *ancestor_component)
+        },
+    )
+}
+
+fn path_is_strictly_below(path: &Path, ancestor: &Path) -> bool {
+    path.components().count() > ancestor.components().count()
+        && path_is_same_or_descendant(path, ancestor)
+}
+
+#[cfg(windows)]
+fn path_component_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    left.as_os_str()
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
+}
+
+#[cfg(not(windows))]
+fn path_component_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    left == right
 }
 
 fn validate_configured_directory(path: &str, label: &str) -> Result<PathBuf, AppError> {

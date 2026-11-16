@@ -202,6 +202,8 @@ async fn automatic_source_preview_returns_included_and_filtered_candidates_and_i
         })
         .await;
     let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
     let api = ApplicationApi::initialize_with_dependencies_services(
         program_dir.path().to_string_lossy().into_owned(),
         Arc::new(PlatformVolumeResolver),
@@ -214,6 +216,11 @@ async fn automatic_source_preview_returns_included_and_filtered_candidates_and_i
         ))),
     )
     .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
 
     let mut config = popular_config();
     config.top_n = 20;
@@ -236,16 +243,17 @@ async fn automatic_source_preview_returns_included_and_filtered_candidates_and_i
         .expect("candidate preview should not use a live service");
 
     popular.assert_async().await;
-    assert_eq!(preview.candidates.len(), 2);
+    assert_eq!(preview.candidates.len(), 1);
     assert_eq!(
         preview.candidates[0].status,
         AutomaticCandidateStatus::Included
     );
+    assert_eq!(preview.skipped.len(), 1);
     assert_eq!(
-        preview.candidates[1].status,
+        preview.skipped[0].candidate.status,
         AutomaticCandidateStatus::Filtered
     );
-    assert_eq!(preview.candidates[1].filter_reasons.len(), 1);
+    assert_eq!(preview.skipped[0].candidate.filter_reasons.len(), 1);
     let popular_result = preview
         .sources
         .iter()
@@ -433,8 +441,8 @@ async fn recommendation_auth_failure_pauses_only_recommendations_and_keeps_popul
 
     popular.assert_async().await;
     recommendation.assert_async().await;
-    assert_eq!(preview.candidates.len(), 1);
-    assert_eq!(preview.candidates[0].work_id, "RJ01700001");
+    assert!(preview.candidates.is_empty());
+    assert_eq!(preview.skipped[0].candidate.work_id, "RJ01700001");
     let recommendation_result = preview
         .sources
         .iter()
@@ -443,6 +451,22 @@ async fn recommendation_auth_failure_pauses_only_recommendations_and_keeps_popul
     assert_eq!(
         recommendation_result.state,
         AutomaticSourcePreviewState::LoginRequired
+    );
+    assert_eq!(
+        recommendation_result.error_code.as_deref(),
+        Some("login_required")
+    );
+    assert!(
+        recommendation_result
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("登录已失效"))
+    );
+    assert!(
+        recommendation_result
+            .message
+            .as_deref()
+            .is_none_or(|message| !message.contains("jwt expired"))
     );
     assert_eq!(preview.account.status, AccountStatus::LoginExpired);
     assert!(
@@ -554,10 +578,11 @@ async fn playlist_auth_failure_isolates_saved_search_preview_and_pauses_account_
         .expect("saved search source result");
     assert_eq!(search_result.state, AutomaticSourcePreviewState::Ready);
     assert_eq!(search_result.candidate_count, 1);
-    assert_eq!(preview.candidates.len(), 1);
-    assert_eq!(preview.candidates[0].work_id, "RJ01700554");
+    assert!(preview.candidates.is_empty());
+    assert_eq!(preview.skipped.len(), 1);
+    assert_eq!(preview.skipped[0].candidate.work_id, "RJ01700554");
     assert_eq!(
-        preview.candidates[0].source,
+        preview.skipped[0].candidate.source,
         AutomaticSourceKind::SavedSearch
     );
     assert_eq!(preview.account.status, AccountStatus::LoginExpired);
@@ -697,6 +722,8 @@ impl crate::catalog::CatalogService for StaticCatalog {
 #[tokio::test]
 async fn preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_audio() {
     let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
     let api = ApplicationApi::initialize_with_dependencies_services(
         program_dir.path().to_string_lossy().into_owned(),
         Arc::new(PlatformVolumeResolver),
@@ -706,6 +733,11 @@ async fn preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_a
         Arc::new(StaticAutomaticSourceService),
     )
     .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
     let mut config = popular_config();
     config.top_n = 20;
     config.page_start = 1;
@@ -734,7 +766,7 @@ async fn preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_a
     assert_eq!(included.estimated_size_bytes, Some(16));
     assert_eq!(
         included.size_basis,
-        super::CandidateSizeBasis::RemoteFileTreeTotal
+        super::CandidateSizeBasis::PlannedSelection
     );
 
     api.add_exclusion_rule(super::ExclusionRuleInput {
@@ -758,12 +790,14 @@ async fn preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_a
     );
     assert_eq!(candidate.excluded_files.len(), 1);
     assert_eq!(candidate.excluded_files[0].path, "cover.jpg");
-    assert_eq!(candidate.estimated_size_bytes, Some(16));
+    assert_eq!(candidate.estimated_size_bytes, Some(15));
 }
 
 #[tokio::test]
 async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_global_rules() {
     let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
     let api = ApplicationApi::initialize_with_dependencies_services(
         program_dir.path().to_string_lossy().into_owned(),
         Arc::new(PlatformVolumeResolver),
@@ -773,6 +807,11 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
         Arc::new(StaticAutomaticSourceService),
     )
     .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
     api.add_exclusion_rule(super::ExclusionRuleInput {
         kind: super::ExclusionRuleKind::FileExtension,
         value: "txt".to_owned(),
@@ -826,18 +865,20 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
         .await
         .expect("preview should combine global and source-level rules");
 
-    assert_eq!(preview.candidates.len(), 2);
+    assert_eq!(preview.candidates.len(), 1);
+    let excluded = preview
+        .skipped
+        .iter()
+        .find(|item| item.candidate.work_id == "RJ01700001")
+        .expect("excluded candidate should be observable");
     assert_eq!(
-        preview.candidates[0].status,
+        excluded.candidate.status,
         AutomaticCandidateStatus::Excluded
     );
-    assert_eq!(preview.candidates[0].excluded_files.len(), 1);
+    assert_eq!(excluded.candidate.excluded_files.len(), 1);
+    assert_eq!(excluded.candidate.excluded_files[0].path, "disc/track.mp3");
     assert_eq!(
-        preview.candidates[0].excluded_files[0].path,
-        "disc/track.mp3"
-    );
-    assert_eq!(
-        preview.candidates[0].excluded_files[0].matched_rules,
+        excluded.candidate.excluded_files[0].matched_rules,
         vec![
             super::ExclusionRuleMatch {
                 kind: super::ExclusionRuleKind::FileExtension,
@@ -850,19 +891,14 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
         ]
     );
     assert_eq!(
-        preview.candidates[0].estimated_size_bytes,
-        Some(16),
-        "the remote file-tree total is a reliable preview size"
-    );
-    assert_eq!(
-        preview.candidates[0].size_basis,
-        super::CandidateSizeBasis::RemoteFileTreeTotal
-    );
-    assert_eq!(
-        preview.candidates[1].status,
+        preview.candidates[0].status,
         AutomaticCandidateStatus::Included
     );
-    assert_eq!(preview.candidates[1].estimated_size_bytes, Some(20));
+    assert_eq!(preview.candidates[0].estimated_size_bytes, Some(20));
+    assert_eq!(
+        preview.candidates[0].size_basis,
+        super::CandidateSizeBasis::PlannedSelection
+    );
 
     assert_eq!(
         api.exclusion_rules().expect("global rules should remain"),
@@ -878,6 +914,8 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
 #[tokio::test]
 async fn playlist_and_saved_search_reuse_global_and_source_level_exclusion_evaluation() {
     let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
     let vault = Arc::new(MutableCredentialVault::default());
     *vault
         .token
@@ -892,6 +930,11 @@ async fn playlist_and_saved_search_reuse_global_and_source_level_exclusion_evalu
         Arc::new(StaticAutomaticSourceService),
     )
     .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
     api.add_exclusion_rule(super::ExclusionRuleInput {
         kind: super::ExclusionRuleKind::FileExtension,
         value: "txt".to_owned(),
@@ -935,28 +978,32 @@ async fn playlist_and_saved_search_reuse_global_and_source_level_exclusion_evalu
         .preview_automatic_sources()
         .await
         .expect("preview should evaluate both new source kinds");
-    assert_eq!(preview.candidates.len(), 2);
+    assert!(preview.candidates.is_empty());
+    assert_eq!(preview.skipped.len(), 2);
     let playlist = preview
-        .candidates
+        .skipped
         .iter()
-        .find(|candidate| candidate.source == AutomaticSourceKind::Playlist)
+        .find(|item| item.candidate.source == AutomaticSourceKind::Playlist)
         .expect("playlist candidate");
-    assert_eq!(playlist.status, AutomaticCandidateStatus::Excluded);
-    assert_eq!(playlist.excluded_files[0].path, "disc/track.mp3");
     assert_eq!(
-        playlist.excluded_files[0].matched_rules.len(),
+        playlist.candidate.status,
+        AutomaticCandidateStatus::Excluded
+    );
+    assert_eq!(playlist.candidate.excluded_files[0].path, "disc/track.mp3");
+    assert_eq!(
+        playlist.candidate.excluded_files[0].matched_rules.len(),
         2,
         "source and global rules combine without changing global rules"
     );
     let search = preview
-        .candidates
+        .skipped
         .iter()
-        .find(|candidate| candidate.source == AutomaticSourceKind::SavedSearch)
+        .find(|item| item.candidate.source == AutomaticSourceKind::SavedSearch)
         .expect("saved search candidate");
-    assert_eq!(search.status, AutomaticCandidateStatus::Excluded);
-    assert_eq!(search.excluded_files[0].path, "cover.txt");
+    assert_eq!(search.candidate.status, AutomaticCandidateStatus::Excluded);
+    assert_eq!(search.candidate.excluded_files[0].path, "cover.txt");
     assert_eq!(
-        search.excluded_files[0].matched_rules[0].value, "txt",
+        search.candidate.excluded_files[0].matched_rules[0].value, "txt",
         "global exclusions apply to public saved searches"
     );
     assert_eq!(api.exclusion_rules().expect("global rules remain").len(), 1);
@@ -1050,6 +1097,8 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
         })
         .await;
     let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
     let api = ApplicationApi::initialize_with_dependencies_services(
         program_dir.path().to_string_lossy().into_owned(),
         Arc::new(PlatformVolumeResolver),
@@ -1062,6 +1111,11 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
         ))),
     )
     .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
 
     let mut popular = popular_config();
     popular.top_n = 20;
@@ -1099,8 +1153,9 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
         .preview_automatic_sources()
         .await
         .expect("credential cleanup failure must stay source-local");
-    assert_eq!(preview.candidates.len(), 1);
-    assert_eq!(preview.candidates[0].work_id, "RJ01700001");
+    assert!(preview.candidates.is_empty());
+    assert_eq!(preview.skipped.len(), 1);
+    assert_eq!(preview.skipped[0].candidate.work_id, "RJ01700001");
     let recommended = preview
         .sources
         .iter()
@@ -1218,6 +1273,107 @@ fn playlist_selection_and_saved_search_rules_persist_and_support_crud() {
     let restarted_again =
         initialize_test_api(program_dir.path()).expect("application should restart after delete");
     assert!(restarted_again.snapshot().saved_search_rules.is_empty());
+}
+
+#[test]
+fn stored_source_configs_from_the_previous_schema_migrate_on_load() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(StaticCatalog),
+        Arc::new(StaticAutomaticSourceService),
+    )
+    .expect("application should initialize");
+    let database_path = api.snapshot().database_path;
+    drop(api);
+
+    let connection = rusqlite::Connection::open(database_path).expect("open fixture database");
+    let old_automatic = serde_json::json!({
+        "kind": "Popular",
+        "enabled": true,
+        "top_n": 73,
+        "page_start": 2,
+        "page_end": 4,
+        "subtitle_only": false,
+        "age_categories": ["r15"],
+        "release_from": "2025-01-02",
+        "release_to": null,
+        "circles": ["Old circle"],
+        "voice_actors": [],
+        "tags": ["old-tag"],
+        "min_rating": 4.5,
+        "min_sales": 99,
+        "exclusion_rules": [{"kind": "FileExtension", "value": "wav"}]
+    });
+    connection
+        .execute(
+            "INSERT INTO automatic_sources (source_kind, config_json) VALUES ('popular', ?1)
+             ON CONFLICT(source_kind) DO UPDATE SET config_json = excluded.config_json",
+            [old_automatic.to_string()],
+        )
+        .expect("insert legacy Automatic Source");
+    let old_saved_search = serde_json::json!({
+        "name": "Old nested search",
+        "enabled": true,
+        "keywords": ["legacy"],
+        "top_n": 41,
+        "page_start": 3,
+        "page_end": 5,
+        "filters": {
+            "subtitle_only": false,
+            "age_categories": ["adult"],
+            "release_from": null,
+            "release_to": "2026-01-01",
+            "circles": ["Nested circle"],
+            "voice_actors": ["Nested VA"],
+            "tags": ["nested-tag"],
+            "min_rating": 3.5,
+            "min_sales": 12,
+            "exclusion_rules": [{"kind": "FolderPrefix", "value": "bonus"}]
+        }
+    });
+    connection
+        .execute(
+            "INSERT INTO saved_search_rules (config_json) VALUES (?1)",
+            [old_saved_search.to_string()],
+        )
+        .expect("insert legacy Saved Search Rule");
+    drop(connection);
+
+    let restarted = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(StaticCatalog),
+        Arc::new(StaticAutomaticSourceService),
+    )
+    .expect("legacy source rows must not make startup fail");
+    let snapshot = restarted.snapshot();
+    let popular = snapshot
+        .automatic_sources
+        .iter()
+        .find(|source| source.kind == AutomaticSourceKind::Popular)
+        .expect("migrated popular source");
+    assert!(popular.enabled);
+    assert_eq!(popular.top_n, 73);
+    assert!(!popular.filters.subtitle_only);
+    assert_eq!(popular.filters.circles, vec!["Old circle"]);
+    assert_eq!(popular.filters.min_sales, Some(99));
+    assert_eq!(popular.filters.exclusion_rules[0].value, "wav");
+
+    let saved_search = snapshot
+        .saved_search_rules
+        .first()
+        .expect("migrated Saved Search Rule");
+    assert_eq!(saved_search.name, "Old nested search");
+    assert_eq!(saved_search.top_n, 41);
+    assert!(!saved_search.filters.subtitle_only);
+    assert_eq!(saved_search.filters.circles, vec!["Nested circle"]);
+    assert_eq!(saved_search.filters.exclusion_rules[0].value, "bonus");
 }
 
 #[tokio::test]

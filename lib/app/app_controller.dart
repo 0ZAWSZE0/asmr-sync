@@ -198,6 +198,62 @@ class DownloadTaskView {
     DownloadTaskState.cancelled => false,
   };
 
+  bool get isQueued => state == DownloadTaskState.queued;
+
+  bool get isRunning => switch (state) {
+    DownloadTaskState.preparing ||
+    DownloadTaskState.downloading ||
+    DownloadTaskState.finalizing ||
+    DownloadTaskState.cancelling => true,
+    DownloadTaskState.queued ||
+    DownloadTaskState.paused ||
+    DownloadTaskState.completed ||
+    DownloadTaskState.failed ||
+    DownloadTaskState.cancelled => false,
+  };
+
+  bool get canPause => switch (state) {
+    DownloadTaskState.preparing || DownloadTaskState.downloading => true,
+    DownloadTaskState.queued ||
+    DownloadTaskState.paused ||
+    DownloadTaskState.finalizing ||
+    DownloadTaskState.completed ||
+    DownloadTaskState.failed ||
+    DownloadTaskState.cancelling ||
+    DownloadTaskState.cancelled => false,
+  };
+
+  bool get canResume => state == DownloadTaskState.paused;
+
+  bool get canRetry =>
+      state == DownloadTaskState.failed || state == DownloadTaskState.cancelled;
+
+  bool get canCancel => switch (state) {
+    DownloadTaskState.queued ||
+    DownloadTaskState.preparing ||
+    DownloadTaskState.downloading ||
+    DownloadTaskState.finalizing => true,
+    DownloadTaskState.paused ||
+    DownloadTaskState.completed ||
+    DownloadTaskState.failed ||
+    DownloadTaskState.cancelling ||
+    DownloadTaskState.cancelled => false,
+  };
+
+  bool get canCleanupStaging =>
+      stagingPath != null &&
+      switch (state) {
+        DownloadTaskState.paused ||
+        DownloadTaskState.failed ||
+        DownloadTaskState.cancelled => true,
+        DownloadTaskState.queued ||
+        DownloadTaskState.preparing ||
+        DownloadTaskState.downloading ||
+        DownloadTaskState.finalizing ||
+        DownloadTaskState.completed ||
+        DownloadTaskState.cancelling => false,
+      };
+
   double get overallProgress {
     if (totalBytes <= 0) {
       return state == DownloadTaskState.completed ? 1 : 0;
@@ -247,7 +303,7 @@ enum AutomaticCandidateStatus {
   evaluationUnavailable,
 }
 
-enum CandidateSizeBasis { remoteFileTreeTotal, unavailable }
+enum CandidateSizeBasis { remoteFileTreeTotal, plannedSelection, unavailable }
 
 enum CandidateFilterKind {
   subtitle,
@@ -344,6 +400,7 @@ class AutomaticSourceResult {
     this.sourceLabel = '',
     required this.state,
     required this.candidateCount,
+    this.errorCode,
     this.message,
   });
 
@@ -352,6 +409,7 @@ class AutomaticSourceResult {
   final String sourceLabel;
   final AutomaticSourcePreviewState state;
   final int candidateCount;
+  final String? errorCode;
   final String? message;
 }
 
@@ -362,10 +420,12 @@ class AutomaticSourcePreview {
     required this.sources,
     required this.accountStatus,
     required this.accountUserName,
+    this.skipped = const [],
   });
 
   final List<AutomaticCandidate> candidates;
   final List<AutomaticSourceResult> sources;
+  final List<AutomaticCandidateSkip> skipped;
   final AccountStatus accountStatus;
   final String? accountUserName;
 }

@@ -118,35 +118,6 @@ void main() {
     },
   );
 
-  test(
-    'Work completion events are ignored without touching the toast adapter',
-    () async {
-      final store = RecordingDeliveryStore();
-      final port = RecordingNotificationPort();
-      final dispatcher = NotificationDispatcher(
-        enabled: true,
-        clock: FixedClock(DateTime.utc(2026, 11, 16, 1)),
-        store: store,
-        port: port,
-      );
-
-      final result = await dispatcher.show(
-        const NotificationEvent(
-          type: NotificationEventType.workCompleted,
-          dedupeKey: 'work:RJ01700554',
-          title: '完成',
-          body: 'Work 已完成',
-          target: NotificationTarget.downloads,
-        ),
-      );
-
-      expect(result, NotificationDispatchResult.ignored);
-      expect(port.shown, isEmpty);
-      expect(store.delivered, isEmpty);
-      expect(store.suppressed, isEmpty);
-    },
-  );
-
   test('daily summary, download failure, disk space and auth expiry all map to toasts', () async {
     final store = RecordingDeliveryStore();
     final port = RecordingNotificationPort();

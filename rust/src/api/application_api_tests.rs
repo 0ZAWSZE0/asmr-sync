@@ -166,6 +166,41 @@ fn saving_settings_rejects_finalize_directory_inside_library_root() {
 }
 
 #[test]
+fn saving_settings_rejects_same_volume_finalize_outside_library_parent() {
+    let program_dir = TempDir::new().expect("program directory");
+    let other_parent = TempDir::new().expect("other parent");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = other_parent.path().join("finalize");
+
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect_err("finalize outside the Library Root parent must be rejected");
+
+    assert_eq!(error.code, "invalid_finalize_directory");
+}
+
+#[test]
+fn saving_settings_rejects_finalize_equal_to_library_parent() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = library_root.parent().expect("library parent").to_owned();
+
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect_err("the finalize directory must be a distinct directory below the parent");
+
+    assert_eq!(error.code, "invalid_finalize_directory");
+}
+
+#[test]
 fn initialization_refuses_when_data_storage_is_not_a_directory() {
     let program_dir = TempDir::new().expect("program directory");
     std::fs::write(program_dir.path().join("data"), b"not a directory").expect("blocking file");

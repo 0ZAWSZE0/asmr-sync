@@ -24,35 +24,14 @@ class HomePage extends StatelessWidget {
     final pendingCandidates = state.automaticCandidateQueue
         .where((item) => item.status == AutomaticCandidateQueueStatus.pending)
         .toList(growable: false);
-    final queuedWorkIds = {
-      for (final item in pendingCandidates) item.candidate.workId,
-    };
     final previewCandidates =
-        state.automaticPreview?.candidates
-            .where(
-              (candidate) =>
-                  candidate.status == AutomaticCandidateStatus.included &&
-                  !queuedWorkIds.contains(candidate.workId),
-            )
-            .toList(growable: false) ??
+        state.automaticPreview?.candidates.toList(growable: false) ??
         const <AutomaticCandidate>[];
-    final pendingTasks = state.downloadTasks
-        .where((task) => task.state == DownloadTaskState.queued)
+    final queuedTasks = state.downloadTasks
+        .where((task) => task.isQueued)
         .toList(growable: false);
     final activeTasks = state.downloadTasks
-        .where((task) {
-          return switch (task.state) {
-            DownloadTaskState.preparing ||
-            DownloadTaskState.downloading ||
-            DownloadTaskState.finalizing ||
-            DownloadTaskState.cancelling => true,
-            DownloadTaskState.queued ||
-            DownloadTaskState.paused ||
-            DownloadTaskState.completed ||
-            DownloadTaskState.failed ||
-            DownloadTaskState.cancelled => false,
-          };
-        })
+        .where((task) => task.isRunning)
         .toList(growable: false);
     final failedTasks = state.downloadTasks
         .where((task) => task.state == DownloadTaskState.failed)
@@ -79,14 +58,16 @@ class HomePage extends StatelessWidget {
               _SummaryTile(
                 key: const Key('homeTodayCandidates'),
                 label: '今日候选',
-                value: '${pendingCandidates.length + previewCandidates.length}',
+                value: '${previewCandidates.length}',
+                valueKey: const Key('homeTodayCandidatesValue'),
                 icon: Icons.auto_awesome,
                 onTap: onOpenDiscover,
               ),
               _SummaryTile(
                 key: const Key('homePendingTasks'),
-                label: '待处理任务',
-                value: '${pendingTasks.length}',
+                label: '待处理',
+                value: '${pendingCandidates.length + queuedTasks.length}',
+                valueKey: const Key('homePendingTasksValue'),
                 icon: Icons.schedule,
                 onTap: onOpenDownloads,
               ),
@@ -94,6 +75,7 @@ class HomePage extends StatelessWidget {
                 key: const Key('homeActiveTasks'),
                 label: '活动任务',
                 value: '${activeTasks.length}',
+                valueKey: const Key('homeActiveTasksValue'),
                 icon: Icons.downloading,
                 onTap: onOpenDownloads,
               ),
@@ -101,6 +83,7 @@ class HomePage extends StatelessWidget {
                 key: const Key('homeFailedTasks'),
                 label: '失败任务',
                 value: '${failedTasks.length}',
+                valueKey: const Key('homeFailedTasksValue'),
                 icon: Icons.error_outline,
                 onTap: onOpenDownloads,
               ),
@@ -116,19 +99,6 @@ class HomePage extends StatelessWidget {
               child: const Text('打开发现'),
             ),
             children: [
-              for (final item in pendingCandidates.take(5))
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.movie_filter_outlined),
-                  title: Text(
-                    '${item.candidate.workId} · ${item.candidate.title}',
-                  ),
-                  subtitle: Text(
-                    '${item.candidate.sourceLabel.isEmpty ? automaticSourceLabel(item.candidate.source) : item.candidate.sourceLabel}'
-                    ' · 计划 ${item.plannedCount} 个文件'
-                    ' · ${formatByteCount(item.plannedSizeBytes)}',
-                  ),
-                ),
               for (final candidate in previewCandidates.take(5))
                 ListTile(
                   dense: true,
@@ -142,10 +112,35 @@ class HomePage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          _HomeSection(
+            title: '待处理候选',
+            description: '候选跨天保留；此处不再计入“今日候选”。',
+            emptyMessage: '没有待处理的自动候选。',
+            action: TextButton(
+              onPressed: onOpenDownloads,
+              child: const Text('打开下载管理'),
+            ),
+            children: [
+              for (final item in pendingCandidates.take(5))
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.movie_filter_outlined),
+                  title: Text(
+                    '${item.candidate.workId} · ${item.candidate.title}',
+                  ),
+                  subtitle: Text(
+                    '${item.candidate.sourceLabel.isEmpty ? automaticSourceLabel(item.candidate.source) : item.candidate.sourceLabel}'
+                    ' · 计划 ${item.plannedCount} 个文件'
+                    ' · ${formatByteCount(item.plannedSizeBytes)}',
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
           _HomeTaskSection(
-            title: '待处理任务',
+            title: '排队中的下载',
             emptyMessage: '没有排队中的下载任务。',
-            tasks: pendingTasks,
+            tasks: queuedTasks,
             controller: controller,
           ),
           const SizedBox(height: 16),
@@ -176,12 +171,14 @@ class _SummaryTile extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.onTap,
+    this.valueKey,
   });
 
   final String label;
   final String value;
   final IconData icon;
   final VoidCallback onTap;
+  final Key? valueKey;
 
   @override
   Widget build(BuildContext context) {
@@ -203,7 +200,11 @@ class _SummaryTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(label, style: theme.textTheme.labelMedium),
-                      Text(value, style: theme.textTheme.headlineSmall),
+                      Text(
+                        value,
+                        key: valueKey,
+                        style: theme.textTheme.headlineSmall,
+                      ),
                     ],
                   ),
                 ),

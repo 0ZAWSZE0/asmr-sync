@@ -15,6 +15,7 @@ use super::{
 use crate::application::PlatformVolumeResolver;
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
 use crate::credential_vault::CredentialVault;
+use crate::download::FilesystemFinalizePreflightProbe;
 use crate::download::FinalizePreflightProbe;
 
 struct OfflineAsmrOneApi;
@@ -1955,6 +1956,149 @@ impl FinalizePreflightProbe for RejectingFinalizePreflight {
     }
 }
 
+struct CleanupFailingFinalizePreflight;
+
+impl FinalizePreflightProbe for CleanupFailingFinalizePreflight {
+    fn verify(&self, _finalize_directory: &Path, _library_root: &Path) -> Result<(), AppError> {
+        Err(AppError::new(
+            "finalize_unavailable",
+            "fixture finalize cleanup failure",
+        ))
+    }
+}
+
+#[test]
+fn finalize_preflight_probes_only_the_finalize_directory() {
+    let program_dir = TempDir::new().expect("program directory");
+    let finalize_directory = program_dir.path().join("finalize");
+    std::fs::create_dir(&finalize_directory).expect("finalize directory");
+    let absent_library_root = program_dir.path().join("library-that-must-not-be-touched");
+
+    FilesystemFinalizePreflightProbe
+        .verify(&finalize_directory, &absent_library_root)
+        .expect("preflight must not require or write the Library Root");
+
+    assert!(
+        !absent_library_root.exists(),
+        "preflight must not create the Library Root"
+    );
+    assert_eq!(
+        std::fs::read_dir(&finalize_directory)
+            .expect("finalize directory")
+            .count(),
+        0,
+        "preflight must clean both probes from the finalize directory"
+    );
+}
+
+#[test]
+fn overlay_download_starts_without_a_saved_finalize_directory() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/overlay-no-finalize.mp3");
+        then.status(200).body("new-audio");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    std::fs::create_dir(&library_root).expect("library root");
+    let work_root = library_root.join("RJ01700554");
+    std::fs::create_dir(&work_root).expect("existing Work Root");
+    std::fs::write(work_root.join("keep.txt"), b"keep").expect("unselected file");
+
+    let initial = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("application should initialize");
+    let database_path = initial.snapshot().database_path;
+    drop(initial);
+    let connection = rusqlite::Connection::open(database_path).expect("open test database");
+    connection
+        .execute(
+            "INSERT INTO app_settings (key, value) VALUES ('library_root', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [library_root.to_string_lossy().into_owned()],
+        )
+        .expect("save library root without finalize directory");
+    drop(connection);
+
+    let api = ApplicationApi::initialize_with_dependencies(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+    .expect("application should restart with Library Root only");
+    let work = work(vec![entry(
+        "overlay-no-finalize.mp3",
+        "overlay-no-finalize.mp3",
+        0,
+        false,
+        9,
+        Some(format!("{}/overlay-no-finalize.mp3", server.base_url())),
+    )]);
+
+    let started = api
+        .start_manual_download(work)
+        .expect("an existing Work Root must allow Overlay Download without finalize settings");
+    assert!(started.overlay_download);
+    let completed = wait_for_terminal(&api, &started.task_id);
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        std::fs::read(work_root.join("overlay-no-finalize.mp3")).expect("replaced file"),
+        b"new-audio"
+    );
+    assert_eq!(
+        std::fs::read(work_root.join("keep.txt")).expect("unselected file"),
+        b"keep"
+    );
+}
+
+#[test]
+fn overlay_download_bypasses_new_work_finalize_preflight() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/overlay-preflight.mp3");
+        then.status(200).body("overlay");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    std::fs::create_dir_all(library_root.join("RJ01700554")).expect("existing Work Root");
+    let api = ApplicationApi::initialize_with_dependencies_and_finalize_preflight(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(RejectingFinalizePreflight),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    let work = work(vec![entry(
+        "overlay-preflight.mp3",
+        "overlay-preflight.mp3",
+        0,
+        false,
+        7,
+        Some(format!("{}/overlay-preflight.mp3", server.base_url())),
+    )]);
+
+    let started = api
+        .start_manual_download(work)
+        .expect("Overlay Download must not run the new-Work finalize preflight");
+    assert!(started.overlay_download);
+    assert_eq!(
+        wait_for_terminal(&api, &started.task_id).state,
+        DownloadTaskState::Completed
+    );
+}
+
 #[test]
 fn a_second_download_for_the_same_work_is_rejected_while_staging_is_owned() {
     let server = MockServer::start();
@@ -2041,6 +2185,55 @@ fn finalize_rename_preflight_fails_before_task_creation_or_network_access() {
             .count(),
         0,
         "preflight must not expose or leave a Work Root"
+    );
+}
+
+#[test]
+fn finalize_cleanup_failure_leaves_no_library_artifacts() {
+    let server = MockServer::start();
+    let file_request = server.mock(|when, then| {
+        when.method(GET).path("/cleanup-preflight.bin");
+        then.status(200).body("must not download");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies_and_finalize_preflight(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(CleanupFailingFinalizePreflight),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save before the task-level preflight");
+    let work = work(vec![entry(
+        "cleanup-preflight.bin",
+        "cleanup-preflight.bin",
+        0,
+        false,
+        17,
+        Some(format!("{}/cleanup-preflight.bin", server.base_url())),
+    )]);
+
+    let error = api
+        .start_manual_download(work)
+        .expect_err("a preflight cleanup failure must fail before transfer");
+
+    assert_eq!(error.code, "finalize_unavailable");
+    file_request.assert_calls(0);
+    assert!(api.download_tasks().is_empty());
+    assert!(!program_dir.path().join("temp/RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "preflight failure must not leave probe artifacts in the Library Root"
     );
 }
 

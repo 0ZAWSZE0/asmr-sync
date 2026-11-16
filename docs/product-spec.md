@@ -28,7 +28,7 @@ ASMR Sync 是一个 Windows 桌面自动下载器。它从 ASMR.one 的热门、
 - HTTP：`reqwest`，支持 Range 续传
 - 数据库：SQLite，放在程序目录的 `data/`
 - 临时下载：程序目录的 `temp/`
-- 网络盘最终提交：`LibraryRoot.parent` 下的独立 finalize 目录
+- 网络盘最终提交：`LibraryRoot.parent` 下的独立 finalize 目录，不能等于该父目录，也不能位于 Library Root 内
 - 便携部署：程序目录不可写时拒绝启动
 
 参考 ADR：
@@ -125,6 +125,7 @@ Overlay Download：
 - 未选中的旧文件保留
 - 不备份旧目录
 - 每个文件在新下载完整后再替换，避免失败时破坏旧文件
+- 目标 Work Root 已存在时直接写回该目录，不要求 finalize 目录配置
 - 新目录不存在时，全部选中文件完成后才出现最终 Work Root
 
 ## 7. Staging 与最终提交
