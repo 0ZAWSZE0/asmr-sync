@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 (Automatic Download Execution)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Automatic synchronization defaults to 03:00 Asia/Shanghai and remains configurable.
 - [ ] “Synchronize now” runs the same processing path without waiting for the schedule.
@@ -13,3 +13,9 @@
 - [ ] Manual Tasks remain exempt from automatic budgets.
 - [ ] Processing order is paused tasks, persisted pending candidates, then newly fetched candidates.
 - [ ] Budgets and ordering are covered with a controllable clock and the Rust Application API seam.
+
+## Comments
+
+- Merged `ticket/13-schedule-budgets` in `2bc7db7` (implementation `40a57e4`) on `feature/asmr-sync`.
+- Verified on Windows: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (107 passed), `flutter test` (56 passed), `flutter analyze`, and `flutter build windows --debug`.
+- Scheduled and immediate synchronization share one path; paused automatic tasks, persisted pending candidates, then newly discovered candidates are processed in that order with daily work/byte accounting.
