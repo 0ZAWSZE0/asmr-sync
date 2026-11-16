@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The application launches from a portable application directory and refuses startup when required application data or temp storage is not writable.
 - [ ] The user can configure and persist the Library Root and finalize directory.
@@ -12,3 +12,7 @@
 - [ ] SQLite-backed local state initializes outside the Library Root.
 - [ ] Settings changes survive restart and do not create files inside the Library Root.
 - [ ] Behavior is covered at the Rust Application API seam and the Flutter App Controller seam.
+
+## Comments
+
+Resolved on integration branch in merge commit `8294789`. Re-verified directly from the integration worktree: Rust tests 8/8 passed, Flutter widget tests 2/2 passed, `flutter analyze` reported no issues, and `flutter build windows --debug` produced `asmr_sync.exe`.
