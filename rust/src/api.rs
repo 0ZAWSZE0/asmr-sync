@@ -181,6 +181,8 @@ pub enum DownloadTaskState {
 pub struct DownloadTaskView {
     pub task_id: String,
     pub work_id: String,
+    #[serde(default)]
+    pub overlay_download: bool,
     pub state: DownloadTaskState,
     pub current_file_path: Option<String>,
     pub completed_files: i32,

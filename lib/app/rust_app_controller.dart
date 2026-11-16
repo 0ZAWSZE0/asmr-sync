@@ -1088,7 +1088,9 @@ class RustAppController extends AppController {
   String _downloadFailureMessage(String? code, String rawMessage) {
     return switch (code) {
       'invalid_download_settings' => '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
-      'work_root_exists' => '目标 Work Root 已存在。首次下载不会覆盖现有目录，请检查媒体库。',
+      'work_root_exists' => '下载完成前目标 Work Root 已出现，未覆盖现有目录。请检查媒体库后重试。',
+      'work_root_not_directory' => '目标 Work Root 同名位置是文件或其他非目录，无法覆盖下载。请移走后重试。',
+      'work_root_missing' => '目标 Work Root 已不存在，无法覆盖下载。请重新检查媒体库。',
       'invalid_remote_path' ||
       'invalid_remote_tree' => '作品文件树包含不安全、重复或 Windows 不兼容的路径，下载已拒绝。',
       'empty_download_selection' => '该作品没有可下载的文件。',
@@ -1101,7 +1103,7 @@ class RustAppController extends AppController {
       'download_stopping' => '下载正在停止，请稍后再继续。',
       'download_not_cleanable' => '当前状态不能清理暂存文件。',
       'staging_cleanup_failed' => '无法清理下载暂存文件，请检查目录权限。',
-      'size_mismatch' => '下载文件大小与作品目录不一致，已停止且未提交作品。',
+      'size_mismatch' => '下载文件大小与作品目录不一致，任务已停止。',
       'invalid_library_root' ||
       'invalid_finalize_directory' ||
       'different_volumes' => '媒体库根目录或网络盘最终目录无效，请重新保存设置。',
@@ -1109,6 +1111,11 @@ class RustAppController extends AppController {
       'staging_write_failed' => '无法写入应用临时目录，请检查程序目录权限和磁盘空间。',
       'finalize_unavailable' ||
       'finalize_failed' => '无法写入网络盘最终目录，请检查磁盘空间和目录权限。',
+      'overlay_temporary_failed' ||
+      'overlay_replace_failed' ||
+      'overlay_parent_not_directory' ||
+      'overlay_target_not_file' =>
+        '无法安全替换目标文件，任务已停止；尚未替换的文件保持不变。请检查目标文件是否被占用或路径冲突。',
       'work_root_commit_failed' => '无法原子提交 Work Root，请检查目标目录是否被占用。',
       'download_worker_unavailable' ||
       'internal_download_error' => '下载工作线程失败，请重启应用后重试。',
@@ -1333,6 +1340,7 @@ DownloadTaskView _mapDownloadTask(bridge.DownloadTaskView task) {
   return DownloadTaskView(
     taskId: task.taskId,
     workId: task.workId,
+    overlayDownload: task.overlayDownload,
     state: switch (task.state) {
       bridge.DownloadTaskState.queued => DownloadTaskState.queued,
       bridge.DownloadTaskState.preparing => DownloadTaskState.preparing,

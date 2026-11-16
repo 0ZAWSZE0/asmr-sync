@@ -248,6 +248,7 @@ enum DownloadTaskState {
 class DownloadTaskView {
   final String taskId;
   final String workId;
+  final bool overlayDownload;
   final DownloadTaskState state;
   final String? currentFilePath;
   final int completedFiles;
@@ -266,6 +267,7 @@ class DownloadTaskView {
   const DownloadTaskView({
     required this.taskId,
     required this.workId,
+    required this.overlayDownload,
     required this.state,
     this.currentFilePath,
     required this.completedFiles,
@@ -286,6 +288,7 @@ class DownloadTaskView {
   int get hashCode =>
       taskId.hashCode ^
       workId.hashCode ^
+      overlayDownload.hashCode ^
       state.hashCode ^
       currentFilePath.hashCode ^
       completedFiles.hashCode ^
@@ -308,6 +311,7 @@ class DownloadTaskView {
           runtimeType == other.runtimeType &&
           taskId == other.taskId &&
           workId == other.workId &&
+          overlayDownload == other.overlayDownload &&
           state == other.state &&
           currentFilePath == other.currentFilePath &&
           completedFiles == other.completedFiles &&
