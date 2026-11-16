@@ -161,6 +161,7 @@ class DownloadTaskView {
     required this.activeFiles,
     required this.retryAttempt,
     required this.maxRetries,
+    this.speedBytesPerSecond = 0,
     this.stagingPath,
     this.errorCode,
     this.errorMessage,
@@ -180,6 +181,7 @@ class DownloadTaskView {
   final int activeFiles;
   final int retryAttempt;
   final int maxRetries;
+  final int speedBytesPerSecond;
   final String? stagingPath;
   final String? errorCode;
   final String? errorMessage;
@@ -209,6 +211,29 @@ class DownloadTaskView {
     }
     return (currentFileBytes / currentFileSizeBytes).clamp(0, 1);
   }
+
+  DownloadTaskView withSpeedBytesPerSecond(int speed) {
+    return DownloadTaskView(
+      taskId: taskId,
+      workId: workId,
+      overlayDownload: overlayDownload,
+      state: state,
+      currentFilePath: currentFilePath,
+      completedFiles: completedFiles,
+      totalFiles: totalFiles,
+      transferredBytes: transferredBytes,
+      totalBytes: totalBytes,
+      currentFileBytes: currentFileBytes,
+      currentFileSizeBytes: currentFileSizeBytes,
+      activeFiles: activeFiles,
+      retryAttempt: retryAttempt,
+      maxRetries: maxRetries,
+      speedBytesPerSecond: speed,
+      stagingPath: stagingPath,
+      errorCode: errorCode,
+      errorMessage: errorMessage,
+    );
+  }
 }
 
 enum AutomaticSourceKind { popular, recommended, playlist, savedSearch }
@@ -233,6 +258,7 @@ enum CandidateFilterKind {
   tag,
   rating,
   sales,
+  noAudioFormat,
   exclusionEvaluationUnavailable,
 }
 
@@ -486,16 +512,7 @@ class AutomaticSourceConfig {
     required this.topN,
     required this.pageStart,
     required this.pageEnd,
-    required this.subtitleOnly,
-    this.ageCategories = const [],
-    this.releaseFrom,
-    this.releaseTo,
-    this.circles = const [],
-    this.voiceActors = const [],
-    this.tags = const [],
-    this.minRating,
-    this.minSales,
-    this.exclusionRules = const [],
+    this.filters = const AutomaticSourceFilterConfig(),
   });
 
   final AutomaticSourceKind kind;
@@ -503,16 +520,7 @@ class AutomaticSourceConfig {
   final int topN;
   final int pageStart;
   final int pageEnd;
-  final bool subtitleOnly;
-  final List<String> ageCategories;
-  final String? releaseFrom;
-  final String? releaseTo;
-  final List<String> circles;
-  final List<String> voiceActors;
-  final List<String> tags;
-  final double? minRating;
-  final int? minSales;
-  final List<ExclusionRuleInputView> exclusionRules;
+  final AutomaticSourceFilterConfig filters;
 
   AutomaticSourceConfig copyWith({
     AutomaticSourceKind? kind,
@@ -520,20 +528,7 @@ class AutomaticSourceConfig {
     int? topN,
     int? pageStart,
     int? pageEnd,
-    bool? subtitleOnly,
-    List<String>? ageCategories,
-    String? releaseFrom,
-    String? releaseTo,
-    List<String>? circles,
-    List<String>? voiceActors,
-    List<String>? tags,
-    double? minRating,
-    int? minSales,
-    List<ExclusionRuleInputView>? exclusionRules,
-    bool clearReleaseFrom = false,
-    bool clearReleaseTo = false,
-    bool clearMinRating = false,
-    bool clearMinSales = false,
+    AutomaticSourceFilterConfig? filters,
   }) {
     return AutomaticSourceConfig(
       kind: kind ?? this.kind,
@@ -541,16 +536,7 @@ class AutomaticSourceConfig {
       topN: topN ?? this.topN,
       pageStart: pageStart ?? this.pageStart,
       pageEnd: pageEnd ?? this.pageEnd,
-      subtitleOnly: subtitleOnly ?? this.subtitleOnly,
-      ageCategories: ageCategories ?? this.ageCategories,
-      releaseFrom: clearReleaseFrom ? null : releaseFrom ?? this.releaseFrom,
-      releaseTo: clearReleaseTo ? null : releaseTo ?? this.releaseTo,
-      circles: circles ?? this.circles,
-      voiceActors: voiceActors ?? this.voiceActors,
-      tags: tags ?? this.tags,
-      minRating: clearMinRating ? null : minRating ?? this.minRating,
-      minSales: clearMinSales ? null : minSales ?? this.minSales,
-      exclusionRules: exclusionRules ?? this.exclusionRules,
+      filters: filters ?? this.filters,
     );
   }
 }
@@ -1053,6 +1039,7 @@ class AppState {
     this.selectedFileCount = 0,
     this.selectedSizeBytes = 0,
     this.downloadStarting = false,
+    this.downloadTasks = const <DownloadTaskView>[],
     this.downloadTask,
     this.downloadError,
   });
@@ -1128,6 +1115,7 @@ class AppState {
   final int selectedFileCount;
   final int selectedSizeBytes;
   final bool downloadStarting;
+  final List<DownloadTaskView> downloadTasks;
   final DownloadTaskView? downloadTask;
   final String? downloadError;
 
@@ -1217,6 +1205,7 @@ class AppState {
     int? selectedFileCount,
     int? selectedSizeBytes,
     bool? downloadStarting,
+    List<DownloadTaskView>? downloadTasks,
     DownloadTaskView? downloadTask,
     String? downloadError,
     bool clearAccountUserName = false,
@@ -1366,6 +1355,7 @@ class AppState {
           ? 0
           : selectedSizeBytes ?? this.selectedSizeBytes,
       downloadStarting: downloadStarting ?? this.downloadStarting,
+      downloadTasks: downloadTasks ?? this.downloadTasks,
       downloadTask: clearDownloadTask
           ? null
           : downloadTask ?? this.downloadTask,
@@ -1450,6 +1440,16 @@ abstract class AppController extends ChangeNotifier {
   Future<void> pauseActiveDownload() async {}
 
   Future<void> resumeActiveDownload() async {}
+
+  Future<void> pauseDownload(String taskId) async {}
+
+  Future<void> resumeDownload(String taskId) async {}
+
+  Future<void> restartDownload(String taskId) async {}
+
+  Future<void> cancelDownload(String taskId) async {}
+
+  Future<void> cleanupDownloadStaging(String taskId) async {}
 
   Future<void> restartActiveDownload() async {}
 

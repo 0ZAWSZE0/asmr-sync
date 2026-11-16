@@ -41,6 +41,11 @@ class FakeAppController extends AppController {
   int refreshAutomaticCandidatesCalls = 0;
   String? deletedPendingCandidateQueueId;
   String? downloadedAutomaticCandidateQueueId;
+  String? pausedDownloadTaskId;
+  String? resumedDownloadTaskId;
+  String? retriedDownloadTaskId;
+  String? cancelledDownloadTaskId;
+  String? cleanedDownloadTaskId;
   List<PlaylistOption> playlistOptionsResult = const [];
   List<PlaylistSourceConfig>? savedPlaylistSources;
   SavedSearchRuleInput? createdSavedSearchRule;
@@ -292,6 +297,31 @@ class FakeAppController extends AppController {
   Future<void> startSelectedWorkDownload() async {}
 
   @override
+  Future<void> pauseDownload(String taskId) async {
+    pausedDownloadTaskId = taskId;
+  }
+
+  @override
+  Future<void> resumeDownload(String taskId) async {
+    resumedDownloadTaskId = taskId;
+  }
+
+  @override
+  Future<void> restartDownload(String taskId) async {
+    retriedDownloadTaskId = taskId;
+  }
+
+  @override
+  Future<void> cancelDownload(String taskId) async {
+    cancelledDownloadTaskId = taskId;
+  }
+
+  @override
+  Future<void> cleanupDownloadStaging(String taskId) async {
+    cleanedDownloadTaskId = taskId;
+  }
+
+  @override
   Future<void> cancelActiveDownload() async {}
 
   @override
@@ -424,7 +454,7 @@ class FakeAppController extends AppController {
         activeFiles: 1,
         retryAttempt: 0,
         maxRetries: 3,
-        stagingPath: r'D:\ASMR Sync\temp\downloads\automatic\RJ01700555',
+        stagingPath: r'D:\ASMR Sync\temp\RJ01700555',
       ),
     );
     notifyListeners();
@@ -537,7 +567,199 @@ class FakeAppController extends AppController {
   }
 }
 
+DownloadTaskView downloadTaskFixture({
+  required String taskId,
+  required String workId,
+  required DownloadTaskState state,
+  int transferredBytes = 0,
+  int totalBytes = 4096,
+  int speedBytesPerSecond = 0,
+  String? errorCode,
+  String? errorMessage,
+  String? stagingPath,
+}) {
+  return DownloadTaskView(
+    taskId: taskId,
+    workId: workId,
+    state: state,
+    currentFilePath: state == DownloadTaskState.downloading
+        ? 'disc/track.mp3'
+        : null,
+    completedFiles: 0,
+    totalFiles: 2,
+    transferredBytes: transferredBytes,
+    totalBytes: totalBytes,
+    currentFileBytes: transferredBytes,
+    currentFileSizeBytes: totalBytes,
+    activeFiles: state == DownloadTaskState.downloading ? 1 : 0,
+    retryAttempt: 0,
+    maxRetries: 3,
+    speedBytesPerSecond: speedBytesPerSecond,
+    errorCode: errorCode,
+    errorMessage: errorMessage,
+    stagingPath: stagingPath,
+  );
+}
+
 void main() {
+  testWidgets('home is the default page and summarizes operational work', (
+    tester,
+  ) async {
+    final candidate = AutomaticCandidate(
+      source: AutomaticSourceKind.popular,
+      sourceRank: 0,
+      workId: 'RJ01000001',
+      title: '今日候选作品',
+      circle: 'Fixture circle',
+      coverUrl: '',
+      hasSubtitle: true,
+      tags: const [],
+      voiceActors: const [],
+      status: AutomaticCandidateStatus.included,
+      filterReasons: const [],
+      excludedFiles: const [],
+      estimatedSizeBytes: 4096,
+      sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+    );
+    final controller = FakeAppController(
+      AppState(
+        initialized: true,
+        automaticCandidateQueue: [
+          AutomaticCandidateQueueItem(
+            queueId: 1,
+            candidate: candidate,
+            status: AutomaticCandidateQueueStatus.pending,
+            plannedPaths: const ['track.mp3'],
+            plannedCount: 1,
+            plannedSizeBytes: 4096,
+          ),
+        ],
+        downloadTasks: [
+          downloadTaskFixture(
+            taskId: 'queued-1',
+            workId: 'RJ01000002',
+            state: DownloadTaskState.queued,
+          ),
+          downloadTaskFixture(
+            taskId: 'active-1',
+            workId: 'RJ01000003',
+            state: DownloadTaskState.downloading,
+            transferredBytes: 1024,
+            speedBytesPerSecond: 2048,
+          ),
+          downloadTaskFixture(
+            taskId: 'failed-1',
+            workId: 'RJ01000004',
+            state: DownloadTaskState.failed,
+            errorCode: 'download_http_error',
+            errorMessage: '下载失败。',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+
+    expect(find.byKey(const Key('homePage')), findsOneWidget);
+    expect(find.text('今日候选'), findsWidgets);
+    expect(find.text('待处理任务'), findsWidgets);
+    expect(find.text('活动任务'), findsWidgets);
+    expect(find.text('失败任务'), findsWidgets);
+    expect(find.byKey(const Key('homeTodayCandidates')), findsOneWidget);
+    expect(find.byKey(const Key('homePendingTasks')), findsOneWidget);
+    expect(find.byKey(const Key('homeActiveTasks')), findsOneWidget);
+    expect(find.byKey(const Key('homeFailedTasks')), findsOneWidget);
+    expect(find.textContaining('RJ01000001'), findsWidgets);
+    expect(find.textContaining('RJ01000002'), findsWidgets);
+    expect(find.textContaining('RJ01000003'), findsWidgets);
+    expect(find.textContaining('RJ01000004'), findsWidgets);
+  });
+
+  testWidgets('downloads page exposes queue speed progress and task controls', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      AppState(
+        initialized: true,
+        downloadTasks: [
+          downloadTaskFixture(
+            taskId: 'active-1',
+            workId: 'RJ01000010',
+            state: DownloadTaskState.downloading,
+            transferredBytes: 2048,
+            totalBytes: 4096,
+            speedBytesPerSecond: 2048,
+          ),
+          downloadTaskFixture(
+            taskId: 'paused-1',
+            workId: 'RJ01000011',
+            state: DownloadTaskState.paused,
+            stagingPath: r'D:\ASMR Sync\temp\RJ01000011',
+          ),
+          downloadTaskFixture(
+            taskId: 'failed-1',
+            workId: 'RJ01000012',
+            state: DownloadTaskState.failed,
+            errorCode: 'download_http_error',
+            errorMessage: '下载失败，已保留暂存文件。',
+            stagingPath: r'D:\ASMR Sync\temp\RJ01000012',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('downloadQueue')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-active-1')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-paused-1')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-failed-1')), findsOneWidget);
+    expect(find.textContaining('2.00 KB/s'), findsOneWidget);
+    expect(
+      find.byKey(const Key('downloadTaskProgress-active-1')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('pauseDownloadTask-active-1')), findsOneWidget);
+    expect(
+      find.byKey(const Key('cancelDownloadTask-active-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('resumeDownloadTask-paused-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('cleanupDownloadTask-paused-1')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('retryDownloadTask-failed-1')), findsOneWidget);
+    expect(
+      find.byKey(const Key('cleanupDownloadTask-failed-1')),
+      findsOneWidget,
+    );
+
+    final pauseButton = find.byKey(const Key('pauseDownloadTask-active-1'));
+    await tester.ensureVisible(pauseButton);
+    await tester.tap(pauseButton);
+    final resumeButton = find.byKey(const Key('resumeDownloadTask-paused-1'));
+    await tester.ensureVisible(resumeButton);
+    await tester.tap(resumeButton);
+    final retryButton = find.byKey(const Key('retryDownloadTask-failed-1'));
+    await tester.ensureVisible(retryButton);
+    await tester.tap(retryButton);
+    await tester.pump();
+
+    expect(controller.pausedDownloadTaskId, 'active-1');
+    expect(controller.resumedDownloadTaskId, 'paused-1');
+    expect(controller.retriedDownloadTaskId, 'failed-1');
+  });
+
   testWidgets('user can add, edit, and delete global exclusion rules', (
     tester,
   ) async {
@@ -608,14 +830,16 @@ void main() {
       topN: 100,
       pageStart: 1,
       pageEnd: 1,
-      subtitleOnly: true,
-      releaseFrom: '2026-01-01',
-      releaseTo: '2026-12-31',
-      circles: ['Fixture circle'],
-      voiceActors: ['Fixture VA'],
-      tags: ['Fixture tag'],
-      minRating: 4.5,
-      minSales: 1000,
+      filters: AutomaticSourceFilterConfig(
+        subtitleOnly: true,
+        releaseFrom: '2026-01-01',
+        releaseTo: '2026-12-31',
+        circles: ['Fixture circle'],
+        voiceActors: ['Fixture VA'],
+        tags: ['Fixture tag'],
+        minRating: 4.5,
+        minSales: 1000,
+      ),
     );
     const recommended = AutomaticSourceConfig(
       kind: AutomaticSourceKind.recommended,
@@ -623,7 +847,7 @@ void main() {
       topN: 100,
       pageStart: 1,
       pageEnd: 1,
-      subtitleOnly: true,
+      filters: AutomaticSourceFilterConfig(subtitleOnly: true),
     );
     final controller =
         FakeAppController(
@@ -729,6 +953,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
 
     expect(find.text('ASMR Sync'), findsOneWidget);
     expect(find.text('媒体库根目录'), findsOneWidget);
@@ -762,6 +988,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('设置'));
     await tester.pump();
 
     expect(find.text('下载资源限制'), findsOneWidget);
@@ -799,6 +1027,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
 
     expect(find.text('ASMR.one 账号'), findsOneWidget);
     expect(find.text('未登录'), findsOneWidget);
@@ -830,6 +1060,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
 
     expect(find.text('已登录：alice'), findsOneWidget);
     await tester.tap(find.byKey(const Key('logoutButton')));
@@ -853,6 +1085,8 @@ void main() {
       addTearDown(controller.dispose);
 
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('设置'));
       await tester.pump();
 
       expect(find.text('登录已失效，请重新登录。'), findsOneWidget);
@@ -1135,7 +1369,7 @@ void main() {
       await tester.tap(find.text('下载'));
       await tester.pump();
 
-      expect(find.text('待处理候选'), findsOneWidget);
+      expect(find.textContaining('待处理候选'), findsOneWidget);
       expect(
         find.byKey(const Key('automaticCandidateBudgetStatus')),
         findsOneWidget,
@@ -1162,7 +1396,9 @@ void main() {
       await tester.pump();
       expect(controller.refreshAutomaticCandidatesCalls, 1);
 
-      await tester.tap(find.byKey(const Key('deletePendingCandidate-7')));
+      final deleteButton = find.byKey(const Key('deletePendingCandidate-7'));
+      await tester.ensureVisible(deleteButton);
+      await tester.tap(deleteButton);
       await tester.pump();
       expect(controller.deletedPendingCandidateQueueId, '7');
       expect(find.byKey(const Key('pendingCandidate-7')), findsNothing);
@@ -1219,8 +1455,8 @@ void main() {
     await tester.pump();
 
     expect(controller.downloadedAutomaticCandidateQueueId, '8');
-    expect(find.text('下载中'), findsOneWidget);
-    expect(find.text('track.mp3'), findsOneWidget);
+    expect(find.text('下载中'), findsWidgets);
+    expect(find.text('track.mp3'), findsWidgets);
     expect(find.byKey(const Key('candidateProgressBytes-8')), findsOneWidget);
     expect(find.byKey(const Key('downloadAutomaticCandidate-8')), findsNothing);
   });
@@ -1250,6 +1486,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('设置'));
     await tester.pump();
 
     expect(find.text('自动同步调度与预算'), findsOneWidget);
@@ -1332,10 +1570,12 @@ void main() {
 
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
       await tester.pump();
+      await tester.tap(find.text('设置'));
+      await tester.pump();
 
       expect(find.byKey(const Key('automaticBudgetUsage')), findsOneWidget);
       expect(find.textContaining('启动 1 / 5'), findsOneWidget);
-      expect(find.textContaining('9 B / 20.00 GB'), findsOneWidget);
+      expect(find.textContaining('9 B / 20.0 GB'), findsOneWidget);
       expect(find.byKey(const Key('automaticLastRunEmpty')), findsOneWidget);
 
       final syncButton = find.byKey(const Key('syncNowButton'));
@@ -1345,7 +1585,7 @@ void main() {
 
       expect(controller.syncNowCalls, 1);
       expect(find.textContaining('启动 2 / 5'), findsOneWidget);
-      expect(find.textContaining('18 B / 20.00 GB'), findsOneWidget);
+      expect(find.textContaining('18 B / 20.0 GB'), findsOneWidget);
       expect(find.text('自动同步完成：恢复 0 个任务，启动 1 个新自动作品。'), findsOneWidget);
     },
   );
@@ -1375,6 +1615,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
 
     expect(find.byKey(const Key('automaticScheduleError')), findsOneWidget);
     expect(find.textContaining('无法连接 ASMR.one'), findsOneWidget);
@@ -1392,6 +1634,8 @@ void main() {
       addTearDown(controller.dispose);
 
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('设置'));
       await tester.pump();
 
       expect(find.byKey(const Key('autoStartEnabledSwitch')), findsOneWidget);

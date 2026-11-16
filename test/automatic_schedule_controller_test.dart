@@ -26,11 +26,13 @@ class FakeAutomaticScheduleGateway implements AutomaticScheduleGateway {
   Future<AutomaticScheduleStatus> save(AutomaticScheduleConfig config) async {
     saveCalls++;
     savedConfig = config;
-    currentStatus = saveResult ?? AutomaticScheduleStatus(
-      config: config,
-      nextRunAtEpochSeconds: 1_794_855_600,
-      usage: currentStatus.usage,
-    );
+    currentStatus =
+        saveResult ??
+        AutomaticScheduleStatus(
+          config: config,
+          nextRunAtEpochSeconds: 1_794_855_600,
+          usage: currentStatus.usage,
+        );
     return currentStatus;
   }
 
@@ -71,10 +73,7 @@ void main() {
     expect(gateway.savedConfig?.enabled, isFalse);
     expect(gateway.savedConfig?.timeOfDay, '04:15');
     expect(gateway.savedConfig?.maxNewWorksPerDay, 2);
-    expect(
-      gateway.savedConfig?.maxDownloadBytesPerDay,
-      8 * 1024 * 1024 * 1024,
-    );
+    expect(gateway.savedConfig?.maxDownloadBytesPerDay, 8 * 1024 * 1024 * 1024);
     expect(
       controller.state.automaticScheduleStatus.nextRunAtEpochSeconds,
       1_794_855_600,

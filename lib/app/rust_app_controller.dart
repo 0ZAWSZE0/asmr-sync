@@ -11,6 +11,7 @@ import '../notifications/rust_notification_delivery_store.dart';
 import '../src/rust/api.dart' as bridge;
 import '../src/rust/frb_generated.dart';
 import 'app_controller.dart';
+import 'bridge_error_messages.dart';
 
 abstract interface class DownloadGateway {
   Future<Stream<DownloadTaskView>> events();
@@ -99,6 +100,13 @@ abstract interface class AutomaticScheduleGateway {
   Future<AutomaticScheduleStatus> syncNow();
 }
 
+class _DownloadSample {
+  const _DownloadSample({required this.bytes, required this.at});
+
+  final int bytes;
+  final DateTime at;
+}
+
 class RustAppController extends AppController implements DesktopLifecycle {
   RustAppController({
     DownloadGateway? downloadGateway,
@@ -163,6 +171,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
   bool _shuttingDown = false;
   int _authEpoch = 0;
   DownloadTaskView? _latestDownloadTask;
+  final Map<String, _DownloadSample> _downloadSamples = {};
 
   @override
   AppState get state => _state;
@@ -180,6 +189,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       );
       final snapshot = await application.snapshot();
       final tasks = await application.downloadTasks();
+      final mappedTasks = tasks.map(_mapDownloadTask).toList(growable: false);
       final exclusionRules = await application.exclusionRules();
       final candidateQueue = await application.automaticCandidateQueue();
       final automaticSchedule = await application.automaticScheduleStatus();
@@ -235,9 +245,12 @@ class RustAppController extends AppController implements DesktopLifecycle {
           ),
           clearMessages: true,
           clearDiscoveryError: true,
+          downloadTasks: mappedTasks,
           downloadTask: restoredTask == null
               ? null
-              : _mapDownloadTask(restoredTask),
+              : mappedTasks
+                    .where((task) => task.taskId == restoredTask!.taskId)
+                    .firstOrNull,
           clearDownloadTask: restoredTask == null,
           autoStartEffectiveState: autoStartStatus?.state,
           autoStartStatusMessage: autoStartStatus?.message,
@@ -248,7 +261,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           busy: false,
-          startupError: _messageFor(error, startup: true),
+          startupError: settingsBridgeErrorMessage(error, startup: true),
         ),
       );
     } catch (error) {
@@ -276,7 +289,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _applySavedExclusionRules(rules, notice: '排除规则已保存');
     } catch (error) {
       _setState(
-        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+        _state.copyWith(
+          rulesBusy: false,
+          rulesError: rulesBridgeErrorMessage(error),
+        ),
       );
     }
   }
@@ -300,7 +316,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _applySavedExclusionRules(rules, notice: '排除规则已更新');
     } catch (error) {
       _setState(
-        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+        _state.copyWith(
+          rulesBusy: false,
+          rulesError: rulesBridgeErrorMessage(error),
+        ),
       );
     }
   }
@@ -320,7 +339,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _applySavedExclusionRules(rules, notice: '排除规则已删除');
     } catch (error) {
       _setState(
-        _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+        _state.copyWith(
+          rulesBusy: false,
+          rulesError: rulesBridgeErrorMessage(error),
+        ),
       );
     }
   }
@@ -356,7 +378,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticSourcesBusy: false,
-          automaticSourcesError: _automaticSourceMessageFor(error),
+          automaticSourcesError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -400,7 +422,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticPreviewBusy: false,
-          automaticPreviewError: _automaticSourceMessageFor(error),
+          automaticPreviewError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -443,7 +465,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: _automaticSourceMessageFor(error),
+          automaticCandidateError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -497,7 +519,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: _automaticSourceMessageFor(error),
+          automaticCandidateError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -531,7 +553,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
-          automaticCandidateError: _automaticSourceMessageFor(error),
+          automaticCandidateError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -583,13 +605,16 @@ class RustAppController extends AppController implements DesktopLifecycle {
       final latest = _latestDownloadTask;
       final downloadTask = started == null
           ? _state.downloadTask
-          : latest?.taskId == started.taskId
-          ? latest
-          : started;
+          : _withMeasuredSpeed(
+              latest?.taskId == started.taskId ? latest! : started,
+            );
       _setState(
         _state.copyWith(
           automaticCandidateQueue: queue,
           automaticCandidateBusy: false,
+          downloadTasks: downloadTask == null
+              ? _state.downloadTasks
+              : _upsertDownloadTask(_state.downloadTasks, downloadTask),
           downloadTask: downloadTask,
           clearAutomaticCandidateError: true,
         ),
@@ -598,7 +623,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticCandidateBusy: false,
-          automaticCandidateError: _automaticSourceMessageFor(error),
+          automaticCandidateError: automaticSourceBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -640,7 +665,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           playlistOptionsBusy: false,
-          playlistOptionsError: _playlistSavedSearchMessageFor(error),
+          playlistOptionsError: playlistSavedSearchBridgeErrorMessage(error),
           accountStatus: loginExpired
               ? AccountStatus.loginExpired
               : _state.accountStatus,
@@ -688,7 +713,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           playlistSourcesBusy: false,
-          playlistSourcesError: _playlistSavedSearchMessageFor(error),
+          playlistSourcesError: playlistSavedSearchBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -723,7 +748,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+          savedSearchRulesError: playlistSavedSearchBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -761,7 +786,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+          savedSearchRulesError: playlistSavedSearchBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -796,7 +821,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+          savedSearchRulesError: playlistSavedSearchBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -831,7 +856,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           savedSearchRulesBusy: false,
-          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+          savedSearchRulesError: playlistSavedSearchBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -942,7 +967,12 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(busy: false, accountError: _messageFor(error)));
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountError: settingsBridgeErrorMessage(error),
+        ),
+      );
     } catch (error) {
       _setState(_state.copyWith(busy: false, accountError: '登录失败：$error'));
     }
@@ -971,7 +1001,12 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
     } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(busy: false, accountError: _messageFor(error)));
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountError: settingsBridgeErrorMessage(error),
+        ),
+      );
     } catch (error) {
       _setState(_state.copyWith(busy: false, accountError: '退出登录失败：$error'));
     }
@@ -1181,7 +1216,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticScheduleBusy: false,
-          automaticScheduleError: _automaticScheduleMessageFor(error),
+          automaticScheduleError: automaticScheduleBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -1237,7 +1272,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           automaticSyncRunning: false,
-          automaticScheduleError: _automaticScheduleMessageFor(error),
+          automaticScheduleError: automaticScheduleBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -1303,7 +1338,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
       );
     } on bridge.AppError catch (error) {
       _setState(
-        _state.copyWith(busy: false, settingsError: _messageFor(error)),
+        _state.copyWith(
+          busy: false,
+          settingsError: settingsBridgeErrorMessage(error),
+        ),
       );
     } catch (error) {
       _setState(_state.copyWith(busy: false, settingsError: '保存设置失败：$error'));
@@ -1578,7 +1616,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           selectionBusy: false,
-          selectionError: _selectionMessageFor(error),
+          selectionError: selectionBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -1625,10 +1663,13 @@ class RustAppController extends AppController implements DesktopLifecycle {
       await _ensureDownloadEvents(gateway);
       final started = await gateway.start(work, _state.selectedPaths);
       final latest = _latestDownloadTask;
-      final current = latest?.taskId == started.taskId ? latest! : started;
+      final current = _withMeasuredSpeed(
+        latest?.taskId == started.taskId ? latest! : started,
+      );
       _setState(
         _state.copyWith(
           downloadStarting: false,
+          downloadTasks: _upsertDownloadTask(_state.downloadTasks, current),
           downloadTask: current,
           clearDownloadError: true,
         ),
@@ -1637,7 +1678,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(
         _state.copyWith(
           downloadStarting: false,
-          downloadError: _downloadMessageFor(error),
+          downloadError: downloadBridgeErrorMessage(error),
         ),
       );
       await _notifyStartError(error);
@@ -1654,130 +1695,181 @@ class RustAppController extends AppController implements DesktopLifecycle {
   @override
   Future<void> pauseActiveDownload() async {
     final task = _state.downloadTask;
-    if (task == null || !task.isActive) {
-      return;
-    }
-    final gateway = _downloadGateway;
-    if (gateway == null) {
-      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法暂停下载。'));
-      return;
-    }
-    try {
-      await _ensureDownloadEvents(gateway);
-      final updated = await gateway.pause(task.taskId);
-      _setState(
-        _state.copyWith(downloadTask: updated, clearDownloadError: true),
-      );
-    } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
-    } catch (error) {
-      _setState(_state.copyWith(downloadError: '暂停下载失败：$error'));
+    if (task != null) {
+      await pauseDownload(task.taskId);
     }
   }
 
   @override
   Future<void> resumeActiveDownload() async {
     final task = _state.downloadTask;
-    if (task == null || task.state != DownloadTaskState.paused) {
-      return;
-    }
-    final gateway = _downloadGateway;
-    if (gateway == null) {
-      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法继续下载。'));
-      return;
-    }
-    try {
-      await _ensureDownloadEvents(gateway);
-      final updated = await gateway.resume(task.taskId);
-      _setState(
-        _state.copyWith(downloadTask: updated, clearDownloadError: true),
-      );
-    } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
-    } catch (error) {
-      _setState(_state.copyWith(downloadError: '继续下载失败：$error'));
+    if (task != null) {
+      await resumeDownload(task.taskId);
     }
   }
 
   @override
   Future<void> restartActiveDownload() async {
     final task = _state.downloadTask;
-    if (task == null ||
-        !(task.state == DownloadTaskState.failed ||
-            task.state == DownloadTaskState.cancelled ||
-            task.state == DownloadTaskState.paused)) {
-      return;
-    }
-    final gateway = _downloadGateway;
-    if (gateway == null) {
-      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法重试下载。'));
-      return;
-    }
-    try {
-      await _ensureDownloadEvents(gateway);
-      final updated = await gateway.restart(task.taskId);
-      _setState(
-        _state.copyWith(downloadTask: updated, clearDownloadError: true),
-      );
-    } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
-    } catch (error) {
-      _setState(_state.copyWith(downloadError: '重试下载失败：$error'));
+    if (task != null) {
+      await restartDownload(task.taskId);
     }
   }
 
   @override
   Future<void> cleanupActiveDownloadStaging() async {
     final task = _state.downloadTask;
-    if (task == null ||
-        task.stagingPath == null ||
-        (task.state != DownloadTaskState.paused &&
-            task.state != DownloadTaskState.failed &&
-            task.state != DownloadTaskState.cancelled)) {
-      return;
-    }
-    final gateway = _downloadGateway;
-    if (gateway == null) {
-      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法清理暂存文件。'));
-      return;
-    }
-    try {
-      final updated = await gateway.cleanupStaging(task.taskId);
-      _setState(
-        _state.copyWith(
-          downloadTask: updated,
-          notice: '下载暂存文件已清理。',
-          clearDownloadError: true,
-        ),
-      );
-    } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
-    } catch (error) {
-      _setState(_state.copyWith(downloadError: '清理暂存文件失败：$error'));
+    if (task != null) {
+      await cleanupDownloadStaging(task.taskId);
     }
   }
 
   @override
   Future<void> cancelActiveDownload() async {
     final task = _state.downloadTask;
-    if (task == null || !task.isActive) {
-      return;
+    if (task != null) {
+      await cancelDownload(task.taskId);
     }
-    final gateway = _downloadGateway;
+  }
+
+  @override
+  Future<void> pauseDownload(String taskId) async {
+    await _performDownloadTaskAction(
+      taskId,
+      operation: '暂停下载',
+      action: (gateway) => gateway.pause(taskId),
+    );
+  }
+
+  @override
+  Future<void> resumeDownload(String taskId) async {
+    await _performDownloadTaskAction(
+      taskId,
+      operation: '继续下载',
+      action: (gateway) => gateway.resume(taskId),
+    );
+  }
+
+  @override
+  Future<void> restartDownload(String taskId) async {
+    await _performDownloadTaskAction(
+      taskId,
+      operation: '重试下载',
+      action: (gateway) => gateway.restart(taskId),
+    );
+  }
+
+  @override
+  Future<void> cancelDownload(String taskId) async {
+    await _performDownloadTaskAction(
+      taskId,
+      operation: '取消下载',
+      action: (gateway) => gateway.cancel(taskId),
+    );
+  }
+
+  @override
+  Future<void> cleanupDownloadStaging(String taskId) async {
+    await _performDownloadTaskAction(
+      taskId,
+      operation: '清理暂存文件',
+      action: (gateway) => gateway.cleanupStaging(taskId),
+      notice: '下载暂存文件已清理。',
+    );
+  }
+
+  Future<void> _performDownloadTaskAction(
+    String taskId, {
+    required String operation,
+    required Future<DownloadTaskView> Function(DownloadGateway gateway) action,
+    String? notice,
+  }) async {
+    final gateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
     if (gateway == null) {
-      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法取消下载。'));
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法$operation。'));
       return;
     }
     try {
-      final updated = await gateway.cancel(task.taskId);
+      await _ensureDownloadEvents(gateway);
+      final updated = await action(gateway);
       _setState(
-        _state.copyWith(downloadTask: updated, clearDownloadError: true),
+        _state.copyWith(
+          downloadTasks: _upsertDownloadTask(_state.downloadTasks, updated),
+          downloadTask: _isCurrentDownloadTask(updated) ? updated : null,
+          notice: notice,
+          clearDownloadError: true,
+        ),
       );
     } on bridge.AppError catch (error) {
-      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+      _setState(
+        _state.copyWith(downloadError: downloadBridgeErrorMessage(error)),
+      );
     } catch (error) {
-      _setState(_state.copyWith(downloadError: '取消下载失败：$error'));
+      _setState(_state.copyWith(downloadError: '$operation失败：$error'));
     }
+  }
+
+  bool _isCurrentDownloadTask(DownloadTaskView task) {
+    final current = _state.downloadTask;
+    if (current != null && current.taskId == task.taskId) {
+      return true;
+    }
+    return current == null && _state.selectedWork?.workId == task.workId;
+  }
+
+  List<DownloadTaskView> _upsertDownloadTask(
+    List<DownloadTaskView> tasks,
+    DownloadTaskView updated,
+  ) {
+    final byId = <String, DownloadTaskView>{
+      for (final task in tasks) task.taskId: task,
+      updated.taskId: updated,
+    };
+    final result = byId.values.toList(growable: false);
+    result.sort((left, right) {
+      final rank = _downloadTaskStateRank(left.state)
+          .compareTo(_downloadTaskStateRank(right.state));
+      return rank != 0 ? rank : left.taskId.compareTo(right.taskId);
+    });
+    return List.unmodifiable(result);
+  }
+
+  int _downloadTaskStateRank(DownloadTaskState state) {
+    return switch (state) {
+      DownloadTaskState.downloading => 0,
+      DownloadTaskState.preparing => 1,
+      DownloadTaskState.finalizing => 2,
+      DownloadTaskState.queued => 3,
+      DownloadTaskState.paused => 4,
+      DownloadTaskState.cancelling => 5,
+      DownloadTaskState.failed => 6,
+      DownloadTaskState.cancelled => 7,
+      DownloadTaskState.completed => 8,
+    };
+  }
+
+  DownloadTaskView _withMeasuredSpeed(DownloadTaskView task) {
+    final now = DateTime.now();
+    final previous = _downloadSamples[task.taskId];
+    var speed = 0;
+    if (task.state == DownloadTaskState.downloading && previous != null) {
+      final elapsedMs = now.difference(previous.at).inMilliseconds;
+      final delta = task.transferredBytes - previous.bytes;
+      if (elapsedMs > 0 && delta > 0) {
+        speed = ((delta * 1000) / elapsedMs).round();
+      }
+    }
+    if (task.state == DownloadTaskState.downloading) {
+      _downloadSamples[task.taskId] = _DownloadSample(
+        bytes: task.transferredBytes,
+        at: now,
+      );
+    } else {
+      _downloadSamples.remove(task.taskId);
+    }
+    return task.withSpeedBytesPerSecond(speed);
   }
 
   Future<void> _ensureDownloadEvents(DownloadGateway gateway) async {
@@ -1789,7 +1881,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _onDownloadTask,
       onError: (Object error) {
         final message = error is bridge.AppError
-            ? _downloadMessageFor(error)
+            ? downloadBridgeErrorMessage(error)
             : '读取下载进度失败：$error';
         _setState(
           _state.copyWith(downloadStarting: false, downloadError: message),
@@ -1799,9 +1891,11 @@ class RustAppController extends AppController implements DesktopLifecycle {
     _downloadEventsReady = true;
   }
 
-  void _onDownloadTask(DownloadTaskView task) {
+  void _onDownloadTask(DownloadTaskView rawTask) {
+    final task = _withMeasuredSpeed(rawTask);
     final previousTask = _latestDownloadTask;
     _latestDownloadTask = task;
+    final downloadTasks = _upsertDownloadTask(_state.downloadTasks, task);
     if (task.state == DownloadTaskState.failed &&
         (previousTask?.taskId != task.taskId ||
             previousTask?.state != DownloadTaskState.failed)) {
@@ -1810,22 +1904,33 @@ class RustAppController extends AppController implements DesktopLifecycle {
     final candidateQueue = _applyAutomaticCandidateTask(task);
     final current = _state.downloadTask;
     if (current != null && current.taskId != task.taskId) {
-      _setState(_state.copyWith(automaticCandidateQueue: candidateQueue));
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: candidateQueue,
+          downloadTasks: downloadTasks,
+        ),
+      );
       return;
     }
     final selectedWorkId = _state.selectedWork?.workId;
     if (current == null &&
         selectedWorkId != null &&
         task.workId != selectedWorkId) {
-      _setState(_state.copyWith(automaticCandidateQueue: candidateQueue));
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: candidateQueue,
+          downloadTasks: downloadTasks,
+        ),
+      );
       return;
     }
     _state = _state.copyWith(
       automaticCandidateQueue: candidateQueue,
+      downloadTasks: downloadTasks,
       downloadStarting: false,
       downloadTask: task,
       downloadError: task.state == DownloadTaskState.failed
-          ? _downloadFailureMessage(task.errorCode, task.errorMessage ?? '')
+          ? downloadFailureMessage(task.errorCode, task.errorMessage ?? '')
           : null,
       clearDownloadError: task.state != DownloadTaskState.failed,
     );
@@ -1946,7 +2051,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
-          automaticScheduleError: _automaticScheduleMessageFor(error),
+          automaticScheduleError: automaticScheduleBridgeErrorMessage(error),
         ),
       );
     } catch (error) {
@@ -1977,7 +2082,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: const [],
-          discoveryError: _discoveryMessageFor(error),
+          discoveryError: discoveryBridgeErrorMessage(error),
           clearSelectedWork: true,
         ),
       );
@@ -2021,7 +2126,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: clearResults ? const [] : _state.searchResults,
-          discoveryError: _discoveryMessageFor(error),
+          discoveryError: discoveryBridgeErrorMessage(error),
           clearSelectedWork: true,
         ),
       );
@@ -2120,145 +2225,6 @@ class RustAppController extends AppController implements DesktopLifecycle {
           )
           .toList(growable: false),
     );
-  }
-
-  String _messageFor(bridge.AppError error, {bool startup = false}) {
-    final message = switch (error.code) {
-      'storage_unavailable' => '无法写入应用数据或临时目录，请检查目录权限。',
-      'database_unavailable' => '无法初始化或写入本地数据库。',
-      'invalid_library_root' => '媒体库根目录不能包含应用数据目录。',
-      'invalid_finalize_directory' => '网络盘最终目录必须位于媒体库根目录之外。',
-      'different_volumes' => '媒体库根目录与网络盘最终目录必须位于同一磁盘卷。',
-      'invalid_settings' => '目录无效：${error.message}',
-      'invalid_credentials' => '用户名或密码错误。',
-      'asmr_one_unavailable' => '无法连接 ASMR.one，请检查网络后重试。',
-      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的响应。',
-      'credential_storage_unavailable' => '无法访问 Windows 凭据管理器。',
-      'login_required' => '登录已失效，请重新登录。',
-      _ => error.message,
-    };
-    return startup ? '无法启动 ASMR Sync：$message' : message;
-  }
-
-  String _rulesMessageFor(Object error) {
-    if (error is bridge.AppError) {
-      return switch (error.code) {
-        'invalid_exclusion_rule' => '规则值无效，请检查扩展名或 Work Root 内的相对文件夹路径。',
-        'duplicate_exclusion_rule' => '已存在等效的排除规则。',
-        'exclusion_rule_not_found' => '该排除规则已不存在，请刷新后重试。',
-        'database_unavailable' => '无法读写本地数据库中的排除规则。',
-        _ => '保存排除规则失败：${error.message}',
-      };
-    }
-    return '保存排除规则失败：$error';
-  }
-
-  String _automaticScheduleMessageFor(bridge.AppError error) {
-    return switch (error.code) {
-      'invalid_automatic_schedule' => '自动同步设置无效，请检查时间（HH:mm）、时区、每日作品数和下载上限。',
-      'automatic_sync_in_progress' => '自动同步正在运行，请等待本次执行结束。',
-      'automatic_new_work_budget_exhausted' => '今日新自动作品数量已达上限，剩余候选已保留。',
-      'automatic_download_budget_exhausted' => '今日自动下载字节预算不足，任务已暂停或候选保持待处理。',
-      'automatic_download_failed' => '自动下载失败：${error.message}',
-      'automatic_sync_timeout' => '自动同步等待下载超时，请检查下载任务状态。',
-      'database_unavailable' => '无法读写自动同步设置或预算账本。',
-      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
-      _ => error.message,
-    };
-  }
-
-  String _automaticSourceMessageFor(bridge.AppError error) {
-    return switch (error.code) {
-      'invalid_automatic_source' => '自动来源配置无效，请检查 Top N、页码、日期与筛选值。',
-      'invalid_exclusion_rule' => '来源级排除规则无效，请检查扩展名或相对文件夹路径。',
-      'database_unavailable' => '无法读写本地数据库中的自动来源配置。',
-      'login_required' => '个性化推荐需要重新登录 ASMR.one。',
-      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
-      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的来源数据。',
-      _ => error.message,
-    };
-  }
-
-  String _playlistSavedSearchMessageFor(bridge.AppError error) {
-    return switch (error.code) {
-      'login_required' => 'ASMR.one 登录已失效，请重新登录后加载账户来源。',
-      'playlist_access_denied' => '当前账号无权访问该播放列表/收藏夹。',
-      'playlist_not_found' => '播放列表不存在或当前账号不可见，请刷新后重试。',
-      'source_query_invalid' => '来源请求无效，请检查播放列表和搜索规则。',
-      'invalid_playlist_source' => '播放列表配置无效，请选择实际 UUID 列表并检查最大页数。',
-      'invalid_saved_search_rule' => '搜索规则无效，请检查关键词、页码、Top N 与日期。',
-      'saved_search_rule_not_found' => '该搜索规则已不存在，请刷新后重试。',
-      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
-      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的来源数据。',
-      'database_unavailable' => '无法读写本地自动来源数据库。',
-      _ => error.message,
-    };
-  }
-
-  String _discoveryMessageFor(bridge.AppError error) {
-    return switch (error.code) {
-      'invalid_work_input' => '作品 ID 或链接无效，请输入 RJ/VJ/BJ 编号或 ASMR.one 作品链接。',
-      'work_not_found' => '未找到该作品，请检查作品 ID 或链接。',
-      'catalog_unavailable' => '无法连接 ASMR.one，请检查网络后重试。',
-      'catalog_malformed' => 'ASMR.one 返回的数据为空或格式异常，请稍后重试。',
-      'empty_remote_tree' => '该作品没有可预览的远程文件。',
-      'invalid_search_query' => '请输入搜索关键词。',
-      _ => error.message,
-    };
-  }
-
-  String _selectionMessageFor(bridge.AppError error) {
-    return switch (error.code) {
-      'empty_download_selection' => '请至少选择一个文件。',
-      'invalid_download_selection' => '选择中包含不属于该作品的文件，请重新选择。',
-      'no_audio_format_available' => '该作品没有 MP3、WAV 或 FLAC 音频可选。',
-      'invalid_remote_path' ||
-      'invalid_remote_tree' => '作品文件树包含不安全或重复的路径，无法制定下载计划。',
-      _ => error.message,
-    };
-  }
-
-  String _downloadMessageFor(bridge.AppError error) {
-    return _downloadFailureMessage(error.code, error.message);
-  }
-
-  String _downloadFailureMessage(String? code, String rawMessage) {
-    return switch (code) {
-      'invalid_download_settings' => '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
-      'work_root_exists' => '下载完成前目标 Work Root 已出现，未覆盖现有目录。请检查媒体库后重试。',
-      'work_root_not_directory' => '目标 Work Root 同名位置是文件或其他非目录，无法覆盖下载。请移走后重试。',
-      'work_root_missing' => '目标 Work Root 已不存在，无法覆盖下载。请重新检查媒体库。',
-      'invalid_remote_path' ||
-      'invalid_remote_tree' => '作品文件树包含不安全、重复或 Windows 不兼容的路径，下载已拒绝。',
-      'empty_download_selection' => '该作品没有可下载的文件。',
-      'download_in_progress' => '已有下载任务正在运行，请等待其结束。',
-      'download_network_error' || 'download_read_error' => '下载网络连接失败，请检查网络后重试。',
-      'download_http_error' => 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
-      'download_range_error' => '服务器未能按断点位置继续传输，请重试或清理暂存后重新下载。',
-      'insufficient_disk_space' ||
-      'disk_space_unavailable' => '磁盘剩余空间不足，无法开始下载。请清理空间后重试。',
-      'download_stopping' => '下载正在停止，请稍后再继续。',
-      'download_not_cleanable' => '当前状态不能清理暂存文件。',
-      'staging_cleanup_failed' => '无法清理下载暂存文件，请检查目录权限。',
-      'size_mismatch' => '下载文件大小与作品目录不一致，任务已停止。',
-      'invalid_library_root' ||
-      'invalid_finalize_directory' ||
-      'different_volumes' => '媒体库根目录或网络盘最终目录无效，请重新保存设置。',
-      'staging_unavailable' ||
-      'staging_write_failed' => '无法写入应用临时目录，请检查程序目录权限和磁盘空间。',
-      'finalize_unavailable' ||
-      'finalize_failed' => '无法写入网络盘最终目录，请检查磁盘空间和目录权限。',
-      'overlay_temporary_failed' ||
-      'overlay_replace_failed' ||
-      'overlay_parent_not_directory' ||
-      'overlay_target_not_file' =>
-        '无法安全替换目标文件，任务已停止；尚未替换的文件保持不变。请检查目标文件是否被占用或路径冲突。',
-      'work_root_commit_failed' => '无法原子提交 Work Root，请检查目标目录是否被占用。',
-      'download_worker_unavailable' ||
-      'internal_download_error' => '下载工作线程失败，请重启应用后重试。',
-      'download_cancelled' => '下载已取消，已完成的部分保留在应用暂存目录。',
-      _ => rawMessage,
-    };
   }
 
   AccountStatus _accountStatus(bridge.AccountStatus status) {
@@ -2843,23 +2809,7 @@ AutomaticSourceConfig _mapAutomaticSourceConfig(
     topN: config.topN,
     pageStart: config.pageStart,
     pageEnd: config.pageEnd,
-    subtitleOnly: config.subtitleOnly,
-    ageCategories: config.ageCategories,
-    releaseFrom: config.releaseFrom,
-    releaseTo: config.releaseTo,
-    circles: config.circles,
-    voiceActors: config.voiceActors,
-    tags: config.tags,
-    minRating: config.minRating,
-    minSales: _nullableInt(config.minSales),
-    exclusionRules: config.exclusionRules
-        .map(
-          (rule) => ExclusionRuleInputView(
-            kind: _exclusionRuleKind(rule.kind),
-            value: rule.value,
-          ),
-        )
-        .toList(growable: false),
+    filters: _mapAutomaticSourceFilter(config.filters),
   );
 }
 
@@ -2872,23 +2822,7 @@ bridge.AutomaticSourceConfigView _bridgeAutomaticSourceConfig(
     topN: config.topN,
     pageStart: config.pageStart,
     pageEnd: config.pageEnd,
-    subtitleOnly: config.subtitleOnly,
-    ageCategories: config.ageCategories,
-    releaseFrom: config.releaseFrom,
-    releaseTo: config.releaseTo,
-    circles: config.circles,
-    voiceActors: config.voiceActors,
-    tags: config.tags,
-    minRating: config.minRating,
-    minSales: config.minSales,
-    exclusionRules: config.exclusionRules
-        .map(
-          (rule) => bridge.ExclusionRuleInput(
-            kind: _bridgeExclusionRuleKind(rule.kind),
-            value: rule.value,
-          ),
-        )
-        .toList(growable: false),
+    filters: _bridgeAutomaticSourceFilter(config.filters),
   );
 }
 
@@ -3168,6 +3102,8 @@ CandidateFilterKind _candidateFilterKind(bridge.CandidateFilterKind kind) {
     bridge.CandidateFilterKind.tag => CandidateFilterKind.tag,
     bridge.CandidateFilterKind.rating => CandidateFilterKind.rating,
     bridge.CandidateFilterKind.sales => CandidateFilterKind.sales,
+    bridge.CandidateFilterKind.noAudioFormat =>
+      CandidateFilterKind.noAudioFormat,
     bridge.CandidateFilterKind.exclusionEvaluationUnavailable =>
       CandidateFilterKind.exclusionEvaluationUnavailable,
   };

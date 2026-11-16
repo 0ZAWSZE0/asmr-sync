@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../ui/formatters.dart';
 
 class AutomaticSourcesCard extends StatefulWidget {
   const AutomaticSourcesCard({
@@ -85,7 +86,6 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
           topN: 100,
           pageStart: 1,
           pageEnd: 1,
-          subtitleOnly: true,
         );
   }
 
@@ -95,16 +95,17 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
       config.topN,
       config.pageStart,
       config.pageEnd,
-      config.subtitleOnly,
-      config.ageCategories.join('|'),
-      config.releaseFrom,
-      config.releaseTo,
-      config.circles.join('|'),
-      config.voiceActors.join('|'),
-      config.tags.join('|'),
-      config.minRating,
-      config.minSales,
-      for (final rule in config.exclusionRules) '${rule.kind}:${rule.value}',
+      config.filters.subtitleOnly,
+      config.filters.ageCategories.join('|'),
+      config.filters.releaseFrom,
+      config.filters.releaseTo,
+      config.filters.circles.join('|'),
+      config.filters.voiceActors.join('|'),
+      config.filters.tags.join('|'),
+      config.filters.minRating,
+      config.filters.minSales,
+      for (final rule in config.filters.exclusionRules)
+        '${rule.kind}:${rule.value}',
     ].join(';');
   }
 
@@ -113,17 +114,19 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
     _topNController.text = config.topN.toString();
     _pageStartController.text = config.pageStart.toString();
     _pageEndController.text = config.pageEnd.toString();
-    _releaseFromController.text = config.releaseFrom ?? '';
-    _releaseToController.text = config.releaseTo ?? '';
-    _circlesController.text = config.circles.join(', ');
-    _voiceActorsController.text = config.voiceActors.join(', ');
-    _tagsController.text = config.tags.join(', ');
-    _minRatingController.text = config.minRating?.toString() ?? '';
-    _minSalesController.text = config.minSales?.toString() ?? '';
-    _ageCategories = config.ageCategories.toSet();
-    _exclusionRules = List<ExclusionRuleInputView>.of(config.exclusionRules);
+    _releaseFromController.text = config.filters.releaseFrom ?? '';
+    _releaseToController.text = config.filters.releaseTo ?? '';
+    _circlesController.text = config.filters.circles.join(', ');
+    _voiceActorsController.text = config.filters.voiceActors.join(', ');
+    _tagsController.text = config.filters.tags.join(', ');
+    _minRatingController.text = config.filters.minRating?.toString() ?? '';
+    _minSalesController.text = config.filters.minSales?.toString() ?? '';
+    _ageCategories = config.filters.ageCategories.toSet();
+    _exclusionRules = List<ExclusionRuleInputView>.of(
+      config.filters.exclusionRules,
+    );
     _enabled = config.enabled;
-    _subtitleOnly = config.subtitleOnly;
+    _subtitleOnly = config.filters.subtitleOnly;
     _loadedSignature = _signature(config);
   }
 
@@ -146,17 +149,19 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
       pageStart:
           int.tryParse(_pageStartController.text.trim()) ?? fallback.pageStart,
       pageEnd: int.tryParse(_pageEndController.text.trim()) ?? fallback.pageEnd,
-      subtitleOnly: _subtitleOnly,
-      ageCategories: _ageCategories.toList(growable: false),
-      releaseFrom: _nullIfBlank(_releaseFromController.text),
-      releaseTo: _nullIfBlank(_releaseToController.text),
-      circles: _splitValues(_circlesController.text),
-      voiceActors: _splitValues(_voiceActorsController.text),
-      tags: _splitValues(_tagsController.text),
-      minRating: double.tryParse(_minRatingController.text.trim()),
-      minSales: int.tryParse(_minSalesController.text.trim()),
-      exclusionRules: List<ExclusionRuleInputView>.unmodifiable(
-        _exclusionRules,
+      filters: AutomaticSourceFilterConfig(
+        subtitleOnly: _subtitleOnly,
+        ageCategories: _ageCategories.toList(growable: false),
+        releaseFrom: _nullIfBlank(_releaseFromController.text),
+        releaseTo: _nullIfBlank(_releaseToController.text),
+        circles: _splitValues(_circlesController.text),
+        voiceActors: _splitValues(_voiceActorsController.text),
+        tags: _splitValues(_tagsController.text),
+        minRating: double.tryParse(_minRatingController.text.trim()),
+        minSales: int.tryParse(_minSalesController.text.trim()),
+        exclusionRules: List<ExclusionRuleInputView>.unmodifiable(
+          _exclusionRules,
+        ),
       ),
     );
   }
@@ -595,7 +600,7 @@ class AutomaticCandidatePreview extends StatelessWidget {
                   size: 18,
                 ),
                 label: Text(
-                  '${source.sourceLabel.isEmpty ? _sourceLabel(source.kind) : source.sourceLabel}：'
+                  '${source.sourceLabel.isEmpty ? automaticSourceLabel(source.kind) : source.sourceLabel}：'
                   '${_previewStateLabel(source.state)}（${source.candidateCount}）',
                 ),
               ),
@@ -708,7 +713,7 @@ class _CandidateCard extends StatelessWidget {
                       Chip(
                         label: Text(
                           candidate.sourceLabel.isEmpty
-                              ? _sourceLabel(candidate.source)
+                              ? automaticSourceLabel(candidate.source)
                               : candidate.sourceLabel,
                         ),
                         visualDensity: VisualDensity.compact,
@@ -730,7 +735,7 @@ class _CandidateCard extends StatelessWidget {
                   Text(
                     candidate.estimatedSizeBytes == null
                         ? '大小未知（候选列表无可靠大小）'
-                        : '预计大小：${_formatBytes(candidate.estimatedSizeBytes!)}'
+                        : '预计大小：${formatByteCount(candidate.estimatedSizeBytes!)}'
                               '（远程文件树总计，未扣除排除项）',
                     key: Key('candidateSize-${candidate.workId}'),
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -869,15 +874,6 @@ class _SourceExclusionRuleDialogState
   }
 }
 
-String _sourceLabel(AutomaticSourceKind kind) {
-  return switch (kind) {
-    AutomaticSourceKind.popular => '热门',
-    AutomaticSourceKind.recommended => '推荐',
-    AutomaticSourceKind.playlist => '播放列表',
-    AutomaticSourceKind.savedSearch => '保存搜索',
-  };
-}
-
 String _previewStateLabel(AutomaticSourcePreviewState state) {
   return switch (state) {
     AutomaticSourcePreviewState.disabled => '已禁用',
@@ -916,20 +912,6 @@ String _metadataLine(AutomaticCandidate candidate) {
       '声优 ${candidate.voiceActors.join(' / ')}',
   ];
   return values.isEmpty ? '站点未提供更多可用元数据。' : values.join(' · ');
-}
-
-String _formatBytes(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-  final units = ['KB', 'MB', 'GB', 'TB'];
-  var value = bytes / 1024;
-  var unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex++;
-  }
-  return '${value.toStringAsFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}';
 }
 
 String _displayInputRule(ExclusionRuleInputView rule) {

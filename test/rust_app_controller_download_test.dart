@@ -783,6 +783,65 @@ void main() {
     expect(controller.state.downloadError, 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。');
   });
 
+  test('bridge error fallback never exposes English Rust messages', () async {
+    final gateway = FakeDownloadGateway()
+      ..startError = bridge.AppError(
+        code: 'download_task_not_found',
+        message: 'The download task no longer exists.',
+      );
+    final controller = RustAppController(
+      downloadGateway: gateway,
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await gateway.close();
+    });
+
+    await controller.startSelectedWorkDownload();
+
+    expect(controller.state.downloadError, isNotNull);
+    expect(
+      controller.state.downloadError,
+      isNot(contains('The download task')),
+    );
+    expect(controller.state.downloadError, contains('下载任务'));
+  });
+
+  test(
+    'unknown bridge error codes use a Chinese fallback instead of raw text',
+    () async {
+      final gateway = FakeDownloadGateway()
+        ..startError = bridge.AppError(
+          code: 'future_unmapped_error',
+          message: 'Unexpected English bridge failure.',
+        );
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      await controller.startSelectedWorkDownload();
+
+      expect(
+        controller.state.downloadError,
+        isNot(contains('Unexpected English bridge failure')),
+      );
+      expect(controller.state.downloadError, contains('操作失败'));
+      expect(controller.state.downloadError, contains('future_unmapped_error'));
+    },
+  );
+
   test('controller acknowledges cancellation through the gateway', () async {
     final gateway = FakeDownloadGateway();
     final controller = RustAppController(
@@ -879,6 +938,52 @@ void main() {
       expect(gateway.cleanedTaskId, 'task-1');
       expect(controller.state.downloadTask?.stagingPath, isNull);
       expect(controller.state.notice, '下载暂存文件已清理。');
+    },
+  );
+
+  test(
+    'controller mutates a selected non-current task in the download queue',
+    () async {
+      final gateway = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: AppState(
+          initialized: true,
+          downloadTasks: [
+            task(
+              taskId: 'queued-other',
+              state: DownloadTaskState.queued,
+              completedFiles: 0,
+              transferredBytes: 0,
+            ),
+            task(
+              taskId: 'active-current',
+              state: DownloadTaskState.downloading,
+              completedFiles: 0,
+              transferredBytes: 1,
+            ),
+          ],
+          downloadTask: task(
+            taskId: 'active-current',
+            state: DownloadTaskState.downloading,
+            completedFiles: 0,
+            transferredBytes: 1,
+          ),
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      await controller.pauseDownload('queued-other');
+
+      expect(gateway.pausedTaskId, 'queued-other');
+      final queued = controller.state.downloadTasks.firstWhere(
+        (task) => task.taskId == 'queued-other',
+      );
+      expect(queued.state, DownloadTaskState.paused);
+      expect(controller.state.downloadTask?.taskId, 'active-current');
     },
   );
 
