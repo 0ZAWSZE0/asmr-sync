@@ -1,0 +1,15 @@
+# 11: Automatic Candidate Planning and Persistent Queue
+
+**What to build:** Enabled Automatic Sources produce a deduplicated, filter-aware pending queue of Work candidates with planned Download Selections and estimated sizes, without downloading them yet.
+
+**Blocked by:** 07 (Global Exclusion Rules and Manual Override), 10 (Playlist and Saved Search Automatic Sources)
+
+**Status:** ready-for-agent
+
+- [ ] Candidates from all enabled Automatic Sources are deduplicated by Work ID.
+- [ ] Downloaded Work detection uses only an exact direct child Work Root and never scans recursively.
+- [ ] Filtered, excluded, duplicate, and already-downloaded candidates are recorded with an understandable skip reason.
+- [ ] Each pending candidate exposes its planned Download Selection and estimated size.
+- [ ] Pending candidates persist across application restarts and can be removed explicitly.
+- [ ] Newly discovered candidates do not replace older pending candidates.
+- [ ] Planning behavior is covered end-to-end at the Rust Application API seam and the queue state is visible through the App Controller seam.
