@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+enum AccountStatus { loggedOut, authenticated, loginExpired }
+
 @immutable
 class WorkSummaryView {
   const WorkSummaryView({
@@ -70,6 +72,9 @@ class AppState {
     this.dataDirectory = '',
     this.tempDirectory = '',
     this.databasePath = '',
+    this.accountStatus = AccountStatus.loggedOut,
+    this.accountUserName,
+    this.accountError,
     this.discoveryQuery = '',
     this.discoveryBusy = false,
     this.discoveryError,
@@ -88,6 +93,9 @@ class AppState {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final AccountStatus accountStatus;
+  final String? accountUserName;
+  final String? accountError;
   final String discoveryQuery;
   final bool discoveryBusy;
   final String? discoveryError;
@@ -106,12 +114,17 @@ class AppState {
     String? dataDirectory,
     String? tempDirectory,
     String? databasePath,
+    AccountStatus? accountStatus,
+    String? accountUserName,
+    String? accountError,
     String? discoveryQuery,
     bool? discoveryBusy,
     String? discoveryError,
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
     WorkDetailView? selectedWork,
+    bool clearAccountUserName = false,
+    bool clearAccountError = false,
     bool clearMessages = false,
     bool clearDiscoveryError = false,
     bool clearSelectedWork = false,
@@ -127,6 +140,13 @@ class AppState {
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
       databasePath: databasePath ?? this.databasePath,
+      accountStatus: accountStatus ?? this.accountStatus,
+      accountUserName: clearAccountUserName
+          ? null
+          : accountUserName ?? this.accountUserName,
+      accountError: clearAccountError || clearMessages
+          ? null
+          : accountError ?? this.accountError,
       discoveryQuery: discoveryQuery ?? this.discoveryQuery,
       discoveryBusy: discoveryBusy ?? this.discoveryBusy,
       discoveryError: clearDiscoveryError
@@ -152,6 +172,10 @@ abstract class AppController extends ChangeNotifier {
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
+
+  Future<void> login({required String name, required String password});
+
+  Future<void> logout();
 
   void setDiscoveryQueryDraft(String value);
 

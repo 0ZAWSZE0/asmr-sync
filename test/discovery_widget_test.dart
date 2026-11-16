@@ -48,6 +48,12 @@ class FakeDiscoveryController extends AppController {
   Future<void> saveSettings() async {}
 
   @override
+  Future<void> login({required String name, required String password}) async {}
+
+  @override
+  Future<void> logout() async {}
+
+  @override
   void setDiscoveryQueryDraft(String value) {
     _state = _state.copyWith(discoveryQuery: value);
     notifyListeners();
@@ -127,6 +133,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
 
     await tester.enterText(
       find.byKey(const Key('discoveryQueryField')),
@@ -157,6 +165,8 @@ void main() {
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
     await tester.enterText(
       find.byKey(const Key('discoveryQueryField')),
       '不存在的标题',
@@ -177,6 +187,8 @@ void main() {
 
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
       await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
 
       expect(find.text('こだわりが強すぎる耳舐め'), findsOneWidget);
       expect(find.text('HONEY NOIR'), findsOneWidget);
@@ -213,6 +225,8 @@ void main() {
     controller.setDiscoveryQueryDraft('');
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
     await tester.pump();
     await tester.enterText(
       find.byKey(const Key('discoveryQueryField')),

@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-import '../src/rust/api.dart';
+import '../src/rust/api.dart' as bridge;
 import '../src/rust/frb_generated.dart';
 import 'app_controller.dart';
 
 class RustAppController extends AppController {
   AppState _state = const AppState();
-  ApplicationApi? _application;
+  bridge.ApplicationApi? _application;
 
   @override
   AppState get state => _state;
@@ -21,7 +21,7 @@ class RustAppController extends AppController {
         externalLibrary: ExternalLibrary.open('asmr_sync_core.dll'),
       );
       final programDirectory = File(Platform.resolvedExecutable).parent.path;
-      final application = await ApplicationApi.initialize(
+      final application = await bridge.ApplicationApi.initialize(
         programDirectory: programDirectory,
       );
       final snapshot = await application.snapshot();
@@ -33,7 +33,7 @@ class RustAppController extends AppController {
           clearDiscoveryError: true,
         ),
       );
-    } on AppError catch (error) {
+    } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
           busy: false,
@@ -58,6 +58,62 @@ class RustAppController extends AppController {
   }
 
   @override
+  Future<void> login({required String name, required String password}) async {
+    final application = _application;
+    if (application == null) {
+      _setState(_state.copyWith(accountError: '应用尚未成功初始化，无法登录。', busy: false));
+      return;
+    }
+
+    _setState(_state.copyWith(busy: true, clearMessages: true));
+    try {
+      final account = await application.login(name: name, password: password);
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountStatus: _accountStatus(account.status),
+          accountUserName: account.userName,
+          clearAccountUserName: account.userName == null,
+          clearMessages: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(busy: false, accountError: _messageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(busy: false, accountError: '登录失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> logout() async {
+    final application = _application;
+    if (application == null) {
+      _setState(
+        _state.copyWith(accountError: '应用尚未成功初始化，无法退出登录。', busy: false),
+      );
+      return;
+    }
+
+    _setState(_state.copyWith(busy: true, clearMessages: true));
+    try {
+      final account = await application.logout();
+      _setState(
+        _state.copyWith(
+          busy: false,
+          accountStatus: _accountStatus(account.status),
+          accountUserName: account.userName,
+          clearAccountUserName: account.userName == null,
+          clearMessages: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(busy: false, accountError: _messageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(busy: false, accountError: '退出登录失败：$error'));
+    }
+  }
+
+  @override
   Future<void> saveSettings() async {
     final application = _application;
     if (application == null) {
@@ -72,11 +128,9 @@ class RustAppController extends AppController {
         finalizeDirectory: _state.finalizeDirectory.trim(),
       );
       _setState(
-        _applySnapshot(
-          snapshot,
-        ).copyWith(busy: false, notice: '设置已保存'),
+        _applySnapshot(snapshot).copyWith(busy: false, notice: '设置已保存'),
       );
-    } on AppError catch (error) {
+    } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(busy: false, settingsError: _messageFor(error)),
       );
@@ -159,7 +213,7 @@ class RustAppController extends AppController {
   }
 
   Future<void> _searchWorks(
-    ApplicationApi application,
+    bridge.ApplicationApi application,
     String query,
   ) async {
     try {
@@ -173,7 +227,7 @@ class RustAppController extends AppController {
           clearSelectedWork: true,
         ),
       );
-    } on AppError catch (error) {
+    } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
           discoveryBusy: false,
@@ -196,7 +250,7 @@ class RustAppController extends AppController {
   }
 
   Future<void> _resolveWork(
-    ApplicationApi application,
+    bridge.ApplicationApi application,
     String input, {
     required bool clearResults,
   }) async {
@@ -211,7 +265,7 @@ class RustAppController extends AppController {
           clearDiscoveryError: true,
         ),
       );
-    } on AppError catch (error) {
+    } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
           discoveryBusy: false,
@@ -233,7 +287,7 @@ class RustAppController extends AppController {
     }
   }
 
-  AppState _applySnapshot(AppSnapshot snapshot) {
+  AppState _applySnapshot(bridge.AppSnapshot snapshot) {
     return _state.copyWith(
       initialized: true,
       libraryRoot: snapshot.settings.libraryRoot ?? '',
@@ -241,10 +295,14 @@ class RustAppController extends AppController {
       dataDirectory: snapshot.dataDirectory,
       tempDirectory: snapshot.tempDirectory,
       databasePath: snapshot.databasePath,
+      accountStatus: _accountStatus(snapshot.account.status),
+      accountUserName: snapshot.account.userName,
+      clearAccountUserName: snapshot.account.userName == null,
+      clearAccountError: true,
     );
   }
 
-  WorkSummaryView _summaryView(WorkSummary work) {
+  WorkSummaryView _summaryView(bridge.WorkSummary work) {
     return WorkSummaryView(
       workId: work.workId,
       title: work.title,
@@ -254,7 +312,7 @@ class RustAppController extends AppController {
     );
   }
 
-  WorkDetailView _detailView(WorkDetail work) {
+  WorkDetailView _detailView(bridge.WorkDetail work) {
     return WorkDetailView(
       workId: work.workId,
       title: work.title,
@@ -277,7 +335,7 @@ class RustAppController extends AppController {
     );
   }
 
-  String _messageFor(AppError error, {bool startup = false}) {
+  String _messageFor(bridge.AppError error, {bool startup = false}) {
     final message = switch (error.code) {
       'storage_unavailable' => '无法写入应用数据或临时目录，请检查目录权限。',
       'database_unavailable' => '无法初始化或写入本地数据库。',
@@ -285,12 +343,17 @@ class RustAppController extends AppController {
       'invalid_finalize_directory' => '网络盘最终目录必须位于媒体库根目录之外。',
       'different_volumes' => '媒体库根目录与网络盘最终目录必须位于同一磁盘卷。',
       'invalid_settings' => '目录无效：${error.message}',
+      'invalid_credentials' => '用户名或密码错误。',
+      'asmr_one_unavailable' => '无法连接 ASMR.one，请检查网络后重试。',
+      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的响应。',
+      'credential_storage_unavailable' => '无法访问 Windows 凭据管理器。',
+      'login_required' => '登录已失效，请重新登录。',
       _ => error.message,
     };
     return startup ? '无法启动 ASMR Sync：$message' : message;
   }
 
-  String _discoveryMessageFor(AppError error) {
+  String _discoveryMessageFor(bridge.AppError error) {
     return switch (error.code) {
       'invalid_work_input' => '作品 ID 或链接无效，请输入 RJ/VJ/BJ 编号或 ASMR.one 作品链接。',
       'work_not_found' => '未找到该作品，请检查作品 ID 或链接。',
@@ -299,6 +362,14 @@ class RustAppController extends AppController {
       'empty_remote_tree' => '该作品没有可预览的远程文件。',
       'invalid_search_query' => '请输入搜索关键词。',
       _ => error.message,
+    };
+  }
+
+  AccountStatus _accountStatus(bridge.AccountStatus status) {
+    return switch (status) {
+      bridge.AccountStatus.loggedOut => AccountStatus.loggedOut,
+      bridge.AccountStatus.authenticated => AccountStatus.authenticated,
+      bridge.AccountStatus.loginExpired => AccountStatus.loginExpired,
     };
   }
 

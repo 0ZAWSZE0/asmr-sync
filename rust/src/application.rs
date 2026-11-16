@@ -5,8 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::api::{AppError, AppSnapshot, SettingsView, WorkDetail, WorkSummary};
+use crate::account_session::AccountSession;
+use crate::api::{AccountView, AppError, AppSnapshot, SettingsView, WorkDetail, WorkSummary};
+use crate::asmr_one::AsmrOneApi;
 use crate::catalog::{CatalogClient, CatalogService};
+use crate::credential_vault::CredentialVault;
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
 
@@ -27,6 +30,7 @@ pub(crate) struct ApplicationCore {
     temp_directory: PathBuf,
     database_path: PathBuf,
     settings: Mutex<SettingsView>,
+    account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
 }
@@ -35,14 +39,24 @@ impl ApplicationCore {
     pub(crate) fn initialize(
         program_directory: String,
         volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
     ) -> Result<Self, AppError> {
         let catalog = Arc::new(CatalogClient::new()?);
-        Self::initialize_with_catalog(program_directory, volume_resolver, catalog)
+        Self::initialize_with_catalog(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+        )
     }
 
     pub(crate) fn initialize_with_catalog(
         program_directory: String,
         volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
         catalog: Arc<dyn CatalogService>,
     ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
@@ -69,12 +83,14 @@ impl ApplicationCore {
         let connection = open_database(&database_path)?;
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
+        let account = AccountSession::restore(asmr_one_api, credential_vault)?;
 
         Ok(Self {
             data_directory,
             temp_directory,
             database_path,
             settings: Mutex::new(settings),
+            account,
             volume_resolver,
             catalog,
         })
@@ -90,7 +106,24 @@ impl ApplicationCore {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+            account: self.account.view(),
         }
+    }
+
+    pub(crate) fn login(&self, name: String, password: String) -> Result<AccountView, AppError> {
+        self.account.login(name, password)
+    }
+
+    pub(crate) fn logout(&self) -> Result<AccountView, AppError> {
+        self.account.logout()
+    }
+
+    pub(crate) async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
+        self.catalog.resolve_work(&input).await
+    }
+
+    pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
+        self.catalog.search_works(&query).await
     }
 
     pub(crate) fn save_settings(
@@ -199,14 +232,6 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         Ok(self.snapshot())
-    }
-
-    pub(crate) async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
-        self.catalog.resolve_work(&input).await
-    }
-
-    pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
-        self.catalog.search_works(&query).await
     }
 }
 

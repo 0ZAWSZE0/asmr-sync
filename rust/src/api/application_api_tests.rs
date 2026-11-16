@@ -1,14 +1,55 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use asmr_sync_core::api::ApplicationApi;
 use tempfile::TempDir;
+
+use super::{AppError, ApplicationApi};
+use crate::application::PlatformVolumeResolver;
+use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
+use crate::credential_vault::CredentialVault;
+
+struct OfflineAsmrOneApi;
+
+impl AsmrOneApi for OfflineAsmrOneApi {
+    fn login(&self, _name: &str, _password: &str) -> Result<LoginSession, AsmrOneError> {
+        unreachable!("offline tests do not log in")
+    }
+
+    fn current_user(&self, _token: &str) -> Result<Option<UserState>, AsmrOneError> {
+        unreachable!("offline tests have no stored session")
+    }
+}
+
+struct EmptyCredentialVault;
+
+impl CredentialVault for EmptyCredentialVault {
+    fn read_token(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+
+    fn write_token(&self, _token: &str) -> Result<(), AppError> {
+        unreachable!("offline tests do not write credentials")
+    }
+
+    fn delete_token(&self) -> Result<(), AppError> {
+        unreachable!("offline tests have no credentials to delete")
+    }
+}
+
+fn initialize_test_api(program_dir: &Path) -> Result<ApplicationApi, AppError> {
+    ApplicationApi::initialize_with_dependencies(
+        program_dir.to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+    )
+}
 
 #[test]
 fn initializing_portable_app_creates_local_storage_and_database() {
     let program_dir = TempDir::new().expect("program directory");
 
-    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should initialize");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
     let snapshot = api.snapshot();
 
     assert!(program_dir.path().join("data").is_dir());
@@ -25,8 +66,7 @@ fn saving_valid_settings_persists_and_leaves_library_root_clean() {
     let library_root = program_dir.path().join("library");
     let finalize_directory = program_dir.path().join("finalize");
 
-    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should initialize");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
     let saved = api
         .save_settings(
             library_root.to_string_lossy().into_owned(),
@@ -51,8 +91,7 @@ fn saving_valid_settings_persists_and_leaves_library_root_clean() {
     );
     assert!(!Path::new(&saved.database_path).starts_with(&library_root));
 
-    let restarted = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should restart");
+    let restarted = initialize_test_api(program_dir.path()).expect("application should restart");
     assert_eq!(restarted.snapshot().settings, saved.settings);
 }
 
@@ -62,8 +101,7 @@ fn saving_settings_rejects_finalize_directory_inside_library_root() {
     let library_root = program_dir.path().join("library");
     let finalize_directory = library_root.join("_finalize");
 
-    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should initialize");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
     let error = api
         .save_settings(
             library_root.to_string_lossy().into_owned(),
@@ -86,7 +124,7 @@ fn initialization_refuses_when_data_storage_is_not_a_directory() {
     let program_dir = TempDir::new().expect("program directory");
     std::fs::write(program_dir.path().join("data"), b"not a directory").expect("blocking file");
 
-    let error = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+    let error = initialize_test_api(program_dir.path())
         .err()
         .expect("startup must fail when data storage is unavailable");
 
@@ -99,7 +137,7 @@ fn initialization_refuses_when_temp_storage_is_not_a_directory() {
     std::fs::create_dir(program_dir.path().join("data")).expect("data directory");
     std::fs::write(program_dir.path().join("temp"), b"not a directory").expect("blocking file");
 
-    let error = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+    let error = initialize_test_api(program_dir.path())
         .err()
         .expect("startup must fail when temp storage is unavailable");
 
@@ -109,8 +147,7 @@ fn initialization_refuses_when_temp_storage_is_not_a_directory() {
 #[test]
 fn saving_settings_rejects_library_root_that_contains_app_data() {
     let program_dir = TempDir::new().expect("program directory");
-    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should initialize");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
     let finalize_directory = program_dir.path().join("finalize");
 
     let error = api
@@ -129,8 +166,7 @@ fn saving_settings_rejects_a_file_as_finalize_directory() {
     let library_root = program_dir.path().join("library");
     let finalize_directory = program_dir.path().join("finalize");
     std::fs::write(&finalize_directory, b"not a directory").expect("blocking file");
-    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
-        .expect("application should initialize");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
 
     let error = api
         .save_settings(

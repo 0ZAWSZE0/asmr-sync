@@ -75,7 +75,7 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
-  int _selectedIndex = 1;
+  int _selectedIndex = 4;
 
   @override
   Widget build(BuildContext context) {
@@ -210,12 +210,16 @@ class _SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<_SettingsPage> {
+  late final TextEditingController _accountNameController;
+  late final TextEditingController _accountPasswordController;
   late final TextEditingController _libraryRootController;
   late final TextEditingController _finalizeDirectoryController;
 
   @override
   void initState() {
     super.initState();
+    _accountNameController = TextEditingController();
+    _accountPasswordController = TextEditingController();
     _libraryRootController = TextEditingController(
       text: widget.state.libraryRoot,
     );
@@ -227,6 +231,10 @@ class _SettingsPageState extends State<_SettingsPage> {
   @override
   void didUpdateWidget(covariant _SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.state.accountStatus == AccountStatus.authenticated &&
+        oldWidget.state.accountStatus != AccountStatus.authenticated) {
+      _accountPasswordController.clear();
+    }
     _syncText(_libraryRootController, widget.state.libraryRoot);
     _syncText(_finalizeDirectoryController, widget.state.finalizeDirectory);
   }
@@ -242,6 +250,8 @@ class _SettingsPageState extends State<_SettingsPage> {
 
   @override
   void dispose() {
+    _accountNameController.dispose();
+    _accountPasswordController.dispose();
     _libraryRootController.dispose();
     _finalizeDirectoryController.dispose();
     super.dispose();
@@ -277,83 +287,108 @@ class _SettingsPageState extends State<_SettingsPage> {
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 880),
-              child: Column(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('设置', style: theme.textTheme.headlineSmall),
-                  const SizedBox(height: 8),
-                  Text(
-                    '目录设置保存在程序目录的 data 文件夹中，不会在媒体库根目录内写入配置或临时文件。',
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 24),
-                  Text('媒体库根目录', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const Key('libraryRootField'),
-                    controller: _libraryRootController,
-                    enabled: !state.busy,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
-                      hintText: r'例如：Z:\Kikoeru\ASMR',
-                      helperText: 'Kikoeru 扫描的媒体库目录。',
-                    ),
-                    onChanged: widget.controller.setLibraryRootDraft,
-                  ),
-                  const SizedBox(height: 24),
-                  Text('网络盘最终目录', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const Key('finalizeDirectoryField'),
-                    controller: _finalizeDirectoryController,
-                    enabled: !state.busy,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
-                      hintText: r'例如：Z:\Kikoeru-finalize',
-                      helperText: '必须与媒体库根目录位于同一磁盘卷，并且不能位于媒体库根目录内部。',
-                    ),
-                    onChanged: widget.controller.setFinalizeDirectoryDraft,
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    children: [
-                      FilledButton.icon(
-                        onPressed: state.busy
-                            ? null
-                            : widget.controller.saveSettings,
-                        icon: state.busy
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.save_outlined),
-                        label: const Text('保存设置'),
-                      ),
-                      const SizedBox(width: 16),
-                      if (state.notice != null)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('设置', style: theme.textTheme.headlineSmall),
+                        const SizedBox(height: 8),
                         Text(
-                          state.notice!,
-                          style: TextStyle(color: theme.colorScheme.primary),
+                          '目录设置保存在程序目录的 data 文件夹中，不会在媒体库根目录内写入配置或临时文件。',
+                          style: theme.textTheme.bodyMedium,
                         ),
-                    ],
-                  ),
-                  if (state.settingsError != null) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      state.settingsError!,
-                      style: TextStyle(color: theme.colorScheme.error),
+                        const SizedBox(height: 24),
+                        Text('媒体库根目录', style: theme.textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const Key('libraryRootField'),
+                          controller: _libraryRootController,
+                          enabled: !state.busy,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            hintText: r'例如：Z:\Kikoeru\ASMR',
+                            helperText: 'Kikoeru 扫描的媒体库目录。',
+                          ),
+                          onChanged: widget.controller.setLibraryRootDraft,
+                        ),
+                        const SizedBox(height: 24),
+                        Text('网络盘最终目录', style: theme.textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        TextField(
+                          key: const Key('finalizeDirectoryField'),
+                          controller: _finalizeDirectoryController,
+                          enabled: !state.busy,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            hintText: r'例如：Z:\Kikoeru-finalize',
+                            helperText: '必须与媒体库根目录位于同一磁盘卷，并且不能位于媒体库根目录内部。',
+                          ),
+                          onChanged:
+                              widget.controller.setFinalizeDirectoryDraft,
+                        ),
+                        const SizedBox(height: 24),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 16,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: state.busy
+                                  ? null
+                                  : widget.controller.saveSettings,
+                              icon: state.busy
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.save_outlined),
+                              label: const Text('保存设置'),
+                            ),
+                            if (state.notice != null)
+                              Text(
+                                state.notice!,
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (state.settingsError != null) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            state.settingsError!,
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ],
+                        const SizedBox(height: 32),
+                        const Divider(),
+                        const SizedBox(height: 16),
+                        Text('应用数据', style: theme.textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        _PathRow(label: '数据目录', value: state.dataDirectory),
+                        _PathRow(label: '临时目录', value: state.tempDirectory),
+                        _PathRow(
+                          label: 'SQLite 数据库',
+                          value: state.databasePath,
+                        ),
+                      ],
                     ),
-                  ],
-                  const SizedBox(height: 32),
-                  const Divider(),
-                  const SizedBox(height: 16),
-                  Text('应用数据', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  _PathRow(label: '数据目录', value: state.dataDirectory),
-                  _PathRow(label: '临时目录', value: state.tempDirectory),
-                  _PathRow(label: 'SQLite 数据库', value: state.databasePath),
+                  ),
+                  const SizedBox(width: 24),
+                  SizedBox(
+                    width: 320,
+                    child: _AccountSection(
+                      controller: widget.controller,
+                      state: state,
+                      nameController: _accountNameController,
+                      passwordController: _accountPasswordController,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -361,6 +396,144 @@ class _SettingsPageState extends State<_SettingsPage> {
         ),
       ],
     );
+  }
+}
+
+class _AccountSection extends StatelessWidget {
+  const _AccountSection({
+    required this.controller,
+    required this.state,
+    required this.nameController,
+    required this.passwordController,
+  });
+
+  final AppController controller;
+  final AppState state;
+  final TextEditingController nameController;
+  final TextEditingController passwordController;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final authenticated = state.accountStatus == AccountStatus.authenticated;
+    final statusLabel = switch (state.accountStatus) {
+      AccountStatus.loggedOut => '未登录',
+      AccountStatus.authenticated => '已登录',
+      AccountStatus.loginExpired => '登录已失效',
+    };
+    final statusColor = switch (state.accountStatus) {
+      AccountStatus.loggedOut => theme.colorScheme.onSurfaceVariant,
+      AccountStatus.authenticated => theme.colorScheme.primary,
+      AccountStatus.loginExpired => theme.colorScheme.error,
+    };
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Icon(Icons.account_circle_outlined, color: statusColor),
+                Text('ASMR.one 账号', style: theme.textTheme.titleLarge),
+                Chip(
+                  label: Text(statusLabel),
+                  labelStyle: TextStyle(color: statusColor),
+                  side: BorderSide(color: statusColor.withValues(alpha: 0.4)),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '登录后可访问推荐和账户来源。密码只用于本次登录，JWT 保存在 Windows 凭据管理器中。',
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (authenticated) ...[
+              const SizedBox(height: 20),
+              Text(
+                '已登录：${state.accountUserName ?? ''}',
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                key: const Key('logoutButton'),
+                onPressed: state.busy ? null : controller.logout,
+                icon: const Icon(Icons.logout),
+                label: const Text('退出登录'),
+              ),
+            ] else ...[
+              const SizedBox(height: 20),
+              TextField(
+                key: const Key('accountNameField'),
+                controller: nameController,
+                enabled: !state.busy,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: '用户名',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                key: const Key('accountPasswordField'),
+                controller: passwordController,
+                enabled: !state.busy,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: '密码',
+                ),
+                onSubmitted: state.busy ? null : (_) => _submitLogin(context),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('loginButton'),
+                onPressed: state.busy ? null : () => _submitLogin(context),
+                icon: state.busy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.login),
+                label: const Text('登录'),
+              ),
+            ],
+            if (state.accountError != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                state.accountError!,
+                key: const Key('accountError'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ] else if (state.accountStatus == AccountStatus.loginExpired) ...[
+              const SizedBox(height: 16),
+              Text(
+                '登录已失效，请重新登录。',
+                key: const Key('accountError'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _submitLogin(BuildContext context) {
+    final name = nameController.text.trim();
+    final password = passwordController.text;
+    if (name.isEmpty || password.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请输入 ASMR.one 用户名和密码。')));
+      return;
+    }
+    controller.login(name: name, password: password);
   }
 }
 

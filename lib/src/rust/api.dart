@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -17,6 +17,10 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   }) => RustLib.instance.api.crateApiApplicationApiInitialize(
     programDirectory: programDirectory,
   );
+
+  Future<AccountView> login({required String name, required String password});
+
+  Future<AccountView> logout();
 
   Future<WorkDetail> resolveWork({required String input});
 
@@ -28,6 +32,26 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   Future<List<WorkSummary>> searchWorks({required String query});
 
   Future<AppSnapshot> snapshot();
+}
+
+enum AccountStatus { loggedOut, authenticated, loginExpired }
+
+class AccountView {
+  final AccountStatus status;
+  final String? userName;
+
+  const AccountView({required this.status, this.userName});
+
+  @override
+  int get hashCode => status.hashCode ^ userName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountView &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          userName == other.userName;
 }
 
 class AppError implements FrbException {
@@ -53,12 +77,14 @@ class AppSnapshot {
   final String tempDirectory;
   final String databasePath;
   final SettingsView settings;
+  final AccountView account;
 
   const AppSnapshot({
     required this.dataDirectory,
     required this.tempDirectory,
     required this.databasePath,
     required this.settings,
+    required this.account,
   });
 
   @override
@@ -66,7 +92,8 @@ class AppSnapshot {
       dataDirectory.hashCode ^
       tempDirectory.hashCode ^
       databasePath.hashCode ^
-      settings.hashCode;
+      settings.hashCode ^
+      account.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -76,7 +103,8 @@ class AppSnapshot {
           dataDirectory == other.dataDirectory &&
           tempDirectory == other.tempDirectory &&
           databasePath == other.databasePath &&
-          settings == other.settings;
+          settings == other.settings &&
+          account == other.account;
 }
 
 class RemoteFileEntry {
