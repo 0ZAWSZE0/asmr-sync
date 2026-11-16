@@ -202,6 +202,28 @@ BUILD-INFO.txt
 
 该 smoke 只证明最终 EXE 能在便携路径启动、进程存活并创建本地运行目录/数据库。**没有**验证托盘菜单实际交互、toast、Windows 通知中心、HKCU 自启实际生效、Credential Manager UI、登录、SMB 网络盘、Kikoeru、Windows 注销/重启、SmartScreen 或干净机器运行。smoke 未执行登录或同步操作，不作为 live ASMR.one 验收。
 
+### 5.1 真实桌面 UI 截图检查（2026-11-17）
+
+使用最终 portable package 启动真实 Windows `asmr_sync.exe`，通过系统鼠标点击导航，分别截取以下页面：
+
+- 首页：今日候选、待处理、活动任务、失败任务四个摘要卡片及空态。
+- 发现：Work ID/URL/标题搜索输入、查找按钮和未搜索空态。
+- 下载：同步状态、下载队列、候选队列、已跳过区块和空态。
+- 规则：全局排除规则、热门/推荐来源配置区域。
+- 设置：媒体库根目录、可选 finalize、下载资源限制、账号面板。
+
+截图文件：
+
+```text
+D:\code\asmr\output\visual\ui-contact-sheet.png
+D:\code\asmr\output\visual\01-home-clean.png
+D:\code\asmr\output\visual\02-discover.png
+D:\code\asmr\output\visual\03-downloads.png
+D:\code\asmr\output\visual\05-settings.png
+```
+
+本轮检查结论：在 1264x681 客户区下，五个页面的中文层级、导航选中态、主要按钮、表单字段和空态没有发现明显重叠、截断或不可读问题。此次截图时账号处于未登录状态，候选/下载/规则均为空态；未验证 live 数据填充、弹窗、极端滚动、高 DPI、深色模式或窗口缩放。截图目录属于本地 ignored 构建产物，不进入 source diff 或 release ZIP。
+
 ## 6. 仍需用户人工 smoke
 
 按 `docs/windows-smoke-checklist.md` 在目标 Windows 环境继续验证：
