@@ -1956,6 +1956,17 @@ impl FinalizePreflightProbe for RejectingFinalizePreflight {
     }
 }
 
+struct CleanupFailingFinalizePreflight;
+
+impl FinalizePreflightProbe for CleanupFailingFinalizePreflight {
+    fn verify(&self, _finalize_directory: &Path, _library_root: &Path) -> Result<(), AppError> {
+        Err(AppError::new(
+            "finalize_unavailable",
+            "fixture finalize cleanup failure",
+        ))
+    }
+}
+
 #[test]
 fn finalize_preflight_probes_only_the_finalize_directory() {
     let program_dir = TempDir::new().expect("program directory");
@@ -2174,6 +2185,55 @@ fn finalize_rename_preflight_fails_before_task_creation_or_network_access() {
             .count(),
         0,
         "preflight must not expose or leave a Work Root"
+    );
+}
+
+#[test]
+fn finalize_cleanup_failure_leaves_no_library_artifacts() {
+    let server = MockServer::start();
+    let file_request = server.mock(|when, then| {
+        when.method(GET).path("/cleanup-preflight.bin");
+        then.status(200).body("must not download");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let api = ApplicationApi::initialize_with_dependencies_and_finalize_preflight(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(CleanupFailingFinalizePreflight),
+    )
+    .expect("application should initialize");
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save before the task-level preflight");
+    let work = work(vec![entry(
+        "cleanup-preflight.bin",
+        "cleanup-preflight.bin",
+        0,
+        false,
+        17,
+        Some(format!("{}/cleanup-preflight.bin", server.base_url())),
+    )]);
+
+    let error = api
+        .start_manual_download(work)
+        .expect_err("a preflight cleanup failure must fail before transfer");
+
+    assert_eq!(error.code, "finalize_unavailable");
+    file_request.assert_calls(0);
+    assert!(api.download_tasks().is_empty());
+    assert!(!program_dir.path().join("temp/RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "preflight failure must not leave probe artifacts in the Library Root"
     );
 }
 

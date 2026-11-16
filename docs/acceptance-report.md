@@ -13,7 +13,7 @@
 | `flutter pub get` | 通过 |
 | `cargo fmt --manifest-path rust/Cargo.toml -- --check` | 通过，无差异 |
 | `cargo check --manifest-path rust/Cargo.toml --locked` | 通过 |
-| `cargo test --manifest-path rust/Cargo.toml --locked` | **135 passed, 0 failed**；另有 0 个 doc test |
+| `cargo test --manifest-path rust/Cargo.toml --locked` | **136 passed, 0 failed**；另有 0 个 doc test |
 | `flutter test` | **82 passed, 0 failed** |
 | `flutter analyze` | `No issues found` |
 | `flutter build windows --release` | 通过，产物 `build/windows/x64/runner/Release/asmr_sync.exe` |
@@ -66,6 +66,7 @@ cover.jpg
 `saving_settings_rejects_finalize_equal_to_library_parent`、
 `saving_settings_rejects_same_volume_finalize_outside_library_parent`、
 `finalize_preflight_probes_only_the_finalize_directory`、
+`finalize_cleanup_failure_leaves_no_library_artifacts`、
 `overlay_download_starts_without_a_saved_finalize_directory`、
 `overlay_download_bypasses_new_work_finalize_preflight`、
 `preview_uses_queue_planning_and_reports_planned_selection_size`、
@@ -94,7 +95,7 @@ cover.jpg
 | finalize 失败 | 新增 `new_work_finalize_failure_leaves_no_partial_root_and_restart_recovers`：finalize 路径在下载中被文件占用后任务失败，Library Root 无部分目录，staging 完整保留；恢复目录后重启成功提交 exact Work Root |
 | 空间不足 | `insufficient_free_space_fails_before_task_creation_or_network_access` |
 | finalize 路径不符合父目录规则 | `saving_settings_rejects_finalize_equal_to_library_parent`、`saving_settings_rejects_same_volume_finalize_outside_library_parent`、`saving_settings_rejects_finalize_directory_inside_library_root` |
-| preflight 不污染 Library Root | `finalize_preflight_probes_only_the_finalize_directory`、`finalize_rename_preflight_fails_before_task_creation_or_network_access` |
+| preflight 不污染 Library Root | `finalize_preflight_probes_only_the_finalize_directory`、`finalize_rename_preflight_fails_before_task_creation_or_network_access`、`finalize_cleanup_failure_leaves_no_library_artifacts` |
 | Overlay 无 finalize 配置 | `overlay_download_starts_without_a_saved_finalize_directory`、`overlay_download_bypasses_new_work_finalize_preflight` |
 | 自动短响应 | `automatic_short_http_response_is_not_reported_as_budget_exhaustion`、`automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_exceeded` |
 | 网络瞬时错误重试 | `retryable_http_failures_use_exponential_backoff_and_exhaust_the_configured_retries` |

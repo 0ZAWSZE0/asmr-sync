@@ -18,4 +18,4 @@
 
 ## Comments
 
-- 2026-11-16：在 `review/final-fixes` 独立执行离线验证：Rust `135 passed`、Flutter `82 passed`、`flutter analyze`、Windows release 构建和便携打包均通过；finalize 父目录严格校验、preflight 不污染 Library Root、Overlay 无 finalize、preview/queue 一致规划、旧配置迁移、短响应预算分类、活动候选 refresh 保护及中文错误收口均有自动测试。仅勾选自动测试与便携结构两项。真实 Windows GUI 行为、SMB/Kikoeru、干净机器和独立最终 code review 仍未执行，保持未勾选。
+- 2026-11-16：在 `review/final-fixes` 独立执行离线验证：Rust `136 passed`、Flutter `82 passed`、`flutter analyze`、Windows release 构建和便携打包均通过；finalize 父目录严格校验、preflight rename/cleanup 失败不污染 Library Root、Overlay 无 finalize、preview/queue 一致规划、旧配置迁移、短响应预算分类、活动候选 refresh 保护及中文错误收口均有自动测试。仅勾选自动测试与便携结构两项。真实 Windows GUI 行为、SMB/Kikoeru、干净机器和独立最终 code review 仍未执行，保持未勾选。
