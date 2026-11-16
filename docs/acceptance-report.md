@@ -1,10 +1,10 @@
 # ASMR Sync Ticket 15 验收报告
 
 - **验收日期**: 2026-11-16（Asia/Shanghai）
-- **分支**: `review/rereview-fixes`
-- **基线**: `7738189` (`feature/asmr-sync`)
+- **分支**: `feature/asmr-sync`
+- **基线**: `f4d5ca5`（最终 integration merge）
 - **环境**: Windows 11 `10.0.26100.9711` x64；Flutter 3.50.0 stable / Dart 3.14.0；Rust/Cargo 1.96.0
-- **结论**: 前次 review findings A–H 与最终 re-review 的五个 material findings 已修复，离线自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
+- **结论**: 前次 review findings A–H 与最终 re-review 的五个 material findings 已修复；最终 integration 分支的离线自动验收、release 构建、便携打包和有限启动 smoke 通过。真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。
 
 ## 1. 自动验收结果
 
@@ -151,15 +151,15 @@ Flutter widget 回归覆盖无 finalize 设置保存，以及 pending/active/com
 最终产物：
 
 ```text
-D:\code\asmr-worktrees\review-fixes\output\portable\asmr-sync\
-D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.zip
-D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.zip.sha256
+D:\code\asmr\output\portable\asmr-sync\
+D:\code\asmr\output\release\asmr-sync-1.0.0-windows-x64.zip
+D:\code\asmr\output\release\asmr-sync-1.0.0-windows-x64.zip.sha256
 ```
 
 SHA-256：
 
 ```text
-107e22e7ad96ce665b50608c387870d99d44e48593d4df62cd86bb58b7dccb21
+da84075d24396581c7c010ca5b20159551a97240f32e48a6d6bbd28d24bf7c7f
 ```
 
 包内已验证存在：
@@ -186,13 +186,9 @@ BUILD-INFO.txt
 
 未发现 PDB、`kernel_blob.bin`、`asmr_sync.sqlite3`、日志库、`.part`、测试 fixture、源码、staging 或下载内容。`data/flutter_assets/` 与运行时用户 `data/asmr_sync.sqlite3`、`data/logs/` 共用 `data/` 的设计可共存；README 明确要求升级时保留用户 `data/` 和 `temp/`。
 
-## 5. 前次有限启动 smoke（历史基线，不代表最终修复包）
+## 5. 最终有限启动 smoke（不含真实交互）
 
-以下 smoke 在 Ticket 15 原始产物上执行，仅作为历史基线；本轮新增 Home/Downloads 与下载引擎修复后未重新执行 GUI smoke。
-
-`output\smoke\ASMR Sync 便携版\asmr-sync\`
-
-从该 copy 启动 `asmr_sync.exe` 后的结果：
+2026-11-16 将最终 integration 产物复制到包含空格的临时路径并启动 `asmr_sync.exe`：
 
 | 检查 | 结果 |
 |---|---|
@@ -200,11 +196,11 @@ BUILD-INFO.txt
 | `temp/` 可由运行时代码创建 | 通过 |
 | `data/asmr_sync.sqlite3` 创建 | 通过 |
 | `data/logs/` 创建 | 通过 |
-| 路径包含空格和中文 | 通过 |
-| smoke copy 清理 | 通过 |
+| 路径包含空格 | 通过 |
 | HKCU Run `ASMR Sync` smoke 前后恢复 | 通过；smoke 前不存在，结束后仍不存在 |
+| smoke copy 清理 | 通过 |
 
-该 smoke 只证明 EXE 能在便携路径启动、进程存活并创建本地运行目录/数据库。**没有**验证托盘菜单实际交互、toast、Windows 通知中心、HKCU 自启实际生效、Credential Manager UI、登录、SMB 网络盘、Kikoeru、Windows 注销/重启、SmartScreen 或干净机器运行。smoke 未执行登录或同步操作，不作为 live ASMR.one 验收。
+该 smoke 只证明最终 EXE 能在便携路径启动、进程存活并创建本地运行目录/数据库。**没有**验证托盘菜单实际交互、toast、Windows 通知中心、HKCU 自启实际生效、Credential Manager UI、登录、SMB 网络盘、Kikoeru、Windows 注销/重启、SmartScreen 或干净机器运行。smoke 未执行登录或同步操作，不作为 live ASMR.one 验收。
 
 ## 6. 仍需用户人工 smoke
 
