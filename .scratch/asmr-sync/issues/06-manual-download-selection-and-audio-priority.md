@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 (Resilient Download Lifecycle)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The manual picker defaults to all files selected and supports extension-level batch selection, folder selection with descendants, and individual file selection.
 - [ ] Selected count and selected size update immediately as the selection changes.
@@ -13,3 +13,9 @@
 - [ ] Unselected files are not downloaded, while selected independent assets are retained.
 - [ ] A new Work Root is exposed only after the whole selected subset succeeds.
 - [ ] Selection behavior is covered at the App Controller seam and selection planning at the Rust Application API seam.
+
+## Comments
+
+- Merged `ticket/06-manual-selection` in `0f30fe9` (implementation `3e1b556`) on `feature/asmr-sync`.
+- Verified on Windows: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (48 passed), `flutter test` (28 passed), `flutter analyze`, and `flutter build windows --debug`.
+- Selection planning uses the Rust Application API seam; tree/extension/folder interactions and audio-priority shortcut use the Flutter App Controller seam.
