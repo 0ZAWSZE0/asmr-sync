@@ -90,7 +90,10 @@
 - [ ] 构建机已启用 Windows Developer Mode，或使用具备 symlink 权限的终端，否则 Flutter 插件链接步骤会拒绝构建。
 - [ ] `flutter build windows --debug` 成功。
 - [ ] Debug 产物包含 `asmr_sync.exe`、`asmr_sync_core.dll`、`cnativeapi.dll`、`flutter_local_notifications_windows.dll`、`data/flutter_assets/assets/app_icon.ico`、`data/flutter_assets/assets/tray_icon.png`。
-- [ ] 最终 release/便携打包、DLL 清单冻结和全量端到端验收留给 Ticket 15，不在本清单中冒充完成。
+- [ ] `flutter build windows --release` 成功；自动验收结果以 `docs/acceptance-report.md` 为准。
+- [ ] 运行 `tool/package-windows.ps1 -Flutter <flutter.bat>`，确认 ZIP、SHA-256、空 `temp/`、DLL/runtime 清单和 VC++ runtime 状态。
+- [ ] 在没有 Flutter/Visual Studio/Rust 的干净 Windows 11 用户环境解压 ZIP 并启动，确认便携 `data/`、`temp/` 可写。
+- [ ] 将新版本覆盖到已有便携目录，确认 `data/asmr_sync.sqlite3`、`data/logs/` 和未完成 `temp/downloads/` 未被删除。
 
 ## 已知不可自动化项
 

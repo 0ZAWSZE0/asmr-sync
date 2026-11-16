@@ -987,6 +987,9 @@ mod daily_schedule_api_tests;
 mod windows_integration_api_tests;
 
 #[cfg(test)]
+mod acceptance_release_api_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex};

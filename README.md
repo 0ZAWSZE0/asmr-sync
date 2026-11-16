@@ -1,118 +1,97 @@
 # ASMR Sync
 
-Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
-`RJxxxx` Work Roots into an existing Kikoeru media library.
+ASMR Sync 是一个便携式 Windows 桌面下载器，用于从 ASMR.one 发现作品，并把原始文件写入 Kikoeru 可识别的平铺 `RJxxxx` Work Root。
 
-The current desktop foundation includes portable storage, account handling, manual
-and automatic Work discovery, scheduling, downloads, Windows tray integration,
-login auto-start, portable notifications, and SQLite diagnostics. Ticket 14
-details are covered by the Windows smoke checklist in
-[`docs/windows-smoke-checklist.md`](docs/windows-smoke-checklist.md).
+当前代码以 Flutter 提供简体中文界面，以 Rust 提供 ASMR.one API Adapter、认证、SQLite、自动来源、候选队列、下载、暂存、finalize、日志和 Windows 平台服务编排。程序数据固定在可执行文件所在便携目录的 `data/`，下载暂存固定在 `temp/`，不会回退到 AppData 或 Library Root。
 
-The earlier accumulated feature set includes:
+Ticket 15 的端到端自动验收与便携发布结果见
+[`docs/acceptance-report.md`](docs/acceptance-report.md)。真实 Windows 系统行为仍需按
+[`docs/windows-smoke-checklist.md`](docs/windows-smoke-checklist.md) 人工验证。
 
-- launchable Flutter Windows shell
-- typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
-- app-local `data/` and `temp/` initialization
-- fail-fast startup when application storage is unavailable
-- SQLite settings stored outside the Library Root
-- Library Root and finalize-directory validation in Simplified Chinese UI
-- ASMR.one login through `POST /api/auth/me`
-- startup session validation through `GET /api/auth/me` with the stored JWT
-- authenticated, logged-out, and login-expired account states
-- Windows Credential Manager storage for the JWT, with an injectable fake for tests
-- logout that removes the stored JWT
-- manual Work lookup by RJ/VJ/BJ Work ID, ASMR.one Work URL, or title search
-- Work metadata, subtitle state, file count, total size, and complete Remote File
-  Tree preview in Simplified Chinese
-- manual Download Selection from the complete Remote File Tree, defaulting to all files
-- extension-level batch selection, folder cascade, individual file selection, and
-  immediate selected file-count/byte previews
-- fixed Audio Format Priority (`mp3 > wav > flac`) with Variant-Associated File
-  cleanup and retention of independent non-audio assets
-- selected-subset manual downloads that expose a new Work Root only after every
-  selected file succeeds, without applying automatic subtitle/language filters
-- application-local staging with content-length and expected-size verification
-- same-volume finalize staging and atomic Work Root rename into the Library Root
-- typed download task states plus streamed overall/file progress, current file,
-  byte counts, pause/resume/restart/cancel controls, explicit staging cleanup,
-  retry-attempt visibility, and recoverable failures in the discovery UI
-- HTTP Range resume from retained partial files while preserving completed files
-- three-attempt exponential-backoff retry behavior with permanent-failure stops
-- configurable Work concurrency, per-Work file parallelism, timeout, speed limit,
-  and retry count with conservative product defaults
-- SQLite-persisted download task metadata and settings, including recovery after
-  application restart
-- pre-start free-space checks for application staging and the finalize volume
+## 已实现能力
 
-Passwords are only sent in the login request and are never written to SQLite,
-settings, logs, or the Credential Manager. Diagnostic logs are redacted and stored
-separately under `data/logs/`; notification dedupe state lives in the main SQLite
-database. New downloads never write manifests or downloader state inside a Work
-Root; task metadata lives in `data/` and resumable bytes live in `temp/`.
+- Flutter Windows 桌面壳和 Rust `ApplicationApi`（`flutter_rust_bridge` 2.13.0）
+- 启动时创建并校验便携 `data/`、`temp/`；不可写时拒绝启动
+- SQLite 设置、自动来源、保存搜索、候选队列、下载任务和通知去重状态
+- Library Root / finalize 目录校验，包括目录可写、Library Root 隔离和同卷要求
+- ASMR.one 登录、启动会话恢复、登录失效状态，以及 Windows Credential Manager JWT 存储
+- 手动 Work ID / Work URL / 标题搜索、完整 Remote File Tree 预览与下载选择
+- 固定 Audio Format Priority（`mp3 > wav > flac`）、排除规则和 Variant-Associated File 处理
+- 自动热门、推荐、播放列表/收藏夹和 Saved Search Rule 候选发现与 Work ID 去重
+- 持久 pending queue、每日调度、作品数与实际下载字节预算
+- HTTP Range 续传、暂停/恢复/重启/取消、重试、超时、限速和空间预检
+- 下载完成后先写 finalize 暂存目录，再原子重命名到 `LibraryRoot/<WorkID>`
+- Manual Overlay Download：只替换选中文件，保留未选文件
+- `data/logs/` 下的 SQLite 诊断日志、脱敏、分页、保留期和 Windows notifications dedupe
+- Windows 托盘、隐藏窗口、登录自启、portable toast 和显式 Quit 适配层
+- 可重复执行的 Windows release 打包脚本、ZIP、SHA-256 和第三方声明
 
-## Runtime layout
+密码只进入当次登录请求，不写入 SQLite、设置、日志或 Credential Manager。Work Root 内不写 manifest、数据库、日志或下载器状态文件。
+
+## 便携目录布局
+
+打包后的初始目录如下：
 
 ```text
-asmr_sync.exe
-asmr_sync_core.dll
-cnativeapi.dll
-flutter_local_notifications_windows.dll
+asmr-sync/
+  asmr_sync.exe
+  flutter_windows.dll
+  asmr_sync_core.dll
+  cnativeapi.dll
+  flutter_local_notifications_windows.dll
+  msvcp140.dll                 # 构建机可发现 VC++ runtime 时随包提供
+  vcruntime140.dll
+  vcruntime140_1.dll
+  data/
+    app.so
+    icudtl.dat
+    flutter_assets/            # Flutter runtime bundle 与图标资源
+  temp/                        # 初始为空
+  README-PORTABLE.txt
+  THIRD_PARTY_NOTICES.txt
+  BUILD-INFO.txt
+```
+
+首次启动后在 `data/` 内增加用户数据库和日志：
+
+```text
 data/
-  flutter_assets/   # Flutter runtime bundle shipped with the app
   asmr_sync.sqlite3
   logs/
     app_logs.sqlite3
-assets source: assets/tray_icon.png + assets/app_icon.ico
 temp/
+  downloads/                   # 仅在存在任务或暂存时出现
 ```
 
-The Rust DLL is built by the Windows runner CMake project and copied beside the
-executable. Application data never falls back to AppData or the Library Root.
-Keep the `data/` directory with the executable because it also contains Flutter's
-runtime assets.
+`data/flutter_assets/` 是发布 runtime 资源，`data/asmr_sync.sqlite3` 和 `data/logs/` 是用户运行数据。两者共享 `data/`，但用途不同。升级时必须保留用户数据目录，不能整体删除 `data/` 或 `temp/`。
 
-## Prerequisites
+## 构建前置条件
 
-- Flutter with Windows desktop support (`flutter doctor` must pass for Windows)
-- Rust MSVC toolchain and Cargo
+- Windows 10/11 x64
+- Flutter stable，且 `flutter doctor` 的 Windows desktop 检查通过
 - Visual Studio 2022 Desktop development with C++
-- `flutter_rust_bridge_codegen` 2.13.0
-- `cargo-expand` for bridge generation
-- Windows Developer Mode (or an elevated terminal) for Flutter plugin symlinks
+- Rust MSVC toolchain 与 Cargo
+- `flutter_rust_bridge_codegen` 2.13.0（只有重新生成 bridge 时需要）
+- `cargo-expand`（只有重新生成 bridge 时需要）
+- Windows Developer Mode；或由终端预先提供 Flutter plugin symlink/junction 权限
 
-## Commands
+当前机器未启用 Developer Mode。干净 worktree 的 `flutter pub get` 可能因 `windows/flutter/ephemeral/.plugin_symlinks` 失败；本机验证时使用了指向 pub cache 的 git-ignored junction。该 junction 不属于提交内容，也不得进入 release。
 
-From PowerShell with Flutter and Cargo on `PATH`:
+## 自动验证
+
+在 PowerShell 中，Flutter 和 Cargo 位于 `PATH` 时：
 
 ```powershell
 flutter pub get
-flutter_rust_bridge_codegen generate
+cargo fmt --manifest-path rust/Cargo.toml -- --check
+cargo check --manifest-path rust/Cargo.toml --locked
 cargo test --manifest-path rust/Cargo.toml --locked
 flutter test
 flutter analyze
-flutter build windows --debug
+flutter build windows --release
 ```
 
-The generated DLL and executable are placed under:
-
-```text
-build/windows/x64/runner/Debug/
-```
-
-From this WSL workspace, invoke the Windows tools explicitly:
-
-```bash
-cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat pub get"
-cmd.exe /d /c "set PATH=D:\tools\flutter\bin;C:\Users\ZAWSZE\.cargo\bin;%PATH% && D:\tools\cargo-frb\bin\flutter_rust_bridge_codegen.exe generate"
-cmd.exe /d /c "C:\Users\ZAWSZE\.cargo\bin\cargo.exe test --manifest-path rust\Cargo.toml --locked"
-cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat test"
-cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat analyze"
-cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat build windows --debug"
-```
-
-Alternatively, run `tool/verify.ps1` from a Windows shell with explicit tool
-paths:
+也可以使用验证脚本：
 
 ```powershell
 .\tool\verify.ps1 `
@@ -121,60 +100,95 @@ paths:
   -BuildWindows
 ```
 
-Regenerate Dart/Rust bindings after changing the public API in `rust/src/api.rs`:
+从当前 WSL workspace 调用 Windows 工具时：
+
+```bash
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && D:\tools\flutter\bin\flutter.bat pub get"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && C:\Users\ZAWSZE\.cargo\bin\cargo.exe fmt --manifest-path rust\Cargo.toml -- --check"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && C:\Users\ZAWSZE\.cargo\bin\cargo.exe check --manifest-path rust\Cargo.toml --locked"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && C:\Users\ZAWSZE\.cargo\bin\cargo.exe test --manifest-path rust\Cargo.toml --locked"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && D:\tools\flutter\bin\flutter.bat test"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && D:\tools\flutter\bin\flutter.bat analyze"
+cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && D:\tools\flutter\bin\flutter.bat build windows --release"
+```
+
+默认自动测试不连接 live ASMR.one。应用 API 验收测试使用本地 fake HTTP、仓库 fixture、临时 SQLite、临时 Library Root 和 finalize 目录。
+
+## 便携 release 打包
+
+推荐从 PowerShell 运行：
 
 ```powershell
-.\tool\generate-bridge.ps1 `
-  -Codegen 'D:\tools\cargo-frb\bin\flutter_rust_bridge_codegen.exe' `
+.\tool\package-windows.ps1 `
   -Flutter 'D:\tools\flutter\bin\flutter.bat'
 ```
 
-## Validation rules
+脚本会：
 
-Saving settings rejects:
+1. 执行 `flutter pub get` 和 `flutter build windows --release`。
+2. 清理旧的 `output/portable/asmr-sync/` package。
+3. 只从 Flutter Release 输出复制 EXE、所有 DLL、`data/` runtime 资源和已有 native assets。
+4. 删除 PDB、调试 kernel、SQLite、日志、下载暂存等开发机或用户状态。
+5. 重建空 `temp/`，加入 `README-PORTABLE.txt`、`THIRD_PARTY_NOTICES.txt` 和 `BUILD-INFO.txt`。
+6. 尝试从构建机 Visual Studio redistributable 自动复制 `msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`。
+7. 创建带顶层 `asmr-sync/` 目录的 ZIP，并生成 SHA-256。
 
-- an empty or non-directory configured path
-- a path that cannot be created or written
-- a Library Root containing the app data directory
-- a finalize directory inside the Library Root
-- Library Root and finalize paths on different Windows volumes
+默认输出：
 
-Validation write probes are removed immediately, so saving settings leaves the
-Library Root free of application files.
+```text
+output/portable/asmr-sync/
+output/release/asmr-sync-1.0.0-windows-x64.zip
+output/release/asmr-sync-1.0.0-windows-x64.zip.sha256
+```
 
-Every first-download starts by revalidating saved directories, the same-volume
-requirement, and the absence of the exact Work ID directory. Remote file paths
-are normalized and rejected when they are absolute, traverse outside the Work
-Root, use Windows-forbidden or reserved names, duplicate another path
-case-insensitively, or conflict as both a file and a directory.
+如果构建机未发现 VC++ redistributable，脚本会警告；此时目标机器必须先安装 Microsoft Visual C++ 2015-2022 Redistributable (x64)。便携包不能声称完全无系统依赖。
 
-Downloads write temporary per-file names under the application `temp/`
-directory. A completed Work is copied into a unique staging directory on the
-Library Root volume, then atomically renamed to `LibraryRoot/<WorkID>`. Any
-failure, pause, or cancellation leaves the recoverable application staging
-directory in place and does not expose the final Work Root. Cancelled or failed
-staging can be removed explicitly from the download panel.
+`-SkipBuild` 只用于已有可靠 Release 输出的本地重复打包；正式发布不应跳过构建。
 
-Download resources default to one simultaneous Work, two parallel files per
-Work, one HTTP connection per file, 300-second requests, unlimited bandwidth,
-and three retries. Settings are stored in SQLite. Before a task starts, the app
-checks free space on both the application temp volume and the finalize volume.
+## 便携使用与升级
 
-## Tests
+1. 完整解压 ZIP，不要直接在 ZIP 预览中运行 EXE。
+2. 将整个 `asmr-sync` 目录放在当前用户可写的位置。
+3. 运行 `asmr_sync.exe`，首次启动会创建用户 SQLite、日志和下载暂存。
+4. 升级前退出应用，只替换程序、DLL 和 Flutter runtime 文件。
+5. 不要删除或整体替换 `data/asmr_sync.sqlite3`、`data/logs/`、`temp/downloads/`。
+6. 不要把 `data/` 或 `temp/` 放进 Library Root；媒体库内只应出现 Work Root。
 
-- Rust behavior tests exercise `ApplicationApi` initialization, settings
-  restart persistence, startup refusal, clean Library Root behavior, same-volume
-  rejection, and invalid configured paths.
-- ASMR.one account tests use local HTTP fixtures rather than the live service.
-  They cover login request shape, absence of an Authorization header on login,
-  JWT persistence through a fake Credential Vault, password non-persistence,
-  invalid credentials, startup session restoration, login expiry, and logout.
-- Catalog contract tests cover real ASMR.one response shapes, RJ/VJ/BJ lookup,
-  title search, recursive Remote File Tree flattening, and failure states.
-- Download API tests use a local HTTP server and temporary program, staging,
-  finalize, and library directories. They cover complete commit, no partial Work
-  Root, expected-size failures, unsafe and case-colliding paths, existing Work
-  Roots, invalid settings, cancellation, and only-file Work Root contents.
-- Flutter controller and widget tests exercise the whole-Work action, streamed
-  task progress, current file and byte counts, cancellation, actionable
-  failures, and recoverable staging paths through `AppController`.
+JWT 由当前 Windows 用户的 Credential Manager 保存，不随便携目录复制。移动目录后，自启路径适配的真实注册表/Explorer 行为仍要人工 smoke。
+
+## 关键验证规则
+
+保存目录设置会拒绝：
+
+- 空路径或不能创建/写入的路径
+- 包含程序 `data/` 的 Library Root
+- 位于 Library Root 内的 finalize 目录
+- Library Root 与 finalize 目录不同卷
+
+校验写入探针会立即删除，因此保存设置不会在 Library Root 内留下应用文件。
+
+Remote File Tree 路径会被规范化并拒绝绝对路径、`..`、Windows 禁止/保留名称、大小写不敏感重复和文件/目录冲突。新 Work 只在全部选中文件下载、大小校验并进入同卷 finalize 暂存后，才原子重命名为 exact Work Root。失败、暂停或取消不会暴露部分最终目录，可恢复暂存保留在 `temp/`。
+
+Manual Overlay Download 对每个选中文件先完成暂存，再替换目标文件；未选中的已有文件保持不变。应用不备份旧目录。
+
+## 测试重点
+
+- Rust Application API 端到端验收：目录设置 → 本地 HTTP 自动来源 → Remote File Tree → pending queue → 自动执行 → exact Work Root → 重启后队列仍为 completed。
+- Work Root 内容与选中 Remote File Tree 完全一致，不包含 manifest、SQLite、日志、`.part`、`.tmp` 或下载器元数据。
+- 网络/HTTP 失败、取消、finalize 失败、空间不足、暂停/重启恢复都不产生部分最终 Work Root。
+- Manual Overlay 覆盖选中文件并保留未选文件；失败时旧文件不被破坏。
+- 自动来源、队列、预算、登录失效、日志脱敏和通知 dedupe 使用本地 fixture/fake。
+
+## 仍需人工 smoke
+
+自动化不能证明以下真实 Windows 系统行为：
+
+- Explorer 是否实际读取 HKCU Run / StartupApproved，以及注销后是否自启
+- 真实托盘图标、菜单、点击、Alt+F4、窗口隐藏和显式 Quit
+- Windows 通知中心、专注助手、toast 点击和进程退出后的激活行为
+- Credential Manager UI、`cmdkey` 恢复、删除和跨用户隔离
+- 真实 SMB/网络盘权限、断网、同卷 rename、空间配额和 finalize 失败
+- Kikoeru 实际扫描 exact Work Root
+- 无 Flutter/Visual Studio/Rust 的干净 Windows 11 机器运行、SmartScreen 和签名
+
+以上项目必须在目标机器执行 `docs/windows-smoke-checklist.md`，不能由本轮 fake/fixture 测试冒充通过。

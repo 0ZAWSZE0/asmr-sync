@@ -5,6 +5,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($env:PATHEXT) -or $env:PATHEXT -notmatch '\.EXE') {
+    $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL'
+}
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $flutterDirectory = Split-Path -Parent $Flutter
 $cargoDirectory = Split-Path -Parent $Cargo
@@ -15,24 +18,38 @@ if ($cargoDirectory -and (Test-Path $cargoDirectory)) {
     $env:PATH = "$cargoDirectory;$env:PATH"
 }
 
+function Invoke-ExternalCommand {
+    param(
+        [string]$FilePath,
+        [string]$Operation,
+        [string[]]$CommandArguments
+    )
+    $process = Start-Process -FilePath $FilePath -ArgumentList $CommandArguments -WorkingDirectory $repoRoot -Wait -PassThru -NoNewWindow
+    if ($process.ExitCode -ne 0) {
+        throw "$Operation failed with exit code $($process.ExitCode)."
+    }
+}
+
 Push-Location $repoRoot
 try {
+    Write-Host '==> Rust formatting'
+    Invoke-ExternalCommand -FilePath $Cargo -Operation 'Rust formatting' -CommandArguments @('fmt', '--manifest-path', 'rust/Cargo.toml', '--', '--check')
+
+    Write-Host '==> Rust check'
+    Invoke-ExternalCommand -FilePath $Cargo -Operation 'Rust check' -CommandArguments @('check', '--manifest-path', 'rust/Cargo.toml', '--locked')
+
     Write-Host '==> Rust tests'
-    & $Cargo test --manifest-path rust/Cargo.toml --locked
-    if ($LASTEXITCODE -ne 0) { throw "Rust tests failed with exit code $LASTEXITCODE" }
+    Invoke-ExternalCommand -FilePath $Cargo -Operation 'Rust tests' -CommandArguments @('test', '--manifest-path', 'rust/Cargo.toml', '--locked')
 
     Write-Host '==> Flutter widget tests'
-    & $Flutter test
-    if ($LASTEXITCODE -ne 0) { throw "Flutter tests failed with exit code $LASTEXITCODE" }
+    Invoke-ExternalCommand -FilePath $Flutter -Operation 'Flutter tests' -CommandArguments @('test')
 
     Write-Host '==> Flutter analyzer'
-    & $Flutter analyze
-    if ($LASTEXITCODE -ne 0) { throw "Flutter analyze failed with exit code $LASTEXITCODE" }
+    Invoke-ExternalCommand -FilePath $Flutter -Operation 'Flutter analyze' -CommandArguments @('analyze')
 
     if ($BuildWindows) {
         Write-Host '==> Windows debug build'
-        & $Flutter build windows --debug
-        if ($LASTEXITCODE -ne 0) { throw "Windows build failed with exit code $LASTEXITCODE" }
+        Invoke-ExternalCommand -FilePath $Flutter -Operation 'Windows build' -CommandArguments @('build', 'windows', '--debug')
     }
 } finally {
     Pop-Location

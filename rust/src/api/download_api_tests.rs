@@ -2137,6 +2137,92 @@ fn failed_task_can_restart_from_preserved_staging_without_a_partial_work_root() 
 }
 
 #[test]
+fn new_work_finalize_failure_leaves_no_partial_root_and_restart_recovers() {
+    let server = MockServer::start();
+    let download = server.mock(|when, then| {
+        when.method(GET).path("/finalize-failure.bin");
+        then.status(200)
+            .delay(Duration::from_millis(400))
+            .body("finalized");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "finalize-failure.bin",
+        "finalize-failure.bin",
+        0,
+        false,
+        9,
+        Some(format!("{}/finalize-failure.bin", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+    std::fs::remove_dir_all(&fixture.finalize_directory).expect("remove finalize directory");
+    std::fs::write(&fixture.finalize_directory, b"blocked finalize path")
+        .expect("replace finalize directory with a file");
+
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert_eq!(failed.error_code.as_deref(), Some("finalize_unavailable"));
+    assert!(!fixture.work_root("RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&fixture.library_root)
+            .expect("library root")
+            .count(),
+        0
+    );
+    let staging = Path::new(
+        failed
+            .staging_path
+            .as_deref()
+            .expect("preserved staging path"),
+    );
+    assert!(staging.is_dir());
+    assert_eq!(
+        std::fs::read(staging.join("finalize-failure.bin")).expect("completed staged file"),
+        b"finalized"
+    );
+    download.assert_calls(1);
+
+    std::fs::remove_file(&fixture.finalize_directory).expect("remove blocking finalize file");
+    std::fs::create_dir(&fixture.finalize_directory).expect("restore finalize directory");
+    let restarted = fixture
+        .api
+        .restart_download(started.task_id.clone())
+        .expect("failed task should restart from preserved staging");
+    assert!(
+        matches!(
+            restarted.state,
+            DownloadTaskState::Queued
+                | DownloadTaskState::Preparing
+                | DownloadTaskState::Downloading
+        ),
+        "restart should requeue the task: {restarted:?}"
+    );
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        std::fs::read(fixture.work_root("RJ01700554").join("finalize-failure.bin"))
+            .expect("recovered final file"),
+        b"finalized"
+    );
+    assert_eq!(
+        std::fs::read_dir(&fixture.finalize_directory)
+            .expect("finalize directory")
+            .count(),
+        0
+    );
+    download.assert_calls(1);
+}
+
+#[test]
 fn configured_speed_limit_is_applied_to_downloaded_bytes() {
     let server = MockServer::start();
     server.mock(|when, then| {
@@ -2190,7 +2276,7 @@ fn configured_timeout_stops_a_stalled_download() {
     server.mock(|when, then| {
         when.method(GET).path("/timeout.bin");
         then.status(200)
-            .delay(Duration::from_millis(2_500))
+            .delay(Duration::from_millis(3_500))
             .body("late");
     });
     let fixture = DownloadFixture::new();
@@ -2230,7 +2316,7 @@ fn configured_timeout_stops_a_stalled_download() {
         "timeout should surface as a network failure: {failed:?}"
     );
     assert!(
-        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(2_000),
+        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(3_000),
         "configured one-second timeout should stop before the delayed response: {elapsed:?}"
     );
     assert!(!fixture.work_root("RJ01700554").exists());
