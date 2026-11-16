@@ -603,6 +603,28 @@ DownloadTaskView downloadTaskFixture({
 }
 
 void main() {
+  testWidgets('desktop typography uses a readable Chinese UI font and size', (
+    tester,
+  ) async {
+    final controller = FakeAppController(const AppState(initialized: true));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.theme?.textTheme.bodySmall?.fontFamily, 'Microsoft YaHei UI');
+    expect(
+      app.theme?.textTheme.bodySmall?.fontFamilyFallback,
+      contains('Microsoft YaHei'),
+    );
+    expect(app.theme?.visualDensity, VisualDensity.standard);
+    expect(app.theme?.textTheme.bodySmall?.fontSize, greaterThanOrEqualTo(13));
+    expect(app.theme?.textTheme.bodyMedium?.fontSize, greaterThanOrEqualTo(15));
+    expect(
+      app.theme?.textTheme.labelMedium?.fontSize,
+      greaterThanOrEqualTo(13),
+    );
+  });
+
   testWidgets('home is the default page and summarizes operational work', (
     tester,
   ) async {
@@ -1674,6 +1696,8 @@ void main() {
     final button = find.byKey(const Key('downloadAutomaticCandidate-8'));
     expect(button, findsOneWidget);
     expect(find.text('下载此候选'), findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pump();
 

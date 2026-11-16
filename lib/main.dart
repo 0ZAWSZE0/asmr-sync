@@ -15,6 +15,80 @@ import 'rules/automatic_sources_card.dart';
 import 'rules/playlist_saved_search_card.dart';
 import 'ui/formatters.dart';
 
+const String _uiFontFamily = 'Microsoft YaHei UI';
+const List<String> _uiFontFallbacks = <String>[
+  'Microsoft YaHei',
+  'Segoe UI',
+  'Noto Sans CJK SC',
+];
+
+ThemeData _buildAppTheme() {
+  final base = ThemeData(
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFF356859),
+      brightness: Brightness.light,
+    ),
+    useMaterial3: true,
+    visualDensity: VisualDensity.standard,
+    fontFamily: _uiFontFamily,
+    fontFamilyFallback: _uiFontFallbacks,
+  );
+  final textTheme = base.textTheme.copyWith(
+    headlineMedium: base.textTheme.headlineMedium?.copyWith(
+      fontSize: 30,
+      height: 1.25,
+      fontWeight: FontWeight.w600,
+    ),
+    headlineSmall: base.textTheme.headlineSmall?.copyWith(
+      fontSize: 27,
+      height: 1.25,
+      fontWeight: FontWeight.w600,
+    ),
+    titleLarge: base.textTheme.titleLarge?.copyWith(
+      fontSize: 22,
+      height: 1.3,
+      fontWeight: FontWeight.w600,
+    ),
+    titleMedium: base.textTheme.titleMedium?.copyWith(
+      fontSize: 17,
+      height: 1.35,
+      fontWeight: FontWeight.w600,
+    ),
+    titleSmall: base.textTheme.titleSmall?.copyWith(
+      fontSize: 15.5,
+      height: 1.35,
+      fontWeight: FontWeight.w600,
+    ),
+    bodyLarge: base.textTheme.bodyLarge?.copyWith(fontSize: 17, height: 1.45),
+    bodyMedium: base.textTheme.bodyMedium?.copyWith(
+      fontSize: 15.5,
+      height: 1.45,
+    ),
+    bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 13.5, height: 1.45),
+    labelLarge: base.textTheme.labelLarge?.copyWith(
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+    ),
+    labelMedium: base.textTheme.labelMedium?.copyWith(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w500,
+    ),
+    labelSmall: base.textTheme.labelSmall?.copyWith(
+      fontSize: 12.5,
+      height: 1.35,
+    ),
+  );
+  return base.copyWith(
+    textTheme: textTheme,
+    inputDecorationTheme: base.inputDecorationTheme.copyWith(
+      hintStyle: textTheme.bodyMedium,
+      helperStyle: textTheme.bodySmall,
+      labelStyle: textTheme.bodyMedium,
+      errorStyle: textTheme.bodySmall?.copyWith(color: base.colorScheme.error),
+    ),
+  );
+}
+
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   final programDirectory = File(Platform.resolvedExecutable).parent.path;
@@ -101,13 +175,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
     return MaterialApp(
       title: 'ASMR Sync',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF356859),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
+      theme: _buildAppTheme(),
       home: _AppHome(controller: widget.controller),
     );
   }
@@ -1243,10 +1311,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                           onChanged: widget.controller.setLibraryRootDraft,
                         ),
                         const SizedBox(height: 24),
-                        Text(
-                          '网络盘最终目录（可选）',
-                          style: theme.textTheme.titleMedium,
-                        ),
+                        Text('网络盘最终目录（可选）', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 8),
                         TextField(
                           key: const Key('finalizeDirectoryField'),
@@ -1255,8 +1320,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                           decoration: const InputDecoration(
                             border: OutlineInputBorder(),
                             hintText: r'例如：Z:\Kikoeru-finalize',
-                            helperText:
-                                '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
+                            helperText: '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
                           ),
                           onChanged:
                               widget.controller.setFinalizeDirectoryDraft,
