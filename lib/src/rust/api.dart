@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -20,7 +20,15 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<DownloadTaskView> cleanupDownloadStaging({required String taskId});
 
+  Future<List<SavedSearchRuleView>> createSavedSearchRule({
+    required SavedSearchRuleInputView input,
+  });
+
   Future<List<ExclusionRuleView>> deleteExclusionRule({
+    required PlatformInt64 id,
+  });
+
+  Future<List<SavedSearchRuleView>> deleteSavedSearchRule({
     required PlatformInt64 id,
   });
 
@@ -35,6 +43,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   }) => RustLib.instance.api.crateApiApplicationApiInitialize(
     programDirectory: programDirectory,
   );
+
+  Future<List<PlaylistOptionView>> listPlaylists();
 
   Future<AccountView> login({required String name, required String password});
 
@@ -77,12 +87,21 @@ abstract class ApplicationApi implements RustOpaqueInterface {
     required DownloadSettingsView settings,
   });
 
+  Future<List<PlaylistSourceConfigView>> savePlaylistSources({
+    required List<PlaylistSourceConfigView> sources,
+  });
+
   Future<AppSnapshot> saveSettings({
     required String libraryRoot,
     required String finalizeDirectory,
   });
 
   Future<List<WorkSummary>> searchWorks({required String query});
+
+  Future<List<SavedSearchRuleView>> setSavedSearchRuleEnabled({
+    required PlatformInt64 id,
+    required bool enabled,
+  });
 
   Future<AppSnapshot> snapshot();
 
@@ -98,6 +117,11 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   Future<List<ExclusionRuleView>> updateExclusionRule({
     required PlatformInt64 id,
     required ExclusionRuleInput rule,
+  });
+
+  Future<List<SavedSearchRuleView>> updateSavedSearchRule({
+    required PlatformInt64 id,
+    required SavedSearchRuleInputView input,
   });
 }
 
@@ -146,6 +170,8 @@ class AppSnapshot {
   final SettingsView settings;
   final AccountView account;
   final List<AutomaticSourceConfigView> automaticSources;
+  final List<PlaylistSourceConfigView> playlistSources;
+  final List<SavedSearchRuleView> savedSearchRules;
 
   const AppSnapshot({
     required this.dataDirectory,
@@ -154,6 +180,8 @@ class AppSnapshot {
     required this.settings,
     required this.account,
     required this.automaticSources,
+    required this.playlistSources,
+    required this.savedSearchRules,
   });
 
   @override
@@ -163,7 +191,9 @@ class AppSnapshot {
       databasePath.hashCode ^
       settings.hashCode ^
       account.hashCode ^
-      automaticSources.hashCode;
+      automaticSources.hashCode ^
+      playlistSources.hashCode ^
+      savedSearchRules.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -175,7 +205,9 @@ class AppSnapshot {
           databasePath == other.databasePath &&
           settings == other.settings &&
           account == other.account &&
-          automaticSources == other.automaticSources;
+          automaticSources == other.automaticSources &&
+          playlistSources == other.playlistSources &&
+          savedSearchRules == other.savedSearchRules;
 }
 
 enum AutomaticCandidateStatus {
@@ -187,6 +219,8 @@ enum AutomaticCandidateStatus {
 
 class AutomaticCandidateView {
   final AutomaticSourceKind source;
+  final String sourceKey;
+  final String sourceLabel;
   final int sourceRank;
   final String workId;
   final String title;
@@ -211,6 +245,8 @@ class AutomaticCandidateView {
 
   const AutomaticCandidateView({
     required this.source,
+    required this.sourceKey,
+    required this.sourceLabel,
     required this.sourceRank,
     required this.workId,
     required this.title,
@@ -237,6 +273,8 @@ class AutomaticCandidateView {
   @override
   int get hashCode =>
       source.hashCode ^
+      sourceKey.hashCode ^
+      sourceLabel.hashCode ^
       sourceRank.hashCode ^
       workId.hashCode ^
       title.hashCode ^
@@ -265,6 +303,8 @@ class AutomaticCandidateView {
       other is AutomaticCandidateView &&
           runtimeType == other.runtimeType &&
           source == other.source &&
+          sourceKey == other.sourceKey &&
+          sourceLabel == other.sourceLabel &&
           sourceRank == other.sourceRank &&
           workId == other.workId &&
           title == other.title &&
@@ -363,7 +403,65 @@ class AutomaticSourceConfigView {
           exclusionRules == other.exclusionRules;
 }
 
-enum AutomaticSourceKind { popular, recommended }
+class AutomaticSourceFilterView {
+  final bool subtitleOnly;
+  final List<String> ageCategories;
+  final String? releaseFrom;
+  final String? releaseTo;
+  final List<String> circles;
+  final List<String> voiceActors;
+  final List<String> tags;
+  final double? minRating;
+  final PlatformInt64? minSales;
+  final List<ExclusionRuleInput> exclusionRules;
+
+  const AutomaticSourceFilterView({
+    required this.subtitleOnly,
+    required this.ageCategories,
+    this.releaseFrom,
+    this.releaseTo,
+    required this.circles,
+    required this.voiceActors,
+    required this.tags,
+    this.minRating,
+    this.minSales,
+    required this.exclusionRules,
+  });
+
+  static Future<AutomaticSourceFilterView> default_() =>
+      RustLib.instance.api.crateApiAutomaticSourceFilterViewDefault();
+
+  @override
+  int get hashCode =>
+      subtitleOnly.hashCode ^
+      ageCategories.hashCode ^
+      releaseFrom.hashCode ^
+      releaseTo.hashCode ^
+      circles.hashCode ^
+      voiceActors.hashCode ^
+      tags.hashCode ^
+      minRating.hashCode ^
+      minSales.hashCode ^
+      exclusionRules.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticSourceFilterView &&
+          runtimeType == other.runtimeType &&
+          subtitleOnly == other.subtitleOnly &&
+          ageCategories == other.ageCategories &&
+          releaseFrom == other.releaseFrom &&
+          releaseTo == other.releaseTo &&
+          circles == other.circles &&
+          voiceActors == other.voiceActors &&
+          tags == other.tags &&
+          minRating == other.minRating &&
+          minSales == other.minSales &&
+          exclusionRules == other.exclusionRules;
+}
+
+enum AutomaticSourceKind { popular, recommended, playlist, savedSearch }
 
 enum AutomaticSourcePreviewState { disabled, ready, loginRequired, unavailable }
 
@@ -393,12 +491,16 @@ class AutomaticSourcePreviewView {
 
 class AutomaticSourceResultView {
   final AutomaticSourceKind kind;
+  final String sourceKey;
+  final String sourceLabel;
   final AutomaticSourcePreviewState state;
   final String? message;
   final int candidateCount;
 
   const AutomaticSourceResultView({
     required this.kind,
+    required this.sourceKey,
+    required this.sourceLabel,
     required this.state,
     this.message,
     required this.candidateCount,
@@ -407,6 +509,8 @@ class AutomaticSourceResultView {
   @override
   int get hashCode =>
       kind.hashCode ^
+      sourceKey.hashCode ^
+      sourceLabel.hashCode ^
       state.hashCode ^
       message.hashCode ^
       candidateCount.hashCode;
@@ -417,6 +521,8 @@ class AutomaticSourceResultView {
       other is AutomaticSourceResultView &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
+          sourceKey == other.sourceKey &&
+          sourceLabel == other.sourceLabel &&
           state == other.state &&
           message == other.message &&
           candidateCount == other.candidateCount;
@@ -746,6 +852,61 @@ class ManualSelectionPlanView {
           excludedFiles == other.excludedFiles;
 }
 
+class PlaylistOptionView {
+  final String playlistId;
+  final String name;
+  final bool isSystem;
+
+  const PlaylistOptionView({
+    required this.playlistId,
+    required this.name,
+    required this.isSystem,
+  });
+
+  @override
+  int get hashCode => playlistId.hashCode ^ name.hashCode ^ isSystem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistOptionView &&
+          runtimeType == other.runtimeType &&
+          playlistId == other.playlistId &&
+          name == other.name &&
+          isSystem == other.isSystem;
+}
+
+class PlaylistSourceConfigView {
+  final String playlistId;
+  final String nameSnapshot;
+  final int maxPages;
+  final AutomaticSourceFilterView filters;
+
+  const PlaylistSourceConfigView({
+    required this.playlistId,
+    required this.nameSnapshot,
+    required this.maxPages,
+    required this.filters,
+  });
+
+  @override
+  int get hashCode =>
+      playlistId.hashCode ^
+      nameSnapshot.hashCode ^
+      maxPages.hashCode ^
+      filters.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistSourceConfigView &&
+          runtimeType == other.runtimeType &&
+          playlistId == other.playlistId &&
+          nameSnapshot == other.nameSnapshot &&
+          maxPages == other.maxPages &&
+          filters == other.filters;
+}
+
 class RemoteFileEntry {
   final String path;
   final String name;
@@ -783,6 +944,96 @@ class RemoteFileEntry {
           isDirectory == other.isDirectory &&
           sizeBytes == other.sizeBytes &&
           downloadUrl == other.downloadUrl;
+}
+
+class SavedSearchRuleInputView {
+  final String name;
+  final bool enabled;
+  final List<String> keywords;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final AutomaticSourceFilterView filters;
+
+  const SavedSearchRuleInputView({
+    required this.name,
+    required this.enabled,
+    required this.keywords,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.filters,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      enabled.hashCode ^
+      keywords.hashCode ^
+      topN.hashCode ^
+      pageStart.hashCode ^
+      pageEnd.hashCode ^
+      filters.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedSearchRuleInputView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          enabled == other.enabled &&
+          keywords == other.keywords &&
+          topN == other.topN &&
+          pageStart == other.pageStart &&
+          pageEnd == other.pageEnd &&
+          filters == other.filters;
+}
+
+class SavedSearchRuleView {
+  final PlatformInt64 id;
+  final String name;
+  final bool enabled;
+  final List<String> keywords;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final AutomaticSourceFilterView filters;
+
+  const SavedSearchRuleView({
+    required this.id,
+    required this.name,
+    required this.enabled,
+    required this.keywords,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.filters,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      enabled.hashCode ^
+      keywords.hashCode ^
+      topN.hashCode ^
+      pageStart.hashCode ^
+      pageEnd.hashCode ^
+      filters.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedSearchRuleView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          enabled == other.enabled &&
+          keywords == other.keywords &&
+          topN == other.topN &&
+          pageStart == other.pageStart &&
+          pageEnd == other.pageEnd &&
+          filters == other.filters;
 }
 
 class SettingsView {

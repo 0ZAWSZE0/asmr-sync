@@ -451,6 +451,114 @@ async fn recommendation_auth_failure_pauses_only_recommendations_and_keeps_popul
     );
 }
 
+#[tokio::test]
+async fn playlist_auth_failure_isolates_saved_search_preview_and_pauses_account_sources() {
+    let server = MockServer::start_async().await;
+    let playlist = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/playlist/get-playlist-works")
+                .query_param("id", "00000000-0000-0000-0000-000000000002")
+                .query_param("page", "1")
+                .query_param("pageSize", "100")
+                .header("authorization", "Bearer jwt-session-secret");
+            then.status(401)
+                .json_body(serde_json::json!({ "error": "jwt expired" }));
+        })
+        .await;
+    let public_search = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/search/fixture")
+                .header_missing("authorization")
+                .query_param("order", "create_date")
+                .query_param("sort", "desc")
+                .query_param("page", "1")
+                .query_param("pageSize", "100")
+                .query_param("subtitle", "0")
+                .query_param("includeTranslationWorks", "true");
+            then.status(200).json_body(serde_json::json!({
+                "works": [preview_work(1700554, "RJ01700554", "Public search survives", true)],
+                "pagination": { "currentPage": 1, "pageSize": 100, "totalCount": 1 }
+            }));
+        })
+        .await;
+
+    let program_dir = TempDir::new().expect("program directory");
+    let vault = Arc::new(MutableCredentialVault::default());
+    *vault
+        .token
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("jwt-session-secret".to_owned());
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(AuthenticatedAsmrOneApi),
+        vault,
+        Arc::new(CatalogClient::new().expect("catalog client")),
+        Arc::new(HttpAutomaticSourceService::new(format!(
+            "{}/api",
+            server.base_url()
+        ))),
+    )
+    .expect("application should initialize");
+
+    api.save_playlist_sources(vec![super::PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000002".to_owned(),
+        name_snapshot: "fixture playlist".to_owned(),
+        max_pages: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    }])
+    .expect("playlist selection should save");
+    api.create_saved_search_rule(super::SavedSearchRuleInputView {
+        name: "公开搜索".to_owned(),
+        enabled: true,
+        keywords: vec!["fixture".to_owned()],
+        top_n: 20,
+        page_start: 1,
+        page_end: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    })
+    .expect("saved search should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("a playlist auth failure must not fail the entire preview");
+
+    playlist.assert_async().await;
+    public_search.assert_async().await;
+    let playlist_result = preview
+        .sources
+        .iter()
+        .find(|source| source.kind == AutomaticSourceKind::Playlist)
+        .expect("playlist source result");
+    assert_eq!(
+        playlist_result.state,
+        AutomaticSourcePreviewState::LoginRequired
+    );
+    let search_result = preview
+        .sources
+        .iter()
+        .find(|source| source.kind == AutomaticSourceKind::SavedSearch)
+        .expect("saved search source result");
+    assert_eq!(search_result.state, AutomaticSourcePreviewState::Ready);
+    assert_eq!(search_result.candidate_count, 1);
+    assert_eq!(preview.candidates.len(), 1);
+    assert_eq!(preview.candidates[0].work_id, "RJ01700554");
+    assert_eq!(
+        preview.candidates[0].source,
+        AutomaticSourceKind::SavedSearch
+    );
+    assert_eq!(preview.account.status, AccountStatus::LoginExpired);
+}
+
 struct StaticAutomaticSourceService;
 
 #[async_trait::async_trait]
@@ -477,6 +585,35 @@ impl crate::automatic_source::AutomaticSourceService for StaticAutomaticSourceSe
         crate::automatic_source::AutomaticSourceError,
     > {
         unreachable!("recommendation source is disabled in this test")
+    }
+
+    async fn scan_playlist(
+        &self,
+        _config: &super::PlaylistSourceConfigView,
+        _credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        Ok(vec![static_candidate(
+            1700003,
+            "RJ01700003",
+            "Playlist candidate",
+        )])
+    }
+
+    async fn scan_saved_search(
+        &self,
+        _rule: &super::SavedSearchRuleView,
+    ) -> Result<
+        Vec<crate::automatic_source::SourceCandidate>,
+        crate::automatic_source::AutomaticSourceError,
+    > {
+        Ok(vec![static_candidate(
+            1700004,
+            "RJ01700004",
+            "Saved search candidate",
+        )])
     }
 }
 
@@ -535,6 +672,14 @@ impl crate::catalog::CatalogService for StaticCatalog {
             1700002 => Ok(crate::catalog::CatalogCandidateFiles {
                 file_paths: vec!["keep.flac".to_owned()],
                 total_size_bytes: 20,
+            }),
+            1700003 => Ok(crate::catalog::CatalogCandidateFiles {
+                file_paths: vec!["disc/track.mp3".to_owned()],
+                total_size_bytes: 30,
+            }),
+            1700004 => Ok(crate::catalog::CatalogCandidateFiles {
+                file_paths: vec!["cover.txt".to_owned()],
+                total_size_bytes: 40,
             }),
             _ => Err(AppError::new(
                 "catalog_malformed",
@@ -656,6 +801,93 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
         }],
         "saving source-level rules must not modify global rules"
     );
+}
+
+#[tokio::test]
+async fn playlist_and_saved_search_reuse_global_and_source_level_exclusion_evaluation() {
+    let program_dir = TempDir::new().expect("program directory");
+    let vault = Arc::new(MutableCredentialVault::default());
+    *vault
+        .token
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("jwt-session-secret".to_owned());
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(AuthenticatedAsmrOneApi),
+        vault,
+        Arc::new(StaticCatalog),
+        Arc::new(StaticAutomaticSourceService),
+    )
+    .expect("application should initialize");
+    api.add_exclusion_rule(super::ExclusionRuleInput {
+        kind: super::ExclusionRuleKind::FileExtension,
+        value: "txt".to_owned(),
+    })
+    .expect("global exclusion should save");
+    api.save_playlist_sources(vec![super::PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000020".to_owned(),
+        name_snapshot: "fixture playlist".to_owned(),
+        max_pages: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            exclusion_rules: vec![
+                super::ExclusionRuleInput {
+                    kind: super::ExclusionRuleKind::FileExtension,
+                    value: "mp3".to_owned(),
+                },
+                super::ExclusionRuleInput {
+                    kind: super::ExclusionRuleKind::FolderPrefix,
+                    value: "disc".to_owned(),
+                },
+            ],
+            ..Default::default()
+        },
+    }])
+    .expect("playlist source should save");
+    api.create_saved_search_rule(super::SavedSearchRuleInputView {
+        name: "公开搜索".to_owned(),
+        enabled: true,
+        keywords: vec!["fixture".to_owned()],
+        top_n: 20,
+        page_start: 1,
+        page_end: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    })
+    .expect("saved search should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should evaluate both new source kinds");
+    assert_eq!(preview.candidates.len(), 2);
+    let playlist = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.source == AutomaticSourceKind::Playlist)
+        .expect("playlist candidate");
+    assert_eq!(playlist.status, AutomaticCandidateStatus::Excluded);
+    assert_eq!(playlist.excluded_files[0].path, "disc/track.mp3");
+    assert_eq!(
+        playlist.excluded_files[0].matched_rules.len(),
+        2,
+        "source and global rules combine without changing global rules"
+    );
+    let search = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.source == AutomaticSourceKind::SavedSearch)
+        .expect("saved search candidate");
+    assert_eq!(search.status, AutomaticCandidateStatus::Excluded);
+    assert_eq!(search.excluded_files[0].path, "cover.txt");
+    assert_eq!(
+        search.excluded_files[0].matched_rules[0].value, "txt",
+        "global exclusions apply to public saved searches"
+    );
+    assert_eq!(api.exclusion_rules().expect("global rules remain").len(), 1);
 }
 
 #[tokio::test]
@@ -813,4 +1045,259 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
             .is_some_and(|message| message.contains("无法清除"))
     );
     assert_eq!(preview.account.status, AccountStatus::LoginExpired);
+}
+
+fn saved_search_rule_input() -> super::SavedSearchRuleInputView {
+    super::SavedSearchRuleInputView {
+        name: "社团新作".to_owned(),
+        enabled: true,
+        keywords: vec!["耳舐め".to_owned()],
+        top_n: 25,
+        page_start: 1,
+        page_end: 3,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: true,
+            age_categories: vec!["adult".to_owned()],
+            release_from: Some("2026-01-01".to_owned()),
+            release_to: Some("2026-12-31".to_owned()),
+            circles: vec!["HONEY NOIR".to_owned()],
+            voice_actors: vec!["Fixture VA".to_owned()],
+            tags: vec!["耳舐め".to_owned()],
+            min_rating: Some(4.5),
+            min_sales: Some(1000),
+            exclusion_rules: vec![super::ExclusionRuleInput {
+                kind: super::ExclusionRuleKind::FileExtension,
+                value: ".VTT".to_owned(),
+            }],
+        },
+    }
+}
+
+#[test]
+fn playlist_selection_and_saved_search_rules_persist_and_support_crud() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let marked = super::PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+        name_snapshot: "__SYS_PLAYLIST_MARKED".to_owned(),
+        max_pages: 2,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: true,
+            exclusion_rules: vec![super::ExclusionRuleInput {
+                kind: super::ExclusionRuleKind::FolderPrefix,
+                value: "特典".to_owned(),
+            }],
+            ..Default::default()
+        },
+    };
+    let liked = super::PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000003".to_owned(),
+        name_snapshot: "__SYS_PLAYLIST_LIKED".to_owned(),
+        max_pages: 5,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    };
+    let saved_playlists = api
+        .save_playlist_sources(vec![marked.clone(), liked.clone()])
+        .expect("playlist selection should save");
+    assert_eq!(saved_playlists, vec![marked.clone(), liked.clone()]);
+
+    let rules = api
+        .create_saved_search_rule(saved_search_rule_input())
+        .expect("saved search rule should be created");
+    assert_eq!(rules.len(), 1);
+    let rule = rules[0].clone();
+    assert!(rule.id > 0);
+    assert_eq!(rule.name, "社团新作");
+    assert_eq!(
+        rule.filters.exclusion_rules[0].value, "vtt",
+        "source-level exclusions should use the shared normalizer"
+    );
+
+    let mut updated = saved_search_rule_input();
+    updated.name = "社团新作（已编辑）".to_owned();
+    updated.top_n = 12;
+    updated.page_start = 2;
+    updated.page_end = 4;
+    let rules = api
+        .update_saved_search_rule(rule.id, updated.clone())
+        .expect("saved search rule should be updated");
+    assert_eq!(rules[0].name, updated.name);
+    assert_eq!(rules[0].top_n, 12);
+
+    let rules = api
+        .set_saved_search_rule_enabled(rule.id, false)
+        .expect("saved search rule should toggle");
+    assert!(!rules[0].enabled);
+
+    let restarted = initialize_test_api(program_dir.path()).expect("application should restart");
+    let snapshot = restarted.snapshot();
+    assert_eq!(snapshot.playlist_sources, vec![marked, liked]);
+    assert_eq!(snapshot.saved_search_rules.len(), 1);
+    assert_eq!(snapshot.saved_search_rules[0].name, updated.name);
+    assert!(!snapshot.saved_search_rules[0].enabled);
+
+    let rules = restarted
+        .delete_saved_search_rule(rule.id)
+        .expect("saved search rule should be deleted");
+    assert!(rules.is_empty());
+    let restarted_again =
+        initialize_test_api(program_dir.path()).expect("application should restart after delete");
+    assert!(restarted_again.snapshot().saved_search_rules.is_empty());
+}
+
+#[tokio::test]
+async fn playlist_403_is_source_local_and_does_not_claim_the_jwt_expired() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/playlist/get-playlist-works")
+                .query_param("id", "00000000-0000-0000-0000-000000000030")
+                .header("authorization", "Bearer jwt-session-secret");
+            then.status(403)
+                .json_body(serde_json::json!({ "error": "permission denied" }));
+        })
+        .await;
+    let program_dir = TempDir::new().expect("program directory");
+    let vault = Arc::new(MutableCredentialVault::default());
+    *vault
+        .token
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("jwt-session-secret".to_owned());
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(AuthenticatedAsmrOneApi),
+        vault.clone(),
+        Arc::new(CatalogClient::new().expect("catalog client")),
+        Arc::new(HttpAutomaticSourceService::new(format!(
+            "{}/api",
+            server.base_url()
+        ))),
+    )
+    .expect("application should initialize");
+    api.save_playlist_sources(vec![super::PlaylistSourceConfigView {
+        playlist_id: "00000000-0000-0000-0000-000000000030".to_owned(),
+        name_snapshot: "restricted playlist".to_owned(),
+        max_pages: 1,
+        filters: super::AutomaticSourceFilterView {
+            subtitle_only: false,
+            ..Default::default()
+        },
+    }])
+    .expect("playlist selection should save");
+
+    let preview = api
+        .preview_automatic_sources()
+        .await
+        .expect("403 should remain source-local");
+    let playlist = preview
+        .sources
+        .iter()
+        .find(|source| source.kind == AutomaticSourceKind::Playlist)
+        .expect("playlist result");
+    assert_eq!(playlist.state, AutomaticSourcePreviewState::LoginRequired);
+    assert_eq!(preview.account.status, AccountStatus::Authenticated);
+    assert!(
+        vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some(),
+        "403 must not clear a still-valid JWT"
+    );
+}
+
+#[tokio::test]
+async fn application_playlist_listing_requires_the_account_session_and_expires_a_401() {
+    let server = MockServer::start_async().await;
+    let list = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/playlist/get-playlists")
+                .header("authorization", "Bearer jwt-session-secret")
+                .query_param("filterBy", "all");
+            then.status(401)
+                .json_body(serde_json::json!({ "error": "jwt malformed" }));
+        })
+        .await;
+    let program_dir = TempDir::new().expect("program directory");
+    let vault = Arc::new(MutableCredentialVault::default());
+    *vault
+        .token
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("jwt-session-secret".to_owned());
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(AuthenticatedAsmrOneApi),
+        vault.clone(),
+        Arc::new(CatalogClient::new().expect("catalog client")),
+        Arc::new(HttpAutomaticSourceService::new(format!(
+            "{}/api",
+            server.base_url()
+        ))),
+    )
+    .expect("application should initialize");
+
+    let error = api
+        .list_playlists()
+        .await
+        .expect_err("expired session must not be shown as an empty playlist list");
+    assert_eq!(error.code, "login_required");
+    list.assert_async().await;
+    assert_eq!(api.snapshot().account.status, AccountStatus::LoginExpired);
+    assert!(
+        vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_none()
+    );
+}
+
+#[test]
+fn ticket_10_configuration_rejects_system_name_ids_empty_queries_and_operator_injection() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+
+    let system_name_as_id = super::PlaylistSourceConfigView {
+        playlist_id: "__SYS_PLAYLIST_MARKED".to_owned(),
+        name_snapshot: "__SYS_PLAYLIST_MARKED".to_owned(),
+        max_pages: 1,
+        filters: super::AutomaticSourceFilterView::default(),
+    };
+    assert_eq!(
+        api.save_playlist_sources(vec![system_name_as_id])
+            .expect_err("system names must never be used as playlist IDs")
+            .code,
+        "invalid_playlist_source"
+    );
+
+    let mut empty = saved_search_rule_input();
+    empty.keywords.clear();
+    empty.filters.circles.clear();
+    empty.filters.voice_actors.clear();
+    empty.filters.tags.clear();
+    assert_eq!(
+        api.create_saved_search_rule(empty)
+            .expect_err("an empty saved search would scan the whole catalog")
+            .code,
+        "invalid_saved_search_rule"
+    );
+
+    let mut injected = saved_search_rule_input();
+    injected.keywords = vec!["$tag:unexpected$".to_owned()];
+    injected.filters.circles.clear();
+    injected.filters.voice_actors.clear();
+    injected.filters.tags.clear();
+    assert_eq!(
+        api.create_saved_search_rule(injected)
+            .expect_err("unverified operator injection must be rejected")
+            .code,
+        "invalid_saved_search_rule"
+    );
 }

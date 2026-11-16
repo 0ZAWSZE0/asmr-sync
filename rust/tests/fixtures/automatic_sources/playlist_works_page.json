@@ -1,0 +1,47 @@
+{
+  "works": [
+    {
+      "id": 1700554,
+      "source_id": "RJ01700554",
+      "title": "Playlist fixture first",
+      "name": "Fixture circle",
+      "circle": { "id": 1004347, "name": "Fixture circle" },
+      "release": "2026-08-29",
+      "create_date": "2026-10-11",
+      "age_category_string": "r15",
+      "has_subtitle": true,
+      "duration": 603,
+      "price": 1320,
+      "dl_count": 7960,
+      "rate_average_2dp": 4.87,
+      "review_count": 6,
+      "mainCoverUrl": "https://fixture.invalid/cover/1700554.jpg",
+      "tags": [],
+      "vas": []
+    },
+    {
+      "id": 1700555,
+      "source_id": "RJ01700555",
+      "title": "Playlist fixture second",
+      "name": "Fixture circle",
+      "circle": { "id": 1004347, "name": "Fixture circle" },
+      "release": "2026-08-30",
+      "create_date": "2026-10-12",
+      "age_category_string": "r15",
+      "has_subtitle": false,
+      "duration": 604,
+      "price": 1321,
+      "dl_count": 7961,
+      "rate_average_2dp": 4.88,
+      "review_count": 7,
+      "mainCoverUrl": "https://fixture.invalid/cover/1700555.jpg",
+      "tags": [],
+      "vas": []
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 100,
+    "totalCount": 3
+  }
+}

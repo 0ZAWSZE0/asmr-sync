@@ -36,6 +36,30 @@ abstract interface class AutomaticSourceGateway {
   Future<AutomaticSourcePreview> preview();
 }
 
+abstract interface class PlaylistSavedSearchGateway {
+  Future<List<PlaylistOption>> playlists();
+
+  Future<List<PlaylistSourceConfig>> savePlaylistSources(
+    List<PlaylistSourceConfig> sources,
+  );
+
+  Future<List<SavedSearchRule>> createSavedSearchRule(
+    SavedSearchRuleInput input,
+  );
+
+  Future<List<SavedSearchRule>> updateSavedSearchRule(
+    String id,
+    SavedSearchRuleInput input,
+  );
+
+  Future<List<SavedSearchRule>> setSavedSearchRuleEnabled(
+    String id,
+    bool enabled,
+  );
+
+  Future<List<SavedSearchRule>> deleteSavedSearchRule(String id);
+}
+
 abstract interface class ExclusionGateway {
   Future<List<ExclusionRuleView>> rules();
 
@@ -57,11 +81,13 @@ class RustAppController extends AppController {
     DownloadGateway? downloadGateway,
     ExclusionGateway? exclusionGateway,
     AutomaticSourceGateway? automaticSourceGateway,
+    PlaylistSavedSearchGateway? playlistSavedSearchGateway,
     AppState initialState = const AppState(),
   }) : this._(
          downloadGateway,
          exclusionGateway,
          automaticSourceGateway,
+         playlistSavedSearchGateway,
          initialState,
        );
 
@@ -69,6 +95,7 @@ class RustAppController extends AppController {
     this._downloadGateway,
     this._exclusionGateway,
     this._automaticSourceGateway,
+    this._playlistSavedSearchGateway,
     this._state,
   ) {
     final work = _state.selectedWork;
@@ -82,6 +109,7 @@ class RustAppController extends AppController {
   DownloadGateway? _downloadGateway;
   ExclusionGateway? _exclusionGateway;
   AutomaticSourceGateway? _automaticSourceGateway;
+  PlaylistSavedSearchGateway? _playlistSavedSearchGateway;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
   bool _downloadEventsReady = false;
   DownloadTaskView? _latestDownloadTask;
@@ -107,6 +135,9 @@ class RustAppController extends AppController {
       _downloadGateway ??= RustDownloadGateway(application);
       _exclusionGateway ??= RustExclusionGateway(application);
       _automaticSourceGateway ??= RustAutomaticSourceGateway(application);
+      _playlistSavedSearchGateway ??= RustPlaylistSavedSearchGateway(
+        application,
+      );
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -295,6 +326,255 @@ class RustAppController extends AppController {
         ),
       );
     }
+  }
+
+  @override
+  Future<void> loadPlaylists() async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(playlistOptionsError: '应用尚未成功初始化，无法加载播放列表。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        playlistOptionsBusy: true,
+        clearPlaylistOptionsError: true,
+      ),
+    );
+    try {
+      final options = await gateway.playlists();
+      _setState(
+        _state.copyWith(
+          playlistOptions: List.unmodifiable(options),
+          playlistOptionsBusy: false,
+          clearPlaylistOptionsError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      final loginExpired = error.code == 'login_required';
+      _setState(
+        _state.copyWith(
+          playlistOptionsBusy: false,
+          playlistOptionsError: _playlistSavedSearchMessageFor(error),
+          accountStatus: loginExpired
+              ? AccountStatus.loginExpired
+              : _state.accountStatus,
+          clearAccountUserName: loginExpired,
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          playlistOptionsBusy: false,
+          playlistOptionsError: '加载播放列表失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> savePlaylistSources(List<PlaylistSourceConfig> sources) async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(playlistSourcesError: '应用尚未成功初始化，无法保存播放列表选择。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        playlistSourcesBusy: true,
+        clearPlaylistSourcesError: true,
+      ),
+    );
+    try {
+      final saved = await gateway.savePlaylistSources(sources);
+      _setState(
+        _state.copyWith(
+          playlistSources: List.unmodifiable(saved),
+          playlistSourcesBusy: false,
+          notice: '播放列表来源已保存',
+          clearPlaylistSourcesError: true,
+          clearAutomaticPreview: true,
+          clearAutomaticPreviewError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          playlistSourcesBusy: false,
+          playlistSourcesError: _playlistSavedSearchMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          playlistSourcesBusy: false,
+          playlistSourcesError: '保存播放列表来源失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> createSavedSearchRule(SavedSearchRuleInput input) async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(savedSearchRulesError: '应用尚未成功初始化，无法创建搜索规则。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        savedSearchRulesBusy: true,
+        clearSavedSearchRulesError: true,
+      ),
+    );
+    try {
+      final rules = await gateway.createSavedSearchRule(input);
+      _applySavedSearchRules(rules, notice: '搜索规则已创建');
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: '创建搜索规则失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> updateSavedSearchRule(
+    String id,
+    SavedSearchRuleInput input,
+  ) async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(savedSearchRulesError: '应用尚未成功初始化，无法编辑搜索规则。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        savedSearchRulesBusy: true,
+        clearSavedSearchRulesError: true,
+      ),
+    );
+    try {
+      final rules = await gateway.updateSavedSearchRule(id, input);
+      _applySavedSearchRules(rules, notice: '搜索规则已更新');
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: '编辑搜索规则失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> setSavedSearchRuleEnabled(String id, bool enabled) async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(savedSearchRulesError: '应用尚未成功初始化，无法切换搜索规则。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        savedSearchRulesBusy: true,
+        clearSavedSearchRulesError: true,
+      ),
+    );
+    try {
+      final rules = await gateway.setSavedSearchRuleEnabled(id, enabled);
+      _applySavedSearchRules(rules, notice: enabled ? '搜索规则已启用' : '搜索规则已暂停');
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: '切换搜索规则失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> deleteSavedSearchRule(String id) async {
+    final gateway = _playlistSavedSearchGateway ??= _application == null
+        ? null
+        : RustPlaylistSavedSearchGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(savedSearchRulesError: '应用尚未成功初始化，无法删除搜索规则。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        savedSearchRulesBusy: true,
+        clearSavedSearchRulesError: true,
+      ),
+    );
+    try {
+      final rules = await gateway.deleteSavedSearchRule(id);
+      _applySavedSearchRules(rules, notice: '搜索规则已删除');
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: _playlistSavedSearchMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          savedSearchRulesBusy: false,
+          savedSearchRulesError: '删除搜索规则失败：$error',
+        ),
+      );
+    }
+  }
+
+  void _applySavedSearchRules(
+    List<SavedSearchRule> rules, {
+    required String notice,
+  }) {
+    _setState(
+      _state.copyWith(
+        savedSearchRules: List.unmodifiable(rules),
+        savedSearchRulesBusy: false,
+        notice: notice,
+        clearSavedSearchRulesError: true,
+        clearAutomaticPreview: true,
+        clearAutomaticPreviewError: true,
+      ),
+    );
   }
 
   @override
@@ -1092,6 +1372,12 @@ class RustAppController extends AppController {
       automaticSources: snapshot.automaticSources
           .map(_mapAutomaticSourceConfig)
           .toList(growable: false),
+      playlistSources: snapshot.playlistSources
+          .map(_mapPlaylistSourceConfig)
+          .toList(growable: false),
+      savedSearchRules: snapshot.savedSearchRules
+          .map(_mapSavedSearchRule)
+          .toList(growable: false),
       accountStatus: _accountStatus(snapshot.account.status),
       accountUserName: snapshot.account.userName,
       clearAccountUserName: snapshot.account.userName == null,
@@ -1172,6 +1458,22 @@ class RustAppController extends AppController {
       'login_required' => '个性化推荐需要重新登录 ASMR.one。',
       'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
       'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的来源数据。',
+      _ => error.message,
+    };
+  }
+
+  String _playlistSavedSearchMessageFor(bridge.AppError error) {
+    return switch (error.code) {
+      'login_required' => 'ASMR.one 登录已失效，请重新登录后加载账户来源。',
+      'playlist_access_denied' => '当前账号无权访问该播放列表/收藏夹。',
+      'playlist_not_found' => '播放列表不存在或当前账号不可见，请刷新后重试。',
+      'source_query_invalid' => '来源请求无效，请检查播放列表和搜索规则。',
+      'invalid_playlist_source' => '播放列表配置无效，请选择实际 UUID 列表并检查最大页数。',
+      'invalid_saved_search_rule' => '搜索规则无效，请检查关键词、页码、Top N 与日期。',
+      'saved_search_rule_not_found' => '该搜索规则已不存在，请刷新后重试。',
+      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
+      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的来源数据。',
+      'database_unavailable' => '无法读写本地自动来源数据库。',
       _ => error.message,
     };
   }
@@ -1354,6 +1656,76 @@ bridge.WorkDetail _bridgeWork(WorkDetailView work) {
   );
 }
 
+class RustPlaylistSavedSearchGateway implements PlaylistSavedSearchGateway {
+  RustPlaylistSavedSearchGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<List<PlaylistOption>> playlists() async {
+    final options = await _application.listPlaylists();
+    return options
+        .map(
+          (option) => PlaylistOption(
+            playlistId: option.playlistId,
+            name: option.name,
+            isSystem: option.isSystem,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<List<PlaylistSourceConfig>> savePlaylistSources(
+    List<PlaylistSourceConfig> sources,
+  ) async {
+    final saved = await _application.savePlaylistSources(
+      sources: sources.map(_bridgePlaylistSourceConfig).toList(growable: false),
+    );
+    return saved.map(_mapPlaylistSourceConfig).toList(growable: false);
+  }
+
+  @override
+  Future<List<SavedSearchRule>> createSavedSearchRule(
+    SavedSearchRuleInput input,
+  ) async {
+    final rules = await _application.createSavedSearchRule(
+      input: _bridgeSavedSearchRuleInput(input),
+    );
+    return rules.map(_mapSavedSearchRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<SavedSearchRule>> updateSavedSearchRule(
+    String id,
+    SavedSearchRuleInput input,
+  ) async {
+    final rules = await _application.updateSavedSearchRule(
+      id: int.parse(id),
+      input: _bridgeSavedSearchRuleInput(input),
+    );
+    return rules.map(_mapSavedSearchRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<SavedSearchRule>> setSavedSearchRuleEnabled(
+    String id,
+    bool enabled,
+  ) async {
+    final rules = await _application.setSavedSearchRuleEnabled(
+      id: int.parse(id),
+      enabled: enabled,
+    );
+    return rules.map(_mapSavedSearchRule).toList(growable: false);
+  }
+
+  @override
+  Future<List<SavedSearchRule>> deleteSavedSearchRule(String id) async {
+    final rules = await _application.deleteSavedSearchRule(id: int.parse(id));
+    return rules.map(_mapSavedSearchRule).toList(growable: false);
+  }
+}
+
 class RustAutomaticSourceGateway implements AutomaticSourceGateway {
   RustAutomaticSourceGateway(this._application);
 
@@ -1375,6 +1747,8 @@ class RustAutomaticSourceGateway implements AutomaticSourceGateway {
           .map(
             (candidate) => AutomaticCandidate(
               source: _automaticSourceKind(candidate.source),
+              sourceKey: candidate.sourceKey,
+              sourceLabel: candidate.sourceLabel,
               sourceRank: candidate.sourceRank,
               workId: candidate.workId,
               title: candidate.title,
@@ -1429,6 +1803,8 @@ class RustAutomaticSourceGateway implements AutomaticSourceGateway {
           .map(
             (source) => AutomaticSourceResult(
               kind: _automaticSourceKind(source.kind),
+              sourceKey: source.sourceKey,
+              sourceLabel: source.sourceLabel,
               state: _automaticSourcePreviewState(source.state),
               message: source.message,
               candidateCount: source.candidateCount,
@@ -1585,10 +1961,109 @@ bridge.AutomaticSourceConfigView _bridgeAutomaticSourceConfig(
   );
 }
 
+AutomaticSourceFilterConfig _mapAutomaticSourceFilter(
+  bridge.AutomaticSourceFilterView filter,
+) {
+  return AutomaticSourceFilterConfig(
+    subtitleOnly: filter.subtitleOnly,
+    ageCategories: filter.ageCategories,
+    releaseFrom: filter.releaseFrom,
+    releaseTo: filter.releaseTo,
+    circles: filter.circles,
+    voiceActors: filter.voiceActors,
+    tags: filter.tags,
+    minRating: filter.minRating,
+    minSales: _nullableInt(filter.minSales),
+    exclusionRules: filter.exclusionRules
+        .map(
+          (rule) => ExclusionRuleInputView(
+            kind: _exclusionRuleKind(rule.kind),
+            value: rule.value,
+          ),
+        )
+        .toList(growable: false),
+  );
+}
+
+bridge.AutomaticSourceFilterView _bridgeAutomaticSourceFilter(
+  AutomaticSourceFilterConfig filter,
+) {
+  return bridge.AutomaticSourceFilterView(
+    subtitleOnly: filter.subtitleOnly,
+    ageCategories: filter.ageCategories,
+    releaseFrom: filter.releaseFrom,
+    releaseTo: filter.releaseTo,
+    circles: filter.circles,
+    voiceActors: filter.voiceActors,
+    tags: filter.tags,
+    minRating: filter.minRating,
+    minSales: filter.minSales,
+    exclusionRules: filter.exclusionRules
+        .map(
+          (rule) => bridge.ExclusionRuleInput(
+            kind: _bridgeExclusionRuleKind(rule.kind),
+            value: rule.value,
+          ),
+        )
+        .toList(growable: false),
+  );
+}
+
+PlaylistSourceConfig _mapPlaylistSourceConfig(
+  bridge.PlaylistSourceConfigView source,
+) {
+  return PlaylistSourceConfig(
+    playlistId: source.playlistId,
+    nameSnapshot: source.nameSnapshot,
+    maxPages: source.maxPages,
+    filters: _mapAutomaticSourceFilter(source.filters),
+  );
+}
+
+bridge.PlaylistSourceConfigView _bridgePlaylistSourceConfig(
+  PlaylistSourceConfig source,
+) {
+  return bridge.PlaylistSourceConfigView(
+    playlistId: source.playlistId,
+    nameSnapshot: source.nameSnapshot,
+    maxPages: source.maxPages,
+    filters: _bridgeAutomaticSourceFilter(source.filters),
+  );
+}
+
+SavedSearchRule _mapSavedSearchRule(bridge.SavedSearchRuleView rule) {
+  return SavedSearchRule(
+    id: rule.id.toString(),
+    name: rule.name,
+    enabled: rule.enabled,
+    keywords: rule.keywords,
+    topN: rule.topN,
+    pageStart: rule.pageStart,
+    pageEnd: rule.pageEnd,
+    filters: _mapAutomaticSourceFilter(rule.filters),
+  );
+}
+
+bridge.SavedSearchRuleInputView _bridgeSavedSearchRuleInput(
+  SavedSearchRuleInput input,
+) {
+  return bridge.SavedSearchRuleInputView(
+    name: input.name,
+    enabled: input.enabled,
+    keywords: input.keywords,
+    topN: input.topN,
+    pageStart: input.pageStart,
+    pageEnd: input.pageEnd,
+    filters: _bridgeAutomaticSourceFilter(input.filters),
+  );
+}
+
 AutomaticSourceKind _automaticSourceKind(bridge.AutomaticSourceKind kind) {
   return switch (kind) {
     bridge.AutomaticSourceKind.popular => AutomaticSourceKind.popular,
     bridge.AutomaticSourceKind.recommended => AutomaticSourceKind.recommended,
+    bridge.AutomaticSourceKind.playlist => AutomaticSourceKind.playlist,
+    bridge.AutomaticSourceKind.savedSearch => AutomaticSourceKind.savedSearch,
   };
 }
 
@@ -1598,6 +2073,8 @@ bridge.AutomaticSourceKind _bridgeAutomaticSourceKind(
   return switch (kind) {
     AutomaticSourceKind.popular => bridge.AutomaticSourceKind.popular,
     AutomaticSourceKind.recommended => bridge.AutomaticSourceKind.recommended,
+    AutomaticSourceKind.playlist => bridge.AutomaticSourceKind.playlist,
+    AutomaticSourceKind.savedSearch => bridge.AutomaticSourceKind.savedSearch,
   };
 }
 
