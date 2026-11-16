@@ -573,23 +573,15 @@ impl DownloadManager {
 
     pub(crate) fn cleanup_staging(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
         let task = self.require_task(task_id)?;
-        let is_running = self
-            .state
-            .active_tasks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(task_id);
-        if is_running
-            || matches!(
-                task.state,
-                DownloadTaskState::Queued
-                    | DownloadTaskState::Preparing
-                    | DownloadTaskState::Downloading
-                    | DownloadTaskState::Finalizing
-                    | DownloadTaskState::Cancelling
-                    | DownloadTaskState::Completed
-            )
-        {
+        if matches!(
+            task.state,
+            DownloadTaskState::Queued
+                | DownloadTaskState::Preparing
+                | DownloadTaskState::Downloading
+                | DownloadTaskState::Finalizing
+                | DownloadTaskState::Cancelling
+                | DownloadTaskState::Completed
+        ) {
             return Err(AppError::new(
                 "download_not_cleanable",
                 "Only paused, failed, or cancelled staging can be cleaned.",
@@ -856,7 +848,6 @@ impl DownloadManagerState {
         control: &Arc<DownloadControl>,
         outcome: Result<(), DownloadRunError>,
     ) {
-        self.clear_active(task_id);
         let mut controls = self
             .controls
             .lock()
@@ -921,8 +912,10 @@ impl DownloadManagerState {
                 }),
         };
         if task.is_none() {
+            self.clear_active(task_id);
             return;
         }
+        self.clear_active(task_id);
         let _ = self.schedule_queued();
     }
 
