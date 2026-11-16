@@ -60,6 +60,13 @@ impl AccountView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadSelectionPlan {
+    pub selected_paths: Vec<String>,
+    pub selected_count: i32,
+    pub selected_size_bytes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadSettingsView {
     pub max_concurrent_works: i32,
     pub files_per_work: i32,
@@ -251,6 +258,30 @@ impl ApplicationApi {
         sink: StreamSink<DownloadTaskView>,
     ) -> Result<(), AppError> {
         self.inner.subscribe_download_tasks(sink)
+    }
+
+    pub fn plan_manual_download(
+        &self,
+        work: WorkDetail,
+        selected_paths: Vec<String>,
+    ) -> Result<DownloadSelectionPlan, AppError> {
+        crate::download::plan_download_selection(&work, &selected_paths)
+    }
+
+    pub fn plan_audio_priority_download(
+        &self,
+        work: WorkDetail,
+    ) -> Result<DownloadSelectionPlan, AppError> {
+        crate::download::plan_audio_priority_selection(&work)
+    }
+
+    pub fn start_selected_manual_download(
+        &self,
+        work: WorkDetail,
+        selected_paths: Vec<String>,
+    ) -> Result<DownloadTaskView, AppError> {
+        self.inner
+            .start_selected_manual_download(work, selected_paths)
     }
 
     pub fn start_manual_download(&self, work: WorkDetail) -> Result<DownloadTaskView, AppError> {

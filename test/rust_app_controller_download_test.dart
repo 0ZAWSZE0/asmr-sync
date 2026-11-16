@@ -11,6 +11,13 @@ class FakeDownloadGateway implements DownloadGateway {
       StreamController<DownloadTaskView>.broadcast();
 
   WorkDetailView? startedWork;
+  Set<String>? startedPaths;
+  WorkDetailView? audioPriorityWork;
+  DownloadSelectionPlanView audioPriorityPlan = const DownloadSelectionPlanView(
+    selectedPaths: ['disc/one.mp3'],
+    selectedCount: 1,
+    selectedSizeBytes: 11,
+  );
   String? pausedTaskId;
   String? resumedTaskId;
   String? restartedTaskId;
@@ -25,8 +32,20 @@ class FakeDownloadGateway implements DownloadGateway {
   Future<List<DownloadTaskView>> tasks() async => const [];
 
   @override
-  Future<DownloadTaskView> start(WorkDetailView work) async {
+  Future<DownloadSelectionPlanView> planAudioPriority(
+    WorkDetailView work,
+  ) async {
+    audioPriorityWork = work;
+    return audioPriorityPlan;
+  }
+
+  @override
+  Future<DownloadTaskView> start(
+    WorkDetailView work,
+    Set<String> selectedPaths,
+  ) async {
     startedWork = work;
+    startedPaths = {...selectedPaths};
     final error = startError;
     if (error != null) {
       throw error;
@@ -178,6 +197,155 @@ DownloadTaskView task({
 }
 
 void main() {
+  test('controller defaults manual selection to all files and updates size immediately', () {
+    final controller = RustAppController(
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    expect(controller.state.selectionReady, isTrue);
+    expect(
+      controller.state.selectedPaths,
+      containsAll(<String>{'disc/one.mp3', 'notes.txt'}),
+    );
+    expect(controller.state.selectedFileCount, 2);
+    expect(controller.state.selectedSizeBytes, 16);
+
+    controller.setFileSelected('disc/one.mp3', selected: false);
+
+    expect(controller.state.selectedPaths, {'notes.txt'});
+    expect(controller.state.selectedFileCount, 1);
+    expect(controller.state.selectedSizeBytes, 5);
+  });
+
+  test(
+    'controller starts a download with only the current selection',
+    () async {
+      final gateway = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      controller.setFileSelected('disc/one.mp3', selected: false);
+      await controller.startSelectedWorkDownload();
+
+      expect(gateway.startedWork?.workId, 'RJ01700554');
+      expect(gateway.startedPaths, {'notes.txt'});
+      expect(controller.state.downloadTask?.state, DownloadTaskState.queued);
+    },
+  );
+
+  test(
+    'controller rejects an empty manual selection before calling Rust',
+    () async {
+      final gateway = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      controller.setFileSelected('disc/one.mp3', selected: false);
+      controller.setFileSelected('notes.txt', selected: false);
+      await controller.startSelectedWorkDownload();
+
+      expect(gateway.startedWork, isNull);
+      expect(controller.state.downloadError, '请至少选择一个文件后再下载。');
+    },
+  );
+
+  test(
+    'controller applies audio priority through the planning gateway',
+    () async {
+      final gateway = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      await controller.useAudioPrioritySelection();
+
+      expect(gateway.audioPriorityWork?.workId, 'RJ01700554');
+      expect(controller.state.selectedPaths, {'disc/one.mp3'});
+      expect(controller.state.selectedFileCount, 1);
+      expect(controller.state.selectedSizeBytes, 11);
+      expect(controller.state.selectionBusy, isFalse);
+    },
+  );
+
+  test('controller batches selection by extension across folders', () {
+    final controller = RustAppController(
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    controller.setExtensionSelected('.MP3', selected: false);
+
+    expect(controller.state.selectedPaths, {'notes.txt'});
+    expect(controller.state.selectedFileCount, 1);
+    expect(controller.state.selectedSizeBytes, 5);
+
+    controller.setExtensionSelected('mp3', selected: true);
+
+    expect(
+      controller.state.selectedPaths,
+      containsAll(<String>{'disc/one.mp3', 'notes.txt'}),
+    );
+    expect(controller.state.selectedFileCount, 2);
+  });
+
+  test('controller folder selection cascades to every descendant file', () {
+    final controller = RustAppController(
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    controller.setDirectorySelected('disc', selected: false);
+
+    expect(controller.state.selectedPaths, {'notes.txt'});
+    expect(controller.state.selectedFileCount, 1);
+    expect(controller.state.selectedSizeBytes, 5);
+
+    controller.setDirectorySelected('disc', selected: true);
+
+    expect(
+      controller.state.selectedPaths,
+      containsAll(<String>{'disc/one.mp3', 'notes.txt'}),
+    );
+    expect(controller.state.selectedFileCount, 2);
+    expect(controller.state.selectedSizeBytes, 16);
+  });
+
   test(
     'controller starts the selected Work and follows download progress',
     () async {

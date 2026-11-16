@@ -1006,6 +1006,200 @@ fn normalize_work_id(work_id: &str) -> Result<String, AppError> {
     Ok(format!("{prefix}{digits}"))
 }
 
+pub(crate) fn work_detail_for_selection(
+    work: &WorkDetail,
+    selected_paths: &[String],
+) -> Result<WorkDetail, AppError> {
+    let selected_keys: HashSet<_> = selected_paths
+        .iter()
+        .map(|path| {
+            normalize_remote_path(path)
+                .map(|normalized| display_relative_path(&normalized).to_lowercase())
+        })
+        .collect::<Result<_, _>>()?;
+    if selected_keys.is_empty() {
+        return Err(AppError::new(
+            "empty_download_selection",
+            "Select at least one file to download.",
+        ));
+    }
+
+    let mut selected_directory_keys = HashSet::new();
+    for key in &selected_keys {
+        let mut parts = key.split('/').collect::<Vec<_>>();
+        parts.pop();
+        let mut prefix = String::new();
+        for part in parts {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            selected_directory_keys.insert(prefix.clone());
+        }
+    }
+
+    let mut tree = Vec::new();
+    let mut file_count = 0_i32;
+    let mut total_size_bytes = 0_i64;
+    for entry in &work.tree {
+        let normalized = normalize_remote_path(&entry.path)?;
+        let key = display_relative_path(&normalized).to_lowercase();
+        let include = if entry.is_directory {
+            selected_directory_keys.contains(&key)
+        } else {
+            selected_keys.contains(&key)
+        };
+        if !include {
+            continue;
+        }
+        if !entry.is_directory {
+            file_count = file_count.checked_add(1).ok_or_else(|| {
+                AppError::new("invalid_remote_tree", "The Remote File Tree is too large.")
+            })?;
+            total_size_bytes = total_size_bytes
+                .checked_add(entry.size_bytes)
+                .ok_or_else(|| {
+                    AppError::new(
+                        "invalid_remote_tree",
+                        "The Remote File Tree size exceeds the supported range.",
+                    )
+                })?;
+        }
+        tree.push(entry.clone());
+    }
+
+    if file_count == 0 {
+        return Err(AppError::new(
+            "empty_download_selection",
+            "Select at least one file to download.",
+        ));
+    }
+
+    Ok(WorkDetail {
+        work_id: work.work_id.clone(),
+        title: work.title.clone(),
+        circle: work.circle.clone(),
+        cover_url: work.cover_url.clone(),
+        has_subtitle: work.has_subtitle,
+        file_count,
+        total_size_bytes,
+        tree,
+    })
+}
+
+pub(crate) fn plan_download_selection(
+    work: &WorkDetail,
+    selected_paths: &[String],
+) -> Result<crate::api::DownloadSelectionPlan, AppError> {
+    let files = validate_remote_tree(&work.tree)?;
+    let available_keys: HashSet<_> = files
+        .iter()
+        .map(|file| file.display_path.to_lowercase())
+        .collect();
+    let mut selected_keys = HashSet::new();
+    for raw_path in selected_paths {
+        let normalized = normalize_remote_path(raw_path)?;
+        let canonical = display_relative_path(&normalized);
+        let key = canonical.to_lowercase();
+        if !available_keys.contains(&key) {
+            return Err(AppError::new(
+                "invalid_download_selection",
+                format!("{canonical:?} is not a file in this Work's Remote File Tree."),
+            ));
+        }
+        selected_keys.insert(key);
+    }
+
+    let mut planned_paths = Vec::new();
+    let mut selected_size_bytes = 0_i64;
+    for file in &files {
+        let key = file.display_path.to_lowercase();
+        if !selected_keys.contains(&key) {
+            continue;
+        }
+        planned_paths.push(file.display_path.clone());
+        selected_size_bytes = selected_size_bytes
+            .checked_add(i64::try_from(file.size_bytes).map_err(|_| {
+                AppError::new(
+                    "invalid_remote_tree",
+                    "The Remote File Tree size exceeds the supported range.",
+                )
+            })?)
+            .ok_or_else(|| {
+                AppError::new(
+                    "invalid_remote_tree",
+                    "The Remote File Tree size exceeds the supported range.",
+                )
+            })?;
+    }
+
+    if planned_paths.is_empty() {
+        return Err(AppError::new(
+            "empty_download_selection",
+            "Select at least one file to download.",
+        ));
+    }
+
+    let selected_count = i32::try_from(planned_paths.len())
+        .map_err(|_| AppError::new("invalid_remote_tree", "The Remote File Tree is too large."))?;
+    Ok(crate::api::DownloadSelectionPlan {
+        selected_paths: planned_paths,
+        selected_count,
+        selected_size_bytes,
+    })
+}
+
+pub(crate) fn plan_audio_priority_selection(
+    work: &WorkDetail,
+) -> Result<crate::api::DownloadSelectionPlan, AppError> {
+    const AUDIO_FORMATS: [&str; 3] = ["mp3", "wav", "flac"];
+
+    let files = validate_remote_tree(&work.tree)?;
+    let selected_format = AUDIO_FORMATS
+        .into_iter()
+        .find(|format| {
+            files.iter().any(|file| {
+                Path::new(&file.display_path)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case(format))
+            })
+        })
+        .ok_or_else(|| {
+            AppError::new(
+                "no_audio_format_available",
+                "The Work contains no MP3, WAV, or FLAC audio files.",
+            )
+        })?;
+
+    let selected_paths = files
+        .iter()
+        .filter(|file| {
+            let extension = Path::new(&file.display_path).extension();
+            if extension.is_some_and(|extension| {
+                AUDIO_FORMATS
+                    .iter()
+                    .any(|format| extension.eq_ignore_ascii_case(format))
+            }) {
+                return extension
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case(selected_format));
+            }
+
+            let lower_name = file
+                .relative_path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            !AUDIO_FORMATS
+                .iter()
+                .filter(|format| !format.eq_ignore_ascii_case(selected_format))
+                .any(|format| lower_name.contains(&format!(".{format}.")))
+        })
+        .map(|file| file.display_path.clone())
+        .collect::<Vec<_>>();
+
+    plan_download_selection(work, &selected_paths)
+}
+
 fn validate_remote_tree(entries: &[RemoteFileEntry]) -> Result<Vec<DownloadFile>, AppError> {
     let mut files = Vec::new();
     let mut path_kinds: HashMap<String, ValidatedPathKindValue> = HashMap::new();

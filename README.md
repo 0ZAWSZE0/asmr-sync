@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements tickets 01 through 05:
+This branch implements tickets 01 through 06:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -19,7 +19,13 @@ This branch implements tickets 01 through 05:
 - manual Work lookup by RJ/VJ/BJ Work ID, ASMR.one Work URL, or title search
 - Work metadata, subtitle state, file count, total size, and complete Remote File
   Tree preview in Simplified Chinese
-- first manual whole-Work download from the discovered Remote File Tree
+- manual Download Selection from the complete Remote File Tree, defaulting to all files
+- extension-level batch selection, folder cascade, individual file selection, and
+  immediate selected file-count/byte previews
+- fixed Audio Format Priority (`mp3 > wav > flac`) with Variant-Associated File
+  cleanup and retention of independent non-audio assets
+- selected-subset manual downloads that expose a new Work Root only after every
+  selected file succeeds, without applying automatic subtitle/language filters
 - application-local staging with content-length and expected-size verification
 - same-volume finalize staging and atomic Work Root rename into the Library Root
 - typed download task states plus streamed overall/file progress, current file,
@@ -34,10 +40,10 @@ This branch implements tickets 01 through 05:
 - pre-start free-space checks for application staging and the finalize volume
 
 Passwords are only sent in the login request and are never written to SQLite,
-settings, logs, or the Credential Manager. Manual file selection, Overlay
-Download, automatic sources, scheduling, and exclusion rules remain outside
-this branch. New downloads never write manifests or downloader state inside a
-Work Root; task metadata lives in `data/` and resumable bytes live in `temp/`.
+settings, logs, or the Credential Manager. Overlay Download, automatic sources,
+scheduling, and exclusion rules remain outside this branch. New downloads never
+write manifests or downloader state inside a Work Root; task metadata lives in
+`data/` and resumable bytes live in `temp/`.
 
 ## Runtime layout
 

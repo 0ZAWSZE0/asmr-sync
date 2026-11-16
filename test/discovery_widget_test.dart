@@ -17,6 +17,13 @@ class FakeDiscoveryController extends AppController {
   bool downloadRestarted = false;
   bool downloadCancelled = false;
   bool stagingCleaned = false;
+  String? toggledFile;
+  bool? toggledFileValue;
+  String? toggledDirectory;
+  bool? toggledDirectoryValue;
+  String? toggledExtension;
+  bool? toggledExtensionValue;
+  bool audioPriorityRequested = false;
 
   @override
   AppState get state => _state;
@@ -81,6 +88,33 @@ class FakeDiscoveryController extends AppController {
   void closeWorkDetail() {
     detailClosed = true;
     _state = _state.copyWith(selectedWork: null);
+    notifyListeners();
+  }
+
+  @override
+  void setFileSelected(String path, {required bool selected}) {
+    toggledFile = path;
+    toggledFileValue = selected;
+    notifyListeners();
+  }
+
+  @override
+  void setDirectorySelected(String path, {required bool selected}) {
+    toggledDirectory = path;
+    toggledDirectoryValue = selected;
+    notifyListeners();
+  }
+
+  @override
+  void setExtensionSelected(String extension, {required bool selected}) {
+    toggledExtension = extension;
+    toggledExtensionValue = selected;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> useAudioPrioritySelection() async {
+    audioPriorityRequested = true;
     notifyListeners();
   }
 
@@ -246,6 +280,53 @@ void main() {
           .getTopLeft(find.byKey(const Key('remoteTreeRow-01_本編/01_耳舐め.mp3')))
           .dx;
       expect(nestedFileX, greaterThan(folderX));
+    },
+  );
+
+  testWidgets(
+    'manual picker shows selected totals and routes file, folder, extension, and audio actions',
+    (tester) async {
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          selectedPaths: {'01_本編/01_耳舐め.mp3', '特典.txt'},
+          selectionReady: true,
+          selectedFileCount: 2,
+          selectedSizeBytes: 175237780,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('selectionSummary'))).data,
+        contains('已选 2 / 3 个文件'),
+      );
+      expect(find.textContaining('167.1 MB'), findsWidgets);
+      expect(find.byKey(const Key('selectionFolder-01_本編')), findsOneWidget);
+      expect(
+        find.byKey(const Key('selectionFile-01_本編/01_耳舐め.mp3')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('selectionFile-01_本編/01_耳舐め.mp3')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('selectionFolder-01_本編')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('selectionExtension-mp3')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('audioPriorityButton')));
+      await tester.pump();
+
+      expect(controller.toggledFile, '01_本編/01_耳舐め.mp3');
+      expect(controller.toggledDirectory, '01_本編');
+      expect(controller.toggledExtension, 'mp3');
+      expect(controller.audioPriorityRequested, isTrue);
     },
   );
 

@@ -357,7 +357,11 @@ class _WorkDetailPanel extends StatelessWidget {
                           value: _formatBytes(work.totalSizeBytes),
                         ),
                         const SizedBox(height: 18),
-                        _DownloadPanel(controller: controller, state: state),
+                        _DownloadPanel(
+                          controller: controller,
+                          state: state,
+                          work: work,
+                        ),
                       ],
                     ),
                   ),
@@ -371,20 +375,87 @@ class _WorkDetailPanel extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Icon(
-                                Icons.account_tree_outlined,
-                                color: theme.colorScheme.primary,
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.account_tree_outlined,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '远程文件树',
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    '已选 ${state.selectedFileCount} / '
+                                    '${work.fileCount} 个文件',
+                                    key: const Key('selectionSummary'),
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
-                              Text('远程文件树', style: theme.textTheme.titleMedium),
-                              const Spacer(),
-                              Text(
-                                '${work.fileCount} 个文件 · '
-                                '${_formatBytes(work.totalSizeBytes)}',
-                                style: theme.textTheme.bodySmall,
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    '按扩展名',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                  for (final extension
+                                      in _availableFileExtensions(work))
+                                    FilterChip(
+                                      key: Key('selectionExtension-$extension'),
+                                      label: Text('.$extension'),
+                                      selected: _extensionFullySelected(
+                                        state,
+                                        work,
+                                        extension,
+                                      ),
+                                      onSelected: _selectionLocked(state)
+                                          ? null
+                                          : (selected) =>
+                                                controller.setExtensionSelected(
+                                                  extension,
+                                                  selected: selected,
+                                                ),
+                                    ),
+                                  OutlinedButton.icon(
+                                    key: const Key('audioPriorityButton'),
+                                    onPressed:
+                                        _selectionLocked(state) ||
+                                            state.selectionBusy
+                                        ? null
+                                        : controller.useAudioPrioritySelection,
+                                    icon: state.selectionBusy
+                                        ? const SizedBox.square(
+                                            dimension: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.audiotrack),
+                                    label: const Text('按音频优先级选择'),
+                                  ),
+                                ],
                               ),
+                              if (state.selectionError != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  state.selectionError!,
+                                  key: const Key('selectionError'),
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -395,7 +466,13 @@ class _WorkDetailPanel extends StatelessWidget {
                             itemCount: work.tree.length,
                             itemBuilder: (context, index) {
                               final entry = work.tree[index];
-                              return _RemoteTreeRow(entry: entry);
+                              return _RemoteTreeRow(
+                                controller: controller,
+                                state: state,
+                                work: work,
+                                entry: entry,
+                                locked: _selectionLocked(state),
+                              );
                             },
                           ),
                         ),
@@ -413,17 +490,27 @@ class _WorkDetailPanel extends StatelessWidget {
 }
 
 class _DownloadPanel extends StatelessWidget {
-  const _DownloadPanel({required this.controller, required this.state});
+  const _DownloadPanel({
+    required this.controller,
+    required this.state,
+    required this.work,
+  });
 
   final AppController controller;
   final AppState state;
+  final WorkDetailView work;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final task = state.downloadTask;
     final active = task?.isActive ?? false;
-    final disabled = state.downloadStarting || active;
+    final emptySelection = state.selectionReady && state.selectedFileCount == 0;
+    final disabled =
+        state.downloadStarting ||
+        active ||
+        state.selectionBusy ||
+        emptySelection;
     final statusColor = switch (task?.state) {
       DownloadTaskState.completed => theme.colorScheme.primary,
       DownloadTaskState.paused => theme.colorScheme.tertiary,
@@ -448,7 +535,19 @@ class _DownloadPanel extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '下载完整远程文件树。全部文件成功后会原子提交为 Work Root。',
+              '只下载当前选中的文件。全部选中文件成功后会原子提交为 Work Root。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '已选 ${state.selectedFileCount} / ${work.fileCount} 个文件',
+              key: const Key('downloadSelectionCount'),
+              style: theme.textTheme.labelLarge,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '选中大小 ${_formatBytes(state.selectedSizeBytes)}',
+              key: const Key('downloadSelectionSize'),
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 14),
@@ -461,7 +560,7 @@ class _DownloadPanel extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.download),
-              label: Text(active ? '正在下载' : '下载整个作品'),
+              label: Text(active ? '正在下载' : '下载选中文件'),
             ),
             if (task != null) ...[
               const SizedBox(height: 16),
@@ -524,7 +623,7 @@ class _DownloadPanel extends StatelessWidget {
               if (task.state == DownloadTaskState.completed) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '下载完成，完整 Work Root 已提交到媒体库。',
+                  '下载完成，Work Root 已提交到媒体库。',
                   key: const Key('downloadCompleted'),
                   style: TextStyle(color: theme.colorScheme.primary),
                 ),
@@ -647,13 +746,37 @@ class _DownloadPanel extends StatelessWidget {
 }
 
 class _RemoteTreeRow extends StatelessWidget {
-  const _RemoteTreeRow({required this.entry});
+  const _RemoteTreeRow({
+    required this.controller,
+    required this.state,
+    required this.work,
+    required this.entry,
+    required this.locked,
+  });
 
+  final AppController controller;
+  final AppState state;
+  final WorkDetailView work;
   final RemoteFileView entry;
+  final bool locked;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final selectedPaths = state.selectedPaths;
+    final descendantFiles = entry.isDirectory
+        ? _descendantFilePaths(work, entry.path)
+        : const <String>[];
+    final selectedDescendants = descendantFiles
+        .where((path) => _isPathSelected(selectedPaths, path))
+        .length;
+    final bool? selectionValue = entry.isDirectory
+        ? selectedDescendants == 0
+              ? false
+              : selectedDescendants == descendantFiles.length
+              ? true
+              : null
+        : _isPathSelected(selectedPaths, entry.path);
     return Padding(
       padding: EdgeInsets.only(
         left: 14 + (entry.depth.clamp(0, 24) * 20),
@@ -669,6 +792,30 @@ class _RemoteTreeRow extends StatelessWidget {
         ),
         child: Row(
           children: [
+            Checkbox(
+              key: Key(
+                entry.isDirectory
+                    ? 'selectionFolder-${entry.path}'
+                    : 'selectionFile-${entry.path}',
+              ),
+              value: selectionValue,
+              tristate: entry.isDirectory,
+              onChanged: locked
+                  ? null
+                  : (value) {
+                      if (entry.isDirectory) {
+                        controller.setDirectorySelected(
+                          entry.path,
+                          selected: value ?? true,
+                        );
+                      } else {
+                        controller.setFileSelected(
+                          entry.path,
+                          selected: value ?? false,
+                        );
+                      }
+                    },
+            ),
             Icon(
               entry.isDirectory
                   ? Icons.folder_outlined
@@ -784,6 +931,71 @@ class _CoverImage extends StatelessWidget {
       ),
     );
   }
+}
+
+bool _selectionLocked(AppState state) {
+  return state.downloadStarting ||
+      state.selectionBusy ||
+      (state.downloadTask?.isActive ?? false);
+}
+
+List<String> _availableFileExtensions(WorkDetailView work) {
+  final extensions = <String>{};
+  for (final entry in work.tree) {
+    if (entry.isDirectory) {
+      continue;
+    }
+    final extension = _fileExtension(entry.name);
+    if (extension != null) {
+      extensions.add(extension);
+    }
+  }
+  final ordered = extensions.toList(growable: false)..sort();
+  return ordered;
+}
+
+bool _extensionFullySelected(
+  AppState state,
+  WorkDetailView work,
+  String extension,
+) {
+  final matching = work.tree
+      .where(
+        (entry) =>
+            !entry.isDirectory && _fileExtension(entry.name) == extension,
+      )
+      .map((entry) => entry.path)
+      .toList(growable: false);
+  return matching.isNotEmpty &&
+      matching.every((path) => _isPathSelected(state.selectedPaths, path));
+}
+
+String? _fileExtension(String name) {
+  final separator = name.lastIndexOf('.');
+  if (separator <= 0 || separator == name.length - 1) {
+    return null;
+  }
+  return name.substring(separator + 1).toLowerCase();
+}
+
+bool _isPathSelected(Set<String> selectedPaths, String path) {
+  final key = _pathKey(path);
+  return selectedPaths.any((selectedPath) => _pathKey(selectedPath) == key);
+}
+
+String _pathKey(String path) {
+  return path.replaceAll('\\', '/').toLowerCase();
+}
+
+List<String> _descendantFilePaths(WorkDetailView work, String directoryPath) {
+  final prefix = '${_pathKey(directoryPath)}/';
+  return work.tree
+      .where(
+        (entry) =>
+            !entry.isDirectory && _pathKey(entry.path).startsWith(prefix),
+      )
+      .map((entry) => entry.path)
+      .toList(growable: false);
 }
 
 String _formatBytes(int bytes) {

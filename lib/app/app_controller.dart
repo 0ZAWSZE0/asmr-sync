@@ -61,6 +61,19 @@ class WorkDetailView {
   final List<RemoteFileView> tree;
 }
 
+@immutable
+class DownloadSelectionPlanView {
+  const DownloadSelectionPlanView({
+    required this.selectedPaths,
+    required this.selectedCount,
+    required this.selectedSizeBytes,
+  });
+
+  final List<String> selectedPaths;
+  final int selectedCount;
+  final int selectedSizeBytes;
+}
+
 enum DownloadTaskState {
   queued,
   preparing,
@@ -165,6 +178,12 @@ class AppState {
     this.discoverySearchPerformed = false,
     this.searchResults = const [],
     this.selectedWork,
+    this.selectedPaths = const <String>{},
+    this.selectionReady = false,
+    this.selectionBusy = false,
+    this.selectionError,
+    this.selectedFileCount = 0,
+    this.selectedSizeBytes = 0,
     this.downloadStarting = false,
     this.downloadTask,
     this.downloadError,
@@ -194,6 +213,12 @@ class AppState {
   final bool discoverySearchPerformed;
   final List<WorkSummaryView> searchResults;
   final WorkDetailView? selectedWork;
+  final Set<String> selectedPaths;
+  final bool selectionReady;
+  final bool selectionBusy;
+  final String? selectionError;
+  final int selectedFileCount;
+  final int selectedSizeBytes;
   final bool downloadStarting;
   final DownloadTaskView? downloadTask;
   final String? downloadError;
@@ -223,6 +248,12 @@ class AppState {
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
     WorkDetailView? selectedWork,
+    Set<String>? selectedPaths,
+    bool? selectionReady,
+    bool? selectionBusy,
+    String? selectionError,
+    int? selectedFileCount,
+    int? selectedSizeBytes,
     bool? downloadStarting,
     DownloadTaskView? downloadTask,
     String? downloadError,
@@ -231,6 +262,8 @@ class AppState {
     bool clearMessages = false,
     bool clearDiscoveryError = false,
     bool clearSelectedWork = false,
+    bool clearSelection = false,
+    bool clearSelectionError = false,
     bool clearDownloadTask = false,
     bool clearDownloadError = false,
   }) {
@@ -269,6 +302,24 @@ class AppState {
       selectedWork: clearSelectedWork
           ? null
           : selectedWork ?? this.selectedWork,
+      selectedPaths: clearSelection || clearSelectedWork
+          ? const <String>{}
+          : selectedPaths ?? this.selectedPaths,
+      selectionReady: clearSelection || clearSelectedWork
+          ? false
+          : selectionReady ?? this.selectionReady,
+      selectionBusy: clearSelectedWork
+          ? false
+          : selectionBusy ?? this.selectionBusy,
+      selectionError: clearSelectionError || clearSelectedWork
+          ? null
+          : selectionError ?? this.selectionError,
+      selectedFileCount: clearSelection || clearSelectedWork
+          ? 0
+          : selectedFileCount ?? this.selectedFileCount,
+      selectedSizeBytes: clearSelection || clearSelectedWork
+          ? 0
+          : selectedSizeBytes ?? this.selectedSizeBytes,
       downloadStarting: downloadStarting ?? this.downloadStarting,
       downloadTask: clearDownloadTask
           ? null
@@ -312,6 +363,14 @@ abstract class AppController extends ChangeNotifier {
   Future<void> openWorkResult(String workId);
 
   void closeWorkDetail();
+
+  void setFileSelected(String path, {required bool selected}) {}
+
+  void setDirectorySelected(String path, {required bool selected}) {}
+
+  void setExtensionSelected(String extension, {required bool selected}) {}
+
+  Future<void> useAudioPrioritySelection() async {}
 
   Future<void> startSelectedWorkDownload();
 
