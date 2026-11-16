@@ -10,9 +10,19 @@ import 'app_controller.dart';
 abstract interface class DownloadGateway {
   Future<Stream<DownloadTaskView>> events();
 
+  Future<List<DownloadTaskView>> tasks();
+
   Future<DownloadTaskView> start(WorkDetailView work);
 
+  Future<DownloadTaskView> pause(String taskId);
+
+  Future<DownloadTaskView> resume(String taskId);
+
+  Future<DownloadTaskView> restart(String taskId);
+
   Future<DownloadTaskView> cancel(String taskId);
+
+  Future<DownloadTaskView> cleanupStaging(String taskId);
 }
 
 class RustAppController extends AppController {
@@ -45,12 +55,26 @@ class RustAppController extends AppController {
         programDirectory: programDirectory,
       );
       final snapshot = await application.snapshot();
+      final tasks = await application.downloadTasks();
       _application = application;
       _downloadGateway ??= RustDownloadGateway(application);
+      bridge.DownloadTaskView? restoredTask;
+      for (final task in tasks) {
+        if (task.state != bridge.DownloadTaskState.completed) {
+          restoredTask = task;
+        }
+      }
+      restoredTask ??= tasks.isEmpty ? null : tasks.last;
       _setState(
-        _applySnapshot(
-          snapshot,
-        ).copyWith(busy: false, clearMessages: true, clearDiscoveryError: true),
+        _applySnapshot(snapshot).copyWith(
+          busy: false,
+          clearMessages: true,
+          clearDiscoveryError: true,
+          downloadTask: restoredTask == null
+              ? null
+              : _mapDownloadTask(restoredTask),
+          clearDownloadTask: restoredTask == null,
+        ),
       );
     } on bridge.AppError catch (error) {
       _setState(
@@ -74,6 +98,57 @@ class RustAppController extends AppController {
   @override
   void setFinalizeDirectoryDraft(String value) {
     _setState(_state.copyWith(finalizeDirectory: value, clearMessages: true));
+  }
+
+  @override
+  void setMaxConcurrentWorksDraft(String value) {
+    _setState(
+      _state.copyWith(
+        maxConcurrentWorks: int.tryParse(value) ?? _state.maxConcurrentWorks,
+        clearMessages: true,
+      ),
+    );
+  }
+
+  @override
+  void setFilesPerWorkDraft(String value) {
+    _setState(
+      _state.copyWith(
+        filesPerWork: int.tryParse(value) ?? _state.filesPerWork,
+        clearMessages: true,
+      ),
+    );
+  }
+
+  @override
+  void setTimeoutSecondsDraft(String value) {
+    _setState(
+      _state.copyWith(
+        timeoutSeconds: int.tryParse(value) ?? _state.timeoutSeconds,
+        clearMessages: true,
+      ),
+    );
+  }
+
+  @override
+  void setSpeedLimitBytesPerSecondDraft(String value) {
+    _setState(
+      _state.copyWith(
+        speedLimitBytesPerSecond:
+            int.tryParse(value) ?? _state.speedLimitBytesPerSecond,
+        clearMessages: true,
+      ),
+    );
+  }
+
+  @override
+  void setMaxRetriesDraft(String value) {
+    _setState(
+      _state.copyWith(
+        maxRetries: int.tryParse(value) ?? _state.maxRetries,
+        clearMessages: true,
+      ),
+    );
   }
 
   @override
@@ -142,9 +217,18 @@ class RustAppController extends AppController {
 
     _setState(_state.copyWith(busy: true, clearMessages: true));
     try {
-      final snapshot = await application.saveSettings(
+      await application.saveSettings(
         libraryRoot: _state.libraryRoot.trim(),
         finalizeDirectory: _state.finalizeDirectory.trim(),
+      );
+      final snapshot = await application.saveDownloadSettings(
+        settings: bridge.DownloadSettingsView(
+          maxConcurrentWorks: _state.maxConcurrentWorks,
+          filesPerWork: _state.filesPerWork,
+          timeoutSeconds: _state.timeoutSeconds,
+          speedLimitBytesPerSecond: _state.speedLimitBytesPerSecond,
+          maxRetries: _state.maxRetries,
+        ),
       );
       _setState(
         _applySnapshot(snapshot).copyWith(busy: false, notice: '设置已保存'),
@@ -277,6 +361,112 @@ class RustAppController extends AppController {
           downloadError: '启动下载失败：$error',
         ),
       );
+    }
+  }
+
+  @override
+  Future<void> pauseActiveDownload() async {
+    final task = _state.downloadTask;
+    if (task == null || !task.isActive) {
+      return;
+    }
+    final gateway = _downloadGateway;
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法暂停下载。'));
+      return;
+    }
+    try {
+      await _ensureDownloadEvents(gateway);
+      final updated = await gateway.pause(task.taskId);
+      _setState(
+        _state.copyWith(downloadTask: updated, clearDownloadError: true),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(downloadError: '暂停下载失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> resumeActiveDownload() async {
+    final task = _state.downloadTask;
+    if (task == null || task.state != DownloadTaskState.paused) {
+      return;
+    }
+    final gateway = _downloadGateway;
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法继续下载。'));
+      return;
+    }
+    try {
+      await _ensureDownloadEvents(gateway);
+      final updated = await gateway.resume(task.taskId);
+      _setState(
+        _state.copyWith(downloadTask: updated, clearDownloadError: true),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(downloadError: '继续下载失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> restartActiveDownload() async {
+    final task = _state.downloadTask;
+    if (task == null ||
+        !(task.state == DownloadTaskState.failed ||
+            task.state == DownloadTaskState.cancelled ||
+            task.state == DownloadTaskState.paused)) {
+      return;
+    }
+    final gateway = _downloadGateway;
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法重试下载。'));
+      return;
+    }
+    try {
+      await _ensureDownloadEvents(gateway);
+      final updated = await gateway.restart(task.taskId);
+      _setState(
+        _state.copyWith(downloadTask: updated, clearDownloadError: true),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(downloadError: '重试下载失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> cleanupActiveDownloadStaging() async {
+    final task = _state.downloadTask;
+    if (task == null ||
+        task.stagingPath == null ||
+        (task.state != DownloadTaskState.paused &&
+            task.state != DownloadTaskState.failed &&
+            task.state != DownloadTaskState.cancelled)) {
+      return;
+    }
+    final gateway = _downloadGateway;
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法清理暂存文件。'));
+      return;
+    }
+    try {
+      final updated = await gateway.cleanupStaging(task.taskId);
+      _setState(
+        _state.copyWith(
+          downloadTask: updated,
+          notice: '下载暂存文件已清理。',
+          clearDownloadError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(downloadError: '清理暂存文件失败：$error'));
     }
   }
 
@@ -435,6 +625,12 @@ class RustAppController extends AppController {
       dataDirectory: snapshot.dataDirectory,
       tempDirectory: snapshot.tempDirectory,
       databasePath: snapshot.databasePath,
+      maxConcurrentWorks: snapshot.settings.download.maxConcurrentWorks,
+      filesPerWork: snapshot.settings.download.filesPerWork,
+      timeoutSeconds: snapshot.settings.download.timeoutSeconds,
+      speedLimitBytesPerSecond:
+          snapshot.settings.download.speedLimitBytesPerSecond,
+      maxRetries: snapshot.settings.download.maxRetries,
       accountStatus: _accountStatus(snapshot.account.status),
       accountUserName: snapshot.account.userName,
       clearAccountUserName: snapshot.account.userName == null,
@@ -518,8 +714,14 @@ class RustAppController extends AppController {
       'invalid_remote_tree' => '作品文件树包含不安全、重复或 Windows 不兼容的路径，下载已拒绝。',
       'empty_download_selection' => '该作品没有可下载的文件。',
       'download_in_progress' => '已有下载任务正在运行，请等待其结束。',
-      'download_network_error' => '下载网络连接失败，请检查网络后重试。',
+      'download_network_error' || 'download_read_error' => '下载网络连接失败，请检查网络后重试。',
       'download_http_error' => 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
+      'download_range_error' => '服务器未能按断点位置继续传输，请重试或清理暂存后重新下载。',
+      'insufficient_disk_space' ||
+      'disk_space_unavailable' => '磁盘剩余空间不足，无法开始下载。请清理空间后重试。',
+      'download_stopping' => '下载正在停止，请稍后再继续。',
+      'download_not_cleanable' => '当前状态不能清理暂存文件。',
+      'staging_cleanup_failed' => '无法清理下载暂存文件，请检查目录权限。',
       'size_mismatch' => '下载文件大小与作品目录不一致，已停止且未提交作品。',
       'invalid_library_root' ||
       'invalid_finalize_directory' ||
@@ -558,7 +760,13 @@ class RustDownloadGateway implements DownloadGateway {
   @override
   Future<Stream<DownloadTaskView>> events() async {
     final events = await _application.subscribeDownloadTasks();
-    return events.map(_downloadView);
+    return events.map(_mapDownloadTask);
+  }
+
+  @override
+  Future<List<DownloadTaskView>> tasks() async {
+    final tasks = await _application.downloadTasks();
+    return tasks.map(_mapDownloadTask).toList(growable: false);
   }
 
   @override
@@ -566,13 +774,37 @@ class RustDownloadGateway implements DownloadGateway {
     final task = await _application.startManualDownload(
       work: _bridgeWork(work),
     );
-    return _downloadView(task);
+    return _mapDownloadTask(task);
+  }
+
+  @override
+  Future<DownloadTaskView> pause(String taskId) async {
+    final task = await _application.pauseDownload(taskId: taskId);
+    return _mapDownloadTask(task);
+  }
+
+  @override
+  Future<DownloadTaskView> resume(String taskId) async {
+    final task = await _application.resumeDownload(taskId: taskId);
+    return _mapDownloadTask(task);
+  }
+
+  @override
+  Future<DownloadTaskView> restart(String taskId) async {
+    final task = await _application.restartDownload(taskId: taskId);
+    return _mapDownloadTask(task);
   }
 
   @override
   Future<DownloadTaskView> cancel(String taskId) async {
     final task = await _application.cancelDownload(taskId: taskId);
-    return _downloadView(task);
+    return _mapDownloadTask(task);
+  }
+
+  @override
+  Future<DownloadTaskView> cleanupStaging(String taskId) async {
+    final task = await _application.cleanupDownloadStaging(taskId: taskId);
+    return _mapDownloadTask(task);
   }
 
   bridge.WorkDetail _bridgeWork(WorkDetailView work) {
@@ -598,33 +830,37 @@ class RustDownloadGateway implements DownloadGateway {
           .toList(growable: false),
     );
   }
+}
 
-  DownloadTaskView _downloadView(bridge.DownloadTaskView task) {
-    return DownloadTaskView(
-      taskId: task.taskId,
-      workId: task.workId,
-      state: switch (task.state) {
-        bridge.DownloadTaskState.queued => DownloadTaskState.queued,
-        bridge.DownloadTaskState.preparing => DownloadTaskState.preparing,
-        bridge.DownloadTaskState.downloading => DownloadTaskState.downloading,
-        bridge.DownloadTaskState.finalizing => DownloadTaskState.finalizing,
-        bridge.DownloadTaskState.completed => DownloadTaskState.completed,
-        bridge.DownloadTaskState.failed => DownloadTaskState.failed,
-        bridge.DownloadTaskState.cancelling => DownloadTaskState.cancelling,
-        bridge.DownloadTaskState.cancelled => DownloadTaskState.cancelled,
-      },
-      currentFilePath: task.currentFilePath,
-      completedFiles: task.completedFiles,
-      totalFiles: task.totalFiles,
-      transferredBytes: int.parse(task.transferredBytes.toString()),
-      totalBytes: int.parse(task.totalBytes.toString()),
-      currentFileBytes: int.parse(task.currentFileBytes.toString()),
-      currentFileSizeBytes: int.parse(task.currentFileSizeBytes.toString()),
-      stagingPath: task.stagingPath,
-      errorCode: task.errorCode,
-      errorMessage: task.errorMessage,
-    );
-  }
+DownloadTaskView _mapDownloadTask(bridge.DownloadTaskView task) {
+  return DownloadTaskView(
+    taskId: task.taskId,
+    workId: task.workId,
+    state: switch (task.state) {
+      bridge.DownloadTaskState.queued => DownloadTaskState.queued,
+      bridge.DownloadTaskState.preparing => DownloadTaskState.preparing,
+      bridge.DownloadTaskState.downloading => DownloadTaskState.downloading,
+      bridge.DownloadTaskState.paused => DownloadTaskState.paused,
+      bridge.DownloadTaskState.finalizing => DownloadTaskState.finalizing,
+      bridge.DownloadTaskState.completed => DownloadTaskState.completed,
+      bridge.DownloadTaskState.failed => DownloadTaskState.failed,
+      bridge.DownloadTaskState.cancelling => DownloadTaskState.cancelling,
+      bridge.DownloadTaskState.cancelled => DownloadTaskState.cancelled,
+    },
+    currentFilePath: task.currentFilePath,
+    completedFiles: task.completedFiles,
+    totalFiles: task.totalFiles,
+    transferredBytes: int.parse(task.transferredBytes.toString()),
+    totalBytes: int.parse(task.totalBytes.toString()),
+    currentFileBytes: int.parse(task.currentFileBytes.toString()),
+    currentFileSizeBytes: int.parse(task.currentFileSizeBytes.toString()),
+    activeFiles: task.activeFiles,
+    retryAttempt: task.retryAttempt,
+    maxRetries: task.maxRetries,
+    stagingPath: task.stagingPath,
+    errorCode: task.errorCode,
+    errorMessage: task.errorMessage,
+  );
 }
 
 bool _looksLikeWorkReference(String input) {

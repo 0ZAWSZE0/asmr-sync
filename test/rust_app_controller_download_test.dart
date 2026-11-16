@@ -11,11 +11,18 @@ class FakeDownloadGateway implements DownloadGateway {
       StreamController<DownloadTaskView>.broadcast();
 
   WorkDetailView? startedWork;
+  String? pausedTaskId;
+  String? resumedTaskId;
+  String? restartedTaskId;
   String? cancelledTaskId;
+  String? cleanedTaskId;
   Object? startError;
 
   @override
   Future<Stream<DownloadTaskView>> events() async => _events.stream;
+
+  @override
+  Future<List<DownloadTaskView>> tasks() async => const [];
 
   @override
   Future<DownloadTaskView> start(WorkDetailView work) async {
@@ -33,6 +40,40 @@ class FakeDownloadGateway implements DownloadGateway {
   }
 
   @override
+  Future<DownloadTaskView> pause(String taskId) async {
+    pausedTaskId = taskId;
+    return task(
+      taskId: taskId,
+      state: DownloadTaskState.paused,
+      completedFiles: 0,
+      transferredBytes: 1,
+      currentFile: 'disc/one.mp3',
+    );
+  }
+
+  @override
+  Future<DownloadTaskView> resume(String taskId) async {
+    resumedTaskId = taskId;
+    return task(
+      taskId: taskId,
+      state: DownloadTaskState.queued,
+      completedFiles: 0,
+      transferredBytes: 1,
+    );
+  }
+
+  @override
+  Future<DownloadTaskView> restart(String taskId) async {
+    restartedTaskId = taskId;
+    return task(
+      taskId: taskId,
+      state: DownloadTaskState.queued,
+      completedFiles: 0,
+      transferredBytes: 0,
+    );
+  }
+
+  @override
   Future<DownloadTaskView> cancel(String taskId) async {
     cancelledTaskId = taskId;
     return task(
@@ -41,6 +82,27 @@ class FakeDownloadGateway implements DownloadGateway {
       completedFiles: 0,
       transferredBytes: 1,
       currentFile: 'disc/one.mp3',
+    );
+  }
+
+  @override
+  Future<DownloadTaskView> cleanupStaging(String taskId) async {
+    cleanedTaskId = taskId;
+    return DownloadTaskView(
+      taskId: taskId,
+      workId: 'RJ01700554',
+      state: DownloadTaskState.cancelled,
+      completedFiles: 0,
+      totalFiles: 2,
+      transferredBytes: 1,
+      totalBytes: 16,
+      currentFileBytes: 0,
+      currentFileSizeBytes: 0,
+      activeFiles: 0,
+      retryAttempt: 0,
+      maxRetries: 3,
+      errorCode: 'download_cancelled',
+      errorMessage: '下载已取消，暂存文件已保留。',
     );
   }
 
@@ -104,6 +166,9 @@ DownloadTaskView task({
     totalBytes: 16,
     currentFileBytes: transferredBytes,
     currentFileSizeBytes: currentFile == null ? 0 : 5,
+    activeFiles: state == DownloadTaskState.downloading ? 1 : 0,
+    retryAttempt: 0,
+    maxRetries: 3,
     stagingPath: '/tmp/staging/RJ01700554',
     errorCode: state == DownloadTaskState.failed ? 'download_http_error' : null,
     errorMessage: state == DownloadTaskState.failed
@@ -261,5 +326,92 @@ void main() {
     await controller.cancelActiveDownload();
 
     expect(gateway.cancelledTaskId, 'task-1');
+  });
+
+  test(
+    'controller drives pause, resume, restart, and staging cleanup controls',
+    () async {
+      final gateway = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: gateway,
+        initialState: const AppState(
+          initialized: true,
+          selectedWork: selectedWork,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      await controller.startSelectedWorkDownload();
+      gateway.emit(
+        task(
+          taskId: 'task-1',
+          state: DownloadTaskState.downloading,
+          completedFiles: 0,
+          transferredBytes: 1,
+          currentFile: 'disc/one.mp3',
+        ),
+      );
+      await pumpEventQueue();
+
+      await controller.pauseActiveDownload();
+      expect(gateway.pausedTaskId, 'task-1');
+      expect(controller.state.downloadTask?.state, DownloadTaskState.paused);
+
+      await controller.resumeActiveDownload();
+      expect(gateway.resumedTaskId, 'task-1');
+      expect(controller.state.downloadTask?.state, DownloadTaskState.queued);
+
+      gateway.emit(
+        task(
+          taskId: 'task-1',
+          state: DownloadTaskState.failed,
+          completedFiles: 0,
+          transferredBytes: 1,
+          currentFile: 'disc/one.mp3',
+        ),
+      );
+      await pumpEventQueue();
+      await controller.restartActiveDownload();
+      expect(gateway.restartedTaskId, 'task-1');
+      expect(controller.state.downloadTask?.state, DownloadTaskState.queued);
+
+      gateway.emit(
+        task(
+          taskId: 'task-1',
+          state: DownloadTaskState.cancelled,
+          completedFiles: 0,
+          transferredBytes: 1,
+          currentFile: 'disc/one.mp3',
+        ),
+      );
+      await pumpEventQueue();
+      await controller.cleanupActiveDownloadStaging();
+
+      expect(gateway.cleanedTaskId, 'task-1');
+      expect(controller.state.downloadTask?.stagingPath, isNull);
+      expect(controller.state.notice, '下载暂存文件已清理。');
+    },
+  );
+
+  test('controller exposes persisted download resource drafts', () {
+    final controller = RustAppController(
+      initialState: const AppState(initialized: true),
+    );
+    addTearDown(controller.dispose);
+
+    controller.setMaxConcurrentWorksDraft('2');
+    controller.setFilesPerWorkDraft('3');
+    controller.setTimeoutSecondsDraft('45');
+    controller.setSpeedLimitBytesPerSecondDraft('1500000');
+    controller.setMaxRetriesDraft('4');
+
+    expect(controller.state.maxConcurrentWorks, 2);
+    expect(controller.state.filesPerWork, 3);
+    expect(controller.state.timeoutSeconds, 45);
+    expect(controller.state.speedLimitBytesPerSecond, 1500000);
+    expect(controller.state.maxRetries, 4);
   });
 }

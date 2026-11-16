@@ -7,7 +7,8 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
 use crate::api::{
-    AccountView, AppError, AppSnapshot, DownloadTaskView, SettingsView, WorkDetail, WorkSummary,
+    AccountView, AppError, AppSnapshot, DownloadSettingsView, DownloadTaskView, SettingsView,
+    WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::catalog::{CatalogClient, CatalogService};
@@ -34,6 +35,7 @@ pub(crate) struct ApplicationCore {
     temp_directory: PathBuf,
     database_path: PathBuf,
     settings: Mutex<SettingsView>,
+    download_settings: Arc<Mutex<DownloadSettingsView>>,
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
@@ -88,17 +90,19 @@ impl ApplicationCore {
         let connection = open_database(&database_path)?;
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
+        let download_settings = Arc::new(Mutex::new(settings.download.clone()));
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
 
         Ok(Self {
             data_directory,
             temp_directory,
-            database_path,
+            database_path: database_path.clone(),
             settings: Mutex::new(settings),
+            download_settings: download_settings.clone(),
             account,
             volume_resolver,
             catalog,
-            downloads: DownloadManager::new(),
+            downloads: DownloadManager::new(download_settings, database_path.clone())?,
         })
     }
 
@@ -187,8 +191,31 @@ impl ApplicationCore {
         self.downloads.task(task_id)
     }
 
+    pub(crate) fn download_tasks(&self) -> Vec<DownloadTaskView> {
+        self.downloads.tasks()
+    }
+
+    pub(crate) fn pause_download(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.downloads.pause(task_id)
+    }
+
+    pub(crate) fn resume_download(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.downloads.resume(task_id)
+    }
+
+    pub(crate) fn restart_download(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.downloads.restart(task_id)
+    }
+
     pub(crate) fn cancel_download(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
         self.downloads.cancel(task_id)
+    }
+
+    pub(crate) fn cleanup_download_staging(
+        &self,
+        task_id: &str,
+    ) -> Result<DownloadTaskView, AppError> {
+        self.downloads.cleanup_staging(task_id)
     }
 
     pub(crate) fn save_settings(
@@ -258,6 +285,12 @@ impl ApplicationCore {
         let settings = SettingsView {
             library_root: Some(library_root),
             finalize_directory: Some(finalize_directory),
+            download: self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .download
+                .clone(),
         };
         let connection = open_database(&self.database_path)?;
         let transaction = connection.unchecked_transaction().map_err(|error| {
@@ -296,6 +329,51 @@ impl ApplicationCore {
             .settings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        Ok(self.snapshot())
+    }
+
+    pub(crate) fn save_download_settings(
+        &self,
+        download: DownloadSettingsView,
+    ) -> Result<AppSnapshot, AppError> {
+        validate_download_settings(&download)?;
+        let connection = open_database(&self.database_path)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin saving download settings: {error}"),
+            )
+        })?;
+        for (key, value) in download_setting_values(&download) {
+            transaction
+                .execute(
+                    "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [key, value.as_str()],
+                )
+                .map_err(|error| {
+                    AppError::new(
+                        "database_unavailable",
+                        format!("Cannot save download settings: {error}"),
+                    )
+                })?;
+        }
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot commit download settings: {error}"),
+            )
+        })?;
+
+        self.settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .download = download.clone();
+        *self
+            .download_settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = download;
+        self.downloads.schedule()?;
         Ok(self.snapshot())
     }
 }
@@ -359,6 +437,11 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
              CREATE TABLE IF NOT EXISTS app_settings (
                  key TEXT PRIMARY KEY NOT NULL,
                  value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS download_tasks (
+                 task_id TEXT PRIMARY KEY NOT NULL,
+                 payload TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
              );",
         )
         .map_err(|error| {
@@ -372,10 +455,110 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
 fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
     let library_root = read_setting(connection, "library_root")?;
     let finalize_directory = read_setting(connection, "finalize_directory")?;
+    let defaults = DownloadSettingsView::default();
+    let download = DownloadSettingsView {
+        max_concurrent_works: read_i32_setting(
+            connection,
+            "download_max_concurrent_works",
+            defaults.max_concurrent_works,
+        )?,
+        files_per_work: read_i32_setting(
+            connection,
+            "download_files_per_work",
+            defaults.files_per_work,
+        )?,
+        timeout_seconds: read_i32_setting(
+            connection,
+            "download_timeout_seconds",
+            defaults.timeout_seconds,
+        )?,
+        speed_limit_bytes_per_second: read_i32_setting(
+            connection,
+            "download_speed_limit_bytes_per_second",
+            defaults.speed_limit_bytes_per_second,
+        )?,
+        max_retries: read_i32_setting(connection, "download_max_retries", defaults.max_retries)?,
+    };
+    validate_download_settings(&download)?;
     Ok(SettingsView {
         library_root,
         finalize_directory,
+        download,
     })
+}
+
+fn read_i32_setting(
+    connection: &Connection,
+    key: &str,
+    default_value: i32,
+) -> Result<i32, AppError> {
+    read_setting(connection, key)?
+        .map(|value| {
+            value.parse::<i32>().map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored setting {key} is invalid: {error}"),
+                )
+            })
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(default_value))
+}
+
+fn validate_download_settings(settings: &DownloadSettingsView) -> Result<(), AppError> {
+    if !(1..=8).contains(&settings.max_concurrent_works) {
+        return Err(AppError::new(
+            "invalid_download_settings",
+            "Simultaneous Work count must be between 1 and 8.",
+        ));
+    }
+    if !(1..=16).contains(&settings.files_per_work) {
+        return Err(AppError::new(
+            "invalid_download_settings",
+            "Files per Work must be between 1 and 16.",
+        ));
+    }
+    if !(1..=3_600).contains(&settings.timeout_seconds) {
+        return Err(AppError::new(
+            "invalid_download_settings",
+            "Download timeout must be between 1 and 3600 seconds.",
+        ));
+    }
+    if settings.speed_limit_bytes_per_second < 0 {
+        return Err(AppError::new(
+            "invalid_download_settings",
+            "The speed limit cannot be negative.",
+        ));
+    }
+    if !(0..=10).contains(&settings.max_retries) {
+        return Err(AppError::new(
+            "invalid_download_settings",
+            "Retry count must be between 0 and 10.",
+        ));
+    }
+    Ok(())
+}
+
+fn download_setting_values(settings: &DownloadSettingsView) -> [(&'static str, String); 5] {
+    [
+        (
+            "download_max_concurrent_works",
+            settings.max_concurrent_works.to_string(),
+        ),
+        (
+            "download_files_per_work",
+            settings.files_per_work.to_string(),
+        ),
+        (
+            "download_timeout_seconds",
+            settings.timeout_seconds.to_string(),
+        ),
+        (
+            "download_speed_limit_bytes_per_second",
+            settings.speed_limit_bytes_per_second.to_string(),
+        ),
+        ("download_max_retries", settings.max_retries.to_string()),
+    ]
 }
 
 fn read_setting(connection: &Connection, key: &str) -> Result<Option<String>, AppError> {

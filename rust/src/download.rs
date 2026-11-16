@@ -1,31 +1,35 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
 use reqwest::blocking::Client;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
-use crate::api::{AppError, DownloadTaskState, DownloadTaskView, RemoteFileEntry, WorkDetail};
+use crate::api::{
+    AppError, DownloadSettingsView, DownloadTaskState, DownloadTaskView, RemoteFileEntry,
+    WorkDetail,
+};
 use crate::frb_generated::StreamSink;
 
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(300);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct DownloadFile {
     relative_path: PathBuf,
     display_path: String,
     size_bytes: u64,
-    url: Url,
+    url: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct DownloadRequest {
     task_id: String,
     work_id: String,
@@ -36,42 +40,86 @@ struct DownloadRequest {
     staging_work_root: PathBuf,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersistedDownloadTask {
+    request: DownloadRequest,
+    task: DownloadTaskView,
+}
+
 pub(crate) struct DownloadManager {
     state: Arc<DownloadManagerState>,
 }
 
 struct DownloadManagerState {
     tasks: Mutex<HashMap<String, DownloadTaskView>>,
-    cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    active_task_id: Mutex<Option<String>>,
+    requests: Mutex<HashMap<String, Arc<DownloadRequest>>>,
+    controls: Mutex<HashMap<String, Arc<DownloadControl>>>,
+    active_tasks: Mutex<HashSet<String>>,
+    scheduling: Mutex<()>,
     subscribers: Mutex<Vec<StreamSink<DownloadTaskView>>>,
+    settings: Arc<Mutex<DownloadSettingsView>>,
+    rate_limiter: RateLimiter,
+    database_path: PathBuf,
     sequence: AtomicU64,
 }
 
 impl DownloadManager {
-    pub(crate) fn new() -> Self {
-        Self {
-            state: Arc::new(DownloadManagerState {
-                tasks: Mutex::new(HashMap::new()),
-                cancellations: Mutex::new(HashMap::new()),
-                active_task_id: Mutex::new(None),
-                subscribers: Mutex::new(Vec::new()),
-                sequence: AtomicU64::new(1),
-            }),
+    pub(crate) fn new(
+        settings: Arc<Mutex<DownloadSettingsView>>,
+        database_path: PathBuf,
+    ) -> Result<Self, AppError> {
+        let mut records = load_download_tasks(&database_path)?;
+        let mut tasks = HashMap::new();
+        let mut requests = HashMap::new();
+        let mut sequence = 1_u64;
+        for record in &mut records {
+            if !is_terminal(record.task.state) && record.task.state != DownloadTaskState::Paused {
+                record.task.state = DownloadTaskState::Paused;
+                record.task.active_files = 0;
+                record.task.current_file_path = None;
+                record.task.current_file_bytes = 0;
+                record.task.current_file_size_bytes = 0;
+                record.task.error_code = Some("download_interrupted".to_owned());
+                record.task.error_message =
+                    Some("应用已退出，任务已暂停，可从暂存文件继续。".to_owned());
+                save_download_task(&database_path, record)?;
+            }
+            sequence = sequence.saturating_add(1);
+            tasks.insert(record.task.task_id.clone(), record.task.clone());
+            requests.insert(
+                record.request.task_id.clone(),
+                Arc::new(record.request.clone()),
+            );
         }
+        Ok(Self {
+            state: Arc::new(DownloadManagerState {
+                tasks: Mutex::new(tasks),
+                requests: Mutex::new(requests),
+                controls: Mutex::new(HashMap::new()),
+                active_tasks: Mutex::new(HashSet::new()),
+                scheduling: Mutex::new(()),
+                subscribers: Mutex::new(Vec::new()),
+                settings,
+                rate_limiter: RateLimiter::default(),
+                database_path,
+                sequence: AtomicU64::new(sequence),
+            }),
+        })
     }
 
     pub(crate) fn subscribe(&self, sink: StreamSink<DownloadTaskView>) -> Result<(), AppError> {
-        let active = self
+        let active: Vec<_> = self
             .state
-            .active_task_id
+            .active_tasks
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        if let Some(task_id) = active
-            && let Some(task) = self.task(&task_id)
-        {
-            let _ = sink.add(task);
+            .iter()
+            .cloned()
+            .collect();
+        for task_id in active {
+            if let Some(task) = self.task(&task_id) {
+                let _ = sink.add(task);
+            }
         }
         self.state
             .subscribers
@@ -90,6 +138,23 @@ impl DownloadManager {
             .cloned()
     }
 
+    pub(crate) fn schedule(&self) -> Result<(), AppError> {
+        self.state.schedule_queued()
+    }
+
+    pub(crate) fn tasks(&self) -> Vec<DownloadTaskView> {
+        let mut tasks: Vec<_> = self
+            .state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        tasks.sort_by(|left, right| left.task_id.cmp(&right.task_id));
+        tasks
+    }
+
     pub(crate) fn start(
         &self,
         work: WorkDetail,
@@ -97,80 +162,360 @@ impl DownloadManager {
         library_root: &Path,
         finalize_directory: &Path,
     ) -> Result<DownloadTaskView, AppError> {
-        let request = prepare_request(
+        let request = Arc::new(prepare_request(
             work,
             temp_directory,
             library_root,
             finalize_directory,
             &self.state,
-        )?;
-        let task = DownloadTaskView {
-            task_id: request.task_id.clone(),
-            work_id: request.work_id.clone(),
-            state: DownloadTaskState::Queued,
-            current_file_path: None,
-            completed_files: 0,
-            total_files: i32::try_from(request.files.len()).map_err(|_| {
-                AppError::new("invalid_remote_tree", "The Remote File Tree is too large.")
-            })?,
-            transferred_bytes: 0,
-            total_bytes: i64::try_from(request.total_bytes).map_err(|_| {
-                AppError::new(
-                    "invalid_remote_tree",
-                    "The Remote File Tree size exceeds the supported range.",
-                )
-            })?,
-            current_file_bytes: 0,
-            current_file_size_bytes: 0,
-            staging_path: Some(request.staging_work_root.to_string_lossy().into_owned()),
-            error_code: None,
-            error_message: None,
-        };
-
-        {
-            let mut active = self
+        )?);
+        let task = task_view_for_request(
+            &request,
+            &self
                 .state
-                .active_task_id
+                .settings
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(active_task_id) = active.as_ref()
-                && let Some(active_task) = self.task(active_task_id)
-                && !is_terminal(active_task.state)
-            {
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        )?;
+
+        self.state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(request.task_id.clone(), task.clone());
+        self.state
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(request.task_id.clone(), request.clone());
+        self.state.persist_task(&request.task_id)?;
+        self.state.publish(&task);
+        self.schedule_queued()?;
+        Ok(task)
+    }
+
+    pub(crate) fn pause(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        let task = self.require_task(task_id)?;
+        if !matches!(
+            task.state,
+            DownloadTaskState::Queued
+                | DownloadTaskState::Preparing
+                | DownloadTaskState::Downloading
+                | DownloadTaskState::Finalizing
+        ) {
+            return Err(AppError::new(
+                "download_not_running",
+                "The download task is not running and cannot be paused.",
+            ));
+        }
+        if let Some(control) = self.control(task_id) {
+            control.request_pause();
+        }
+        self.state
+            .update_task(task_id, |task| {
+                task.state = DownloadTaskState::Paused;
+                task.error_code = Some("download_paused".to_owned());
+                task.error_message = Some("下载已暂停，可从暂存文件继续。".to_owned());
+            })
+            .ok_or_else(|| task_not_found())
+    }
+
+    pub(crate) fn resume(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.resume_or_restart(task_id, false)
+    }
+
+    pub(crate) fn restart(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.resume_or_restart(task_id, true)
+    }
+
+    fn resume_or_restart(
+        &self,
+        task_id: &str,
+        allow_restart: bool,
+    ) -> Result<DownloadTaskView, AppError> {
+        let task = self.require_task(task_id)?;
+        let can_run = task.state == DownloadTaskState::Paused
+            || (allow_restart
+                && matches!(
+                    task.state,
+                    DownloadTaskState::Failed | DownloadTaskState::Cancelled
+                ));
+        if !can_run {
+            return Err(AppError::new(
+                "download_not_resumable",
+                if allow_restart {
+                    "Only a paused, failed, or cancelled download task can be restarted."
+                } else {
+                    "Only a paused download task can be resumed."
+                },
+            ));
+        }
+        if !self
+            .state
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(task_id)
+        {
+            return Err(AppError::new(
+                "download_task_not_found",
+                "The download task metadata no longer exists.",
+            ));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let is_active = self
+                .state
+                .active_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(task_id);
+            if !is_active {
+                break;
+            }
+            if Instant::now() >= deadline {
                 return Err(AppError::new(
-                    "download_in_progress",
-                    "Another download is already running.",
+                    "download_stopping",
+                    "The previous download worker is still stopping. Try again shortly.",
                 ));
             }
-            self.state
-                .tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(request.task_id.clone(), task.clone());
-            self.state
-                .cancellations
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(request.task_id.clone(), Arc::new(AtomicBool::new(false)));
-            *active = Some(request.task_id.clone());
+            thread::sleep(Duration::from_millis(10));
         }
-        self.state.publish(&task);
 
-        let state = self.state.clone();
+        let resumed = self
+            .state
+            .update_task(task_id, |task| {
+                task.state = DownloadTaskState::Queued;
+                task.current_file_path = None;
+                task.current_file_bytes = 0;
+                task.current_file_size_bytes = 0;
+                task.active_files = 0;
+                task.retry_attempt = 0;
+                task.max_retries = current_max_retries(&self.state);
+                task.error_code = None;
+                task.error_message = None;
+            })
+            .ok_or_else(|| task_not_found())?;
+        self.state.publish(&resumed);
+        self.schedule_queued()?;
+        Ok(resumed)
+    }
+
+    pub(crate) fn cancel(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        let task = self.require_task(task_id)?;
+        if is_terminal(task.state) || task.state == DownloadTaskState::Cancelled {
+            return Ok(task);
+        }
+        let control = self.control(task_id);
+        if task.state == DownloadTaskState::Paused {
+            if let Some(control) = control.as_ref() {
+                control.request_cancel();
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while self
+                .state
+                .active_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(task_id)
+            {
+                if Instant::now() >= deadline {
+                    return Err(AppError::new(
+                        "download_stopping",
+                        "The paused download worker is still stopping. Try cancellation again shortly.",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            return self
+                .state
+                .update_task(task_id, |task| {
+                    task.state = DownloadTaskState::Cancelled;
+                    task.current_file_path = None;
+                    task.current_file_bytes = 0;
+                    task.current_file_size_bytes = 0;
+                    task.active_files = 0;
+                    task.error_code = Some("download_cancelled".to_owned());
+                    task.error_message = Some("下载已取消，暂存文件已保留。".to_owned());
+                })
+                .ok_or_else(|| task_not_found());
+        }
+        if task.state == DownloadTaskState::Queued && control.is_none() {
+            return self
+                .state
+                .update_task(task_id, |task| {
+                    task.state = DownloadTaskState::Cancelled;
+                    task.active_files = 0;
+                    task.error_code = Some("download_cancelled".to_owned());
+                    task.error_message = Some("下载已取消，暂存文件已保留。".to_owned());
+                })
+                .ok_or_else(|| task_not_found());
+        }
+        if let Some(control) = control {
+            control.request_cancel();
+        }
+        self.state
+            .update_task(task_id, |task| {
+                task.state = DownloadTaskState::Cancelling;
+                task.error_code = None;
+                task.error_message = None;
+            })
+            .ok_or_else(|| task_not_found())
+    }
+
+    fn schedule_queued(&self) -> Result<(), AppError> {
+        self.state.schedule_queued()
+    }
+
+    pub(crate) fn cleanup_staging(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        let task = self.require_task(task_id)?;
+        let is_running = self
+            .state
+            .active_tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(task_id);
+        if is_running
+            || matches!(
+                task.state,
+                DownloadTaskState::Queued
+                    | DownloadTaskState::Preparing
+                    | DownloadTaskState::Downloading
+                    | DownloadTaskState::Finalizing
+                    | DownloadTaskState::Cancelling
+                    | DownloadTaskState::Completed
+            )
+        {
+            return Err(AppError::new(
+                "download_not_cleanable",
+                "Only paused, failed, or cancelled staging can be cleaned.",
+            ));
+        }
+        if let Some(staging_path) = task.staging_path.as_deref() {
+            let staging_root = Path::new(staging_path);
+            if let Some(task_temp) = staging_root.parent() {
+                match fs::remove_dir_all(task_temp) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(AppError::new(
+                            "staging_cleanup_failed",
+                            format!(
+                                "Cannot remove download staging {}: {error}",
+                                task_temp.display()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        self.state
+            .update_task(task_id, |task| {
+                task.staging_path = None;
+            })
+            .ok_or_else(|| task_not_found())
+    }
+
+    fn require_task(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.task(task_id).ok_or_else(task_not_found)
+    }
+
+    fn control(&self, task_id: &str) -> Option<Arc<DownloadControl>> {
+        self.state
+            .controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(task_id)
+            .cloned()
+    }
+}
+
+impl DownloadManagerState {
+    fn schedule_queued(self: &Arc<Self>) -> Result<(), AppError> {
+        let _scheduling = self
+            .scheduling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            let max_concurrent_works = self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .max_concurrent_works
+                .max(1) as usize;
+            let active_count = self
+                .active_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .len();
+            if active_count >= max_concurrent_works {
+                break;
+            }
+            let next_task_id = {
+                let tasks = self
+                    .tasks
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut queued: Vec<_> = tasks
+                    .values()
+                    .filter(|task| task.state == DownloadTaskState::Queued)
+                    .collect();
+                queued.sort_by(|left, right| left.task_id.cmp(&right.task_id));
+                queued.first().map(|task| task.task_id.clone())
+            };
+            let Some(task_id) = next_task_id else {
+                break;
+            };
+            let request = self
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&task_id)
+                .cloned();
+            let Some(request) = request else {
+                let _ = self.update_task(&task_id, |task| {
+                    task.state = DownloadTaskState::Failed;
+                    task.error_code = Some("download_task_metadata_missing".to_owned());
+                    task.error_message = Some("下载任务元数据缺失，无法继续。".to_owned());
+                });
+                continue;
+            };
+            let _ = self.update_task(&task_id, |task| {
+                task.state = DownloadTaskState::Preparing;
+                task.active_files = 0;
+            });
+            self.active_tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(task_id.clone());
+            if let Err(error) = self.spawn_task(request) {
+                self.active_tasks
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&task_id);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn_task(self: &Arc<Self>, request: Arc<DownloadRequest>) -> Result<(), AppError> {
         let request_task_id = request.task_id.clone();
         let failure_task_id = request.task_id.clone();
+        let control = Arc::new(DownloadControl::default());
+        self.controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(request_task_id.clone(), control.clone());
+
+        let state = self.clone();
         thread::Builder::new()
             .name(format!("asmr-download-{request_task_id}"))
             .spawn(move || {
-                let cancellation = state
-                    .cancellations
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(&request_task_id)
-                    .cloned()
-                    .expect("download cancellation control");
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_download(&state, &request, &cancellation)
+                    run_download(&state, &request, &control)
                 }))
                 .unwrap_or_else(|_| {
                     Err(DownloadRunError::Failed(AppError::new(
@@ -178,62 +523,30 @@ impl DownloadManager {
                         "The download worker stopped unexpectedly.",
                     )))
                 });
-                state.finish(&request_task_id, outcome);
+                state.finish(&request_task_id, &control, outcome);
             })
             .map_err(|error| {
-                let terminal = self.state.update_task(&failure_task_id, |task| {
+                let terminal = self.update_task(&failure_task_id, |task| {
                     task.state = DownloadTaskState::Failed;
+                    task.active_files = 0;
                     task.error_code = Some("download_worker_unavailable".to_owned());
                     task.error_message = Some(format!("Cannot start the download worker: {error}"));
                 });
                 if terminal.is_some() {
-                    self.state.clear_active(&failure_task_id);
+                    self.clear_active(&failure_task_id);
                 }
+                self.controls
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&failure_task_id);
                 AppError::new(
                     "download_worker_unavailable",
                     format!("Cannot start the download worker: {error}"),
                 )
             })?;
-
-        Ok(task)
+        Ok(())
     }
 
-    pub(crate) fn cancel(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
-        let task = self.task(task_id).ok_or_else(|| {
-            AppError::new(
-                "download_task_not_found",
-                "The download task no longer exists.",
-            )
-        })?;
-        if is_terminal(task.state) {
-            return Ok(task);
-        }
-        if let Some(cancellation) = self
-            .state
-            .cancellations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(task_id)
-            .cloned()
-        {
-            cancellation.store(true, Ordering::SeqCst);
-        }
-        self.state
-            .update_task(task_id, |task| {
-                if !is_terminal(task.state) {
-                    task.state = DownloadTaskState::Cancelling;
-                }
-            })
-            .ok_or_else(|| {
-                AppError::new(
-                    "download_task_not_found",
-                    "The download task no longer exists.",
-                )
-            })
-    }
-}
-
-impl DownloadManagerState {
     fn update_task(
         &self,
         task_id: &str,
@@ -248,47 +561,111 @@ impl DownloadManagerState {
             update(task);
             task.clone()
         };
+        let _ = self.persist_task(task_id);
         self.publish(&task);
         Some(task)
     }
 
-    fn finish(&self, task_id: &str, outcome: Result<(), DownloadRunError>) {
+    fn persist_task(&self, task_id: &str) -> Result<(), AppError> {
+        let record = {
+            let task = self
+                .tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .cloned();
+            let request = self
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .cloned();
+            match (task, request) {
+                (Some(task), Some(request)) => Some(PersistedDownloadTask {
+                    request: (*request).clone(),
+                    task,
+                }),
+                _ => None,
+            }
+        };
+        if let Some(record) = record {
+            save_download_task(&self.database_path, &record)?;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self: &Arc<Self>,
+        task_id: &str,
+        control: &Arc<DownloadControl>,
+        outcome: Result<(), DownloadRunError>,
+    ) {
+        self.clear_active(task_id);
+        let mut controls = self
+            .controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if controls
+            .get(task_id)
+            .is_some_and(|current| Arc::ptr_eq(current, control))
+        {
+            controls.remove(task_id);
+        }
+        drop(controls);
+
         let task = match outcome {
             Ok(()) => self.update_task(task_id, |task| {
                 task.state = DownloadTaskState::Completed;
                 task.current_file_path = None;
                 task.current_file_bytes = 0;
                 task.current_file_size_bytes = 0;
+                task.active_files = 0;
                 task.transferred_bytes = task.total_bytes;
                 task.completed_files = task.total_files;
                 task.staging_path = None;
                 task.error_code = None;
                 task.error_message = None;
             }),
+            Err(DownloadRunError::Paused) => self.update_task(task_id, |task| {
+                task.state = DownloadTaskState::Paused;
+                task.current_file_path = None;
+                task.current_file_bytes = 0;
+                task.current_file_size_bytes = 0;
+                task.active_files = 0;
+                task.error_code = Some("download_paused".to_owned());
+                task.error_message = Some("下载已暂停，可从暂存文件继续。".to_owned());
+            }),
             Err(DownloadRunError::Cancelled) => self.update_task(task_id, |task| {
                 task.state = DownloadTaskState::Cancelled;
+                task.current_file_path = None;
+                task.current_file_bytes = 0;
+                task.current_file_size_bytes = 0;
+                task.active_files = 0;
                 task.error_code = Some("download_cancelled".to_owned());
-                task.error_message = Some("下载已取消。".to_owned());
+                task.error_message = Some("下载已取消，暂存文件已保留。".to_owned());
             }),
-            Err(DownloadRunError::Failed(error)) => self.update_task(task_id, |task| {
-                task.state = DownloadTaskState::Failed;
-                task.error_code = Some(error.code.clone());
-                task.error_message = Some(error.message.clone());
-            }),
+            Err(DownloadRunError::Retryable(error) | DownloadRunError::Failed(error)) => self
+                .update_task(task_id, |task| {
+                    task.state = DownloadTaskState::Failed;
+                    task.current_file_path = None;
+                    task.current_file_bytes = 0;
+                    task.current_file_size_bytes = 0;
+                    task.active_files = 0;
+                    task.error_code = Some(error.code.clone());
+                    task.error_message = Some(error.message.clone());
+                }),
         };
-        if task.is_some() {
-            self.clear_active(task_id);
+        if task.is_none() {
+            return;
         }
+        let _ = self.schedule_queued();
     }
 
     fn clear_active(&self, task_id: &str) {
-        let mut active = self
-            .active_task_id
+        self.active_tasks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active.as_deref() == Some(task_id) {
-            *active = None;
-        }
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(task_id);
     }
 
     fn publish(&self, task: &DownloadTaskView) {
@@ -297,6 +674,169 @@ impl DownloadManagerState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         subscribers.retain(|sink| sink.add(task.clone()).is_ok());
+    }
+}
+
+fn load_download_tasks(database_path: &Path) -> Result<Vec<PersistedDownloadTask>, AppError> {
+    let connection = Connection::open(database_path).map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot open download task storage: {error}"),
+        )
+    })?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot configure download task storage: {error}"),
+            )
+        })?;
+    let mut statement = connection
+        .prepare("SELECT payload FROM download_tasks ORDER BY task_id")
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot read download task storage: {error}"),
+            )
+        })?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot query download task storage: {error}"),
+            )
+        })?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        let payload = row.map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot read stored download task: {error}"),
+            )
+        })?;
+        tasks.push(serde_json::from_str(&payload).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Stored download task metadata is invalid: {error}"),
+            )
+        })?);
+    }
+    Ok(tasks)
+}
+
+fn save_download_task(database_path: &Path, task: &PersistedDownloadTask) -> Result<(), AppError> {
+    let connection = Connection::open(database_path).map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot open download task storage: {error}"),
+        )
+    })?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot configure download task storage: {error}"),
+            )
+        })?;
+    let payload = serde_json::to_string(task).map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot serialize download task metadata: {error}"),
+        )
+    })?;
+    let updated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().to_string())
+        .unwrap_or_else(|_| "0".to_owned());
+    connection
+        .execute(
+            "INSERT INTO download_tasks (task_id, payload, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(task_id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+            params![task.task.task_id, payload, updated_at],
+        )
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot persist download task metadata: {error}"),
+            )
+        })?;
+    Ok(())
+}
+
+fn current_max_retries(state: &DownloadManagerState) -> i32 {
+    state
+        .settings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .max_retries
+}
+
+fn task_view_for_request(
+    request: &DownloadRequest,
+    settings: &DownloadSettingsView,
+) -> Result<DownloadTaskView, AppError> {
+    Ok(DownloadTaskView {
+        task_id: request.task_id.clone(),
+        work_id: request.work_id.clone(),
+        state: DownloadTaskState::Queued,
+        current_file_path: None,
+        completed_files: 0,
+        total_files: i32::try_from(request.files.len()).map_err(|_| {
+            AppError::new("invalid_remote_tree", "The Remote File Tree is too large.")
+        })?,
+        transferred_bytes: 0,
+        total_bytes: i64::try_from(request.total_bytes).map_err(|_| {
+            AppError::new(
+                "invalid_remote_tree",
+                "The Remote File Tree size exceeds the supported range.",
+            )
+        })?,
+        current_file_bytes: 0,
+        current_file_size_bytes: 0,
+        active_files: 0,
+        retry_attempt: 0,
+        max_retries: settings.max_retries,
+        staging_path: Some(request.staging_work_root.to_string_lossy().into_owned()),
+        error_code: None,
+        error_message: None,
+    })
+}
+
+fn task_not_found() -> AppError {
+    AppError::new(
+        "download_task_not_found",
+        "The download task no longer exists.",
+    )
+}
+
+const CONTROL_RUNNING: u8 = 0;
+const CONTROL_PAUSE: u8 = 1;
+const CONTROL_CANCEL: u8 = 2;
+
+#[derive(Default)]
+struct DownloadControl {
+    request: AtomicU8,
+}
+
+impl DownloadControl {
+    fn request_pause(&self) {
+        let _ = self.request.compare_exchange(
+            CONTROL_RUNNING,
+            CONTROL_PAUSE,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
+    fn request_cancel(&self) {
+        self.request.store(CONTROL_CANCEL, Ordering::SeqCst);
+    }
+
+    fn requested(&self) -> u8 {
+        self.request.load(Ordering::SeqCst)
     }
 }
 
@@ -317,6 +857,9 @@ fn prepare_request(
             )
         })
     })?;
+    ensure_sufficient_space(temp_directory, total_bytes, "download staging")?;
+    ensure_sufficient_space(finalize_directory, total_bytes, "finalize directory")?;
+
     let target_work_root = library_root.join(&work_id);
     match fs::symlink_metadata(&target_work_root) {
         Ok(_) => {
@@ -359,6 +902,89 @@ fn prepare_request(
         finalize_directory: finalize_directory.to_owned(),
         staging_work_root: staging_root,
     })
+}
+
+fn ensure_sufficient_space(
+    path: &Path,
+    required_bytes: u64,
+    purpose: &str,
+) -> Result<(), AppError> {
+    let available = available_space(path).map_err(|error| {
+        AppError::new(
+            "disk_space_unavailable",
+            format!(
+                "Cannot determine free space for the {purpose} at {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    if available < required_bytes {
+        return Err(AppError::new(
+            "insufficient_disk_space",
+            format!(
+                "Insufficient disk space for the {purpose}: {} required, {} available.",
+                format_byte_count(required_bytes),
+                format_byte_count(available)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn format_byte_count(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(windows)]
+fn available_space(path: &Path) -> Result<u64, std::io::Error> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let wide_path: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut available = 0_u64;
+    let succeeded = unsafe {
+        GetDiskFreeSpaceExW(
+            wide_path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if succeeded == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(available)
+    }
+}
+
+#[cfg(unix)]
+fn available_space(path: &Path) -> Result<u64, std::io::Error> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    let result = unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stats = unsafe { stats.assume_init() };
+    Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
 
 fn normalize_work_id(work_id: &str) -> Result<String, AppError> {
@@ -423,7 +1049,7 @@ fn validate_remote_tree(entries: &[RemoteFileEntry]) -> Result<Vec<DownloadFile>
                     format!("{} has an invalid expected size.", entry.path),
                 )
             })?,
-            url,
+            url: url.to_string(),
         });
     }
 
@@ -616,7 +1242,9 @@ fn invalid_remote_path(path: &str, reason: &str) -> AppError {
 
 #[derive(Debug)]
 enum DownloadRunError {
+    Paused,
     Cancelled,
+    Retryable(AppError),
     Failed(AppError),
 }
 
@@ -625,8 +1253,9 @@ type DownloadRunResult<T> = Result<T, DownloadRunError>;
 fn run_download(
     state: &DownloadManagerState,
     request: &DownloadRequest,
-    cancellation: &AtomicBool,
+    control: &DownloadControl,
 ) -> DownloadRunResult<()> {
+    check_control(control)?;
     update_state(
         state,
         &request.task_id,
@@ -636,10 +1265,30 @@ fn run_download(
             task.error_message = None;
         },
     );
+    let staging_space_path = request
+        .staging_work_root
+        .ancestors()
+        .find(|path| path.exists())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_sufficient_space(staging_space_path, request.total_bytes, "download staging")
+        .map_err(DownloadRunError::Failed)?;
+    ensure_sufficient_space(
+        &request.finalize_directory,
+        request.total_bytes,
+        "finalize directory",
+    )
+    .map_err(DownloadRunError::Failed)?;
     create_staging_directory(&request.staging_work_root)?;
+    let settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
 
     let client = Client::builder()
-        .timeout(HTTP_TIMEOUT)
+        .timeout(Duration::from_secs(
+            u64::try_from(settings.timeout_seconds).unwrap_or(300),
+        ))
         .build()
         .map_err(|error| {
             DownloadRunError::Failed(AppError::new(
@@ -647,57 +1296,98 @@ fn run_download(
                 format!("Cannot create the download HTTP client: {error}"),
             ))
         })?;
-    let mut completed_files = 0_i32;
-    let mut completed_bytes = 0_u64;
+    let active_files = AtomicI32::new(0);
+    let next_file = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let first_failure: Mutex<Option<DownloadRunError>> = Mutex::new(None);
+    let worker_count = usize::try_from(settings.files_per_work.max(1))
+        .unwrap_or(1)
+        .min(request.files.len());
 
-    for file in &request.files {
-        check_cancelled(cancellation)?;
-        update_state(
-            state,
-            &request.task_id,
-            DownloadTaskState::Downloading,
-            |task| {
-                task.current_file_path = Some(file.display_path.clone());
-                task.current_file_bytes = 0;
-                task.current_file_size_bytes = i64::try_from(file.size_bytes).unwrap_or(i64::MAX);
-                task.completed_files = completed_files;
-                task.transferred_bytes = i64::try_from(completed_bytes).unwrap_or(i64::MAX);
-            },
-        );
+    update_state(
+        state,
+        &request.task_id,
+        DownloadTaskState::Downloading,
+        |task| {
+            task.active_files = 0;
+            task.current_file_path = None;
+            task.current_file_bytes = 0;
+            task.current_file_size_bytes = 0;
+        },
+    );
+    refresh_task_progress(state, request, 0, None);
 
-        download_file(
-            state,
-            request,
-            &client,
-            file,
-            completed_files,
-            completed_bytes,
-            cancellation,
-        )?;
-        completed_files += 1;
-        completed_bytes = completed_bytes
-            .checked_add(file.size_bytes)
-            .ok_or_else(|| {
-                DownloadRunError::Failed(AppError::new(
-                    "download_size_overflow",
-                    "The downloaded byte count exceeds the supported range.",
-                ))
-            })?;
-        update_state(
-            state,
-            &request.task_id,
-            DownloadTaskState::Downloading,
-            |task| {
-                task.completed_files = completed_files;
-                task.current_file_path = None;
-                task.current_file_bytes = 0;
-                task.current_file_size_bytes = 0;
-                task.transferred_bytes = i64::try_from(completed_bytes).unwrap_or(i64::MAX);
-            },
-        );
+    thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    if abort.load(Ordering::SeqCst) || check_control(control).is_err() {
+                        break;
+                    }
+                    let index = next_file.fetch_add(1, Ordering::SeqCst);
+                    let Some(file) = request.files.get(index) else {
+                        break;
+                    };
+                    if staged_file_is_complete(request, file) {
+                        refresh_task_progress(
+                            state,
+                            request,
+                            active_files.load(Ordering::SeqCst),
+                            None,
+                        );
+                        continue;
+                    }
+
+                    let active = active_files.fetch_add(1, Ordering::SeqCst) + 1;
+                    refresh_task_progress(state, request, active, Some(&file.display_path));
+                    let result = download_file(
+                        state,
+                        request,
+                        &client,
+                        file,
+                        control,
+                        &abort,
+                        settings.max_retries,
+                        settings.speed_limit_bytes_per_second,
+                    );
+                    let active = active_files.fetch_sub(1, Ordering::SeqCst) - 1;
+                    refresh_task_progress(state, request, active, None);
+                    if let Err(error) = result {
+                        {
+                            let mut failure = first_failure
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            if failure.is_none() {
+                                *failure = Some(error);
+                            }
+                        }
+                        abort.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                }
+            });
+        }
+    });
+
+    check_control(control)?;
+    if !request
+        .files
+        .iter()
+        .all(|file| staged_file_is_complete(request, file))
+    {
+        let failure = first_failure
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        return Err(failure.unwrap_or_else(|| {
+            DownloadRunError::Failed(AppError::new(
+                "download_incomplete",
+                "Not every selected file reached staging.",
+            ))
+        }));
     }
+    refresh_task_progress(state, request, 0, None);
 
-    check_cancelled(cancellation)?;
+    check_control(control)?;
     update_state(
         state,
         &request.task_id,
@@ -708,19 +1398,71 @@ fn run_download(
             task.current_file_path = None;
             task.current_file_bytes = 0;
             task.current_file_size_bytes = 0;
+            task.active_files = 0;
         },
     );
-    commit_to_finalize_directory(request, cancellation)?;
+    commit_to_finalize_directory(request, control)?;
 
-    let task_parent = request
-        .staging_work_root
-        .parent()
-        .and_then(Path::parent)
-        .map(Path::to_owned);
+    let task_parent = request.staging_work_root.parent().map(Path::to_owned);
     if let Some(task_parent) = task_parent {
         let _ = fs::remove_dir_all(task_parent);
     }
     Ok(())
+}
+
+fn staged_file_is_complete(request: &DownloadRequest, file: &DownloadFile) -> bool {
+    fs::metadata(request.staging_work_root.join(&file.relative_path))
+        .ok()
+        .is_some_and(|metadata| metadata.is_file() && metadata.len() == file.size_bytes)
+}
+
+fn refresh_task_progress(
+    state: &DownloadManagerState,
+    request: &DownloadRequest,
+    active_files: i32,
+    current_path: Option<&str>,
+) {
+    let mut completed_files = 0_i32;
+    let mut transferred_bytes = 0_u64;
+    let mut current_file_bytes = 0_u64;
+    let mut current_file_size_bytes = 0_u64;
+    for file in &request.files {
+        let destination = request.staging_work_root.join(&file.relative_path);
+        if let Ok(metadata) = fs::metadata(&destination)
+            && metadata.is_file()
+            && metadata.len() == file.size_bytes
+        {
+            completed_files += 1;
+            transferred_bytes = transferred_bytes.saturating_add(file.size_bytes);
+            continue;
+        }
+        let partial_bytes = partial_path(&destination, &file.display_path)
+            .ok()
+            .and_then(|partial| fs::metadata(partial).ok())
+            .filter(|metadata| metadata.is_file())
+            .map(|metadata| metadata.len().min(file.size_bytes))
+            .unwrap_or(0);
+        transferred_bytes = transferred_bytes.saturating_add(partial_bytes);
+        if current_path == Some(file.display_path.as_str()) {
+            current_file_bytes = partial_bytes;
+            current_file_size_bytes = file.size_bytes;
+        }
+    }
+    let _ = state.update_task(&request.task_id, |task| {
+        task.completed_files = completed_files;
+        task.transferred_bytes = i64::try_from(transferred_bytes).unwrap_or(i64::MAX);
+        task.active_files = active_files;
+        if let Some(path) = current_path {
+            task.current_file_path = Some(path.to_owned());
+            task.current_file_bytes = i64::try_from(current_file_bytes).unwrap_or(i64::MAX);
+            task.current_file_size_bytes =
+                i64::try_from(current_file_size_bytes).unwrap_or(i64::MAX);
+        } else if active_files == 0 {
+            task.current_file_path = None;
+            task.current_file_bytes = 0;
+            task.current_file_size_bytes = 0;
+        }
+    });
 }
 
 fn update_state(
@@ -752,39 +1494,74 @@ fn download_file(
     request: &DownloadRequest,
     client: &Client,
     file: &DownloadFile,
-    completed_files: i32,
-    completed_bytes: u64,
-    cancellation: &AtomicBool,
+    control: &DownloadControl,
+    abort: &AtomicBool,
+    max_retries: i32,
+    speed_limit_bytes_per_second: i32,
 ) -> DownloadRunResult<()> {
-    check_cancelled(cancellation)?;
-    let response = client.get(file.url.clone()).send().map_err(|error| {
-        DownloadRunError::Failed(AppError::new(
-            "download_network_error",
-            format!("Cannot download {}: {error}", file.display_path),
-        ))
-    })?;
-    if !response.status().is_success() {
-        return Err(DownloadRunError::Failed(AppError::new(
-            "download_http_error",
-            format!(
-                "Cannot download {}: ASMR.one returned HTTP {}.",
-                file.display_path,
-                response.status()
-            ),
-        )));
+    let mut retry_attempt = 0_i32;
+    loop {
+        match download_file_once(
+            state,
+            request,
+            client,
+            file,
+            control,
+            abort,
+            speed_limit_bytes_per_second,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(DownloadRunError::Paused) => return Err(DownloadRunError::Paused),
+            Err(DownloadRunError::Cancelled) => return Err(DownloadRunError::Cancelled),
+            Err(DownloadRunError::Failed(error)) => {
+                return Err(DownloadRunError::Failed(error));
+            }
+            Err(DownloadRunError::Retryable(error)) => {
+                if retry_attempt >= max_retries {
+                    let message = if max_retries > 0 {
+                        format!(
+                            "{} Retried {max_retries} times with exponential backoff before giving up.",
+                            error.message
+                        )
+                    } else {
+                        error.message
+                    };
+                    return Err(DownloadRunError::Failed(AppError::new(
+                        &error.code,
+                        message,
+                    )));
+                }
+                retry_attempt += 1;
+                let delay = Duration::from_millis(
+                    100_u64.saturating_mul(1_u64 << (retry_attempt.saturating_sub(1).min(5))),
+                );
+                let _ = state.update_task(&request.task_id, |task| {
+                    task.state = DownloadTaskState::Downloading;
+                    task.retry_attempt = retry_attempt;
+                    task.max_retries = max_retries;
+                    task.error_code = Some("download_retrying".to_owned());
+                    task.error_message = Some(format!(
+                        "下载暂时失败，将在 {} 毫秒后进行第 {} 次重试。",
+                        delay.as_millis(),
+                        retry_attempt
+                    ));
+                });
+                sleep_with_control(control, abort, delay)?;
+            }
+        }
     }
-    if let Some(content_length) = response.content_length()
-        && content_length != file.size_bytes
-    {
-        return Err(DownloadRunError::Failed(AppError::new(
-            "size_mismatch",
-            format!(
-                "{} reported {} bytes but the Remote File Tree expected {} bytes.",
-                file.display_path, content_length, file.size_bytes
-            ),
-        )));
-    }
+}
 
+fn download_file_once(
+    state: &DownloadManagerState,
+    request: &DownloadRequest,
+    client: &Client,
+    file: &DownloadFile,
+    control: &DownloadControl,
+    abort: &AtomicBool,
+    speed_limit_bytes_per_second: i32,
+) -> DownloadRunResult<()> {
+    check_transfer(control, abort)?;
     let destination = request.staging_work_root.join(&file.relative_path);
     if !destination.starts_with(&request.staging_work_root) {
         return Err(DownloadRunError::Failed(AppError::new(
@@ -804,36 +1581,143 @@ fn download_file(
             format!("Cannot create {}: {error}", parent.display()),
         ))
     })?;
+    let partial = partial_path(&destination, &file.display_path)?;
 
-    let file_name = destination
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_owned());
-    let partial = parent.join(format!(".{file_name}.{}.part", request.task_id));
+    let mut resume_from = fs::metadata(&partial)
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if resume_from > file.size_bytes {
+        OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&partial)
+            .map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "staging_write_failed",
+                    format!("Cannot reset {}: {error}", partial.display()),
+                ))
+            })?;
+        resume_from = 0;
+    }
+    if resume_from == file.size_bytes {
+        fs::rename(&partial, &destination).map_err(|error| {
+            DownloadRunError::Failed(AppError::new(
+                "staging_write_failed",
+                format!(
+                    "Cannot finalize staged file {}: {error}",
+                    destination.display()
+                ),
+            ))
+        })?;
+        return Ok(());
+    }
+
+    let mut request_builder = client.get(file.url.clone());
+    if resume_from > 0 {
+        request_builder = request_builder.header("range", format!("bytes={resume_from}-"));
+    }
+    let response = request_builder.send().map_err(|error| {
+        DownloadRunError::Retryable(AppError::new(
+            "download_network_error",
+            format!("Cannot download {}: {error}", file.display_path),
+        ))
+    })?;
+    let status = response.status();
+    let append = if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        if resume_from == 0 {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "download_range_error",
+                format!(
+                    "{} returned partial content without a resumable range.",
+                    file.display_path
+                ),
+            )));
+        }
+        validate_content_range(&response, &file.display_path, resume_from, file.size_bytes)?;
+        if let Some(content_length) = response.content_length()
+            && content_length != file.size_bytes.saturating_sub(resume_from)
+        {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "size_mismatch",
+                format!(
+                    "{} reported {} remaining bytes but {} were expected.",
+                    file.display_path,
+                    content_length,
+                    file.size_bytes.saturating_sub(resume_from)
+                ),
+            )));
+        }
+        true
+    } else if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        return Err(DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!(
+                "{} could not satisfy range starting at byte {}.",
+                file.display_path, resume_from
+            ),
+        )));
+    } else if status.is_success() {
+        if resume_from > 0 {
+            resume_from = 0;
+        }
+        if let Some(content_length) = response.content_length()
+            && content_length != file.size_bytes
+        {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "size_mismatch",
+                format!(
+                    "{} reported {} bytes but the Remote File Tree expected {} bytes.",
+                    file.display_path, content_length, file.size_bytes
+                ),
+            )));
+        }
+        false
+    } else {
+        let error = AppError::new(
+            "download_http_error",
+            format!(
+                "Cannot download {}: ASMR.one returned HTTP {}.",
+                file.display_path, status
+            ),
+        );
+        return if status == reqwest::StatusCode::REQUEST_TIMEOUT
+            || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            || status.is_server_error()
+        {
+            Err(DownloadRunError::Retryable(error))
+        } else {
+            Err(DownloadRunError::Failed(error))
+        };
+    };
+
     let mut output = OpenOptions::new()
+        .create(true)
         .write(true)
-        .create_new(true)
+        .append(append)
+        .truncate(!append)
         .open(&partial)
         .map_err(|error| {
             DownloadRunError::Failed(AppError::new(
                 "staging_write_failed",
-                format!(
-                    "Cannot create temporary file {}: {error}",
-                    partial.display()
-                ),
+                format!("Cannot open temporary file {}: {error}", partial.display()),
             ))
         })?;
 
-    let mut response = response.take(file.size_bytes.saturating_add(1));
+    let remaining = file.size_bytes.saturating_sub(resume_from);
+    let mut response = response.take(remaining.saturating_add(1));
     let mut buffer = vec![0_u8; READ_CHUNK_BYTES];
-    let mut written = 0_u64;
+    let mut written = resume_from;
     let mut last_progress = Instant::now();
     let result = loop {
-        check_cancelled(cancellation)?;
+        if let Err(error) = check_transfer(control, abort) {
+            break Err(error);
+        }
         let read = match response.read(&mut buffer) {
             Ok(read) => read,
             Err(error) => {
-                break Err(DownloadRunError::Failed(AppError::new(
+                break Err(DownloadRunError::Retryable(AppError::new(
                     "download_read_error",
                     format!("Cannot read {}: {error}", file.display_path),
                 )));
@@ -866,21 +1750,32 @@ fn download_file(
                 format!("Cannot write {}: {error}", partial.display()),
             )));
         }
+        if let Err(error) = throttle_bytes(
+            &state.rate_limiter,
+            u64::try_from(read).unwrap_or(u64::MAX),
+            speed_limit_bytes_per_second,
+            control,
+            abort,
+        ) {
+            break Err(error);
+        }
         if last_progress.elapsed() >= PROGRESS_INTERVAL {
+            let active_files = state
+                .tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&request.task_id)
+                .map(|task| task.active_files)
+                .unwrap_or(1);
+            refresh_task_progress(state, request, active_files, Some(&file.display_path));
             let _ = state.update_task(&request.task_id, |task| {
-                task.current_file_path = Some(file.display_path.clone());
                 task.current_file_bytes = i64::try_from(written).unwrap_or(i64::MAX);
-                task.current_file_size_bytes = i64::try_from(file.size_bytes).unwrap_or(i64::MAX);
-                task.completed_files = completed_files;
-                task.transferred_bytes =
-                    i64::try_from(completed_bytes.saturating_add(written)).unwrap_or(i64::MAX);
             });
             last_progress = Instant::now();
         }
     };
 
     if let Err(error) = output.flush() {
-        let _ = fs::remove_file(&partial);
         return Err(DownloadRunError::Failed(AppError::new(
             "staging_write_failed",
             format!("Cannot flush {}: {error}", partial.display()),
@@ -888,12 +1783,10 @@ fn download_file(
     }
     drop(output);
     if let Err(error) = result {
-        let _ = fs::remove_file(&partial);
         return Err(error);
     }
     if written != file.size_bytes {
-        let _ = fs::remove_file(&partial);
-        return Err(DownloadRunError::Failed(AppError::new(
+        return Err(DownloadRunError::Retryable(AppError::new(
             "size_mismatch",
             format!(
                 "{} downloaded {} bytes but the Remote File Tree expected {} bytes.",
@@ -908,7 +1801,6 @@ fn download_file(
         ))
     })?;
     if metadata.len() != file.size_bytes {
-        let _ = fs::remove_file(&partial);
         return Err(DownloadRunError::Failed(AppError::new(
             "size_mismatch",
             format!(
@@ -919,13 +1811,83 @@ fn download_file(
             ),
         )));
     }
-    if let Err(error) = fs::rename(&partial, &destination) {
-        let _ = fs::remove_file(&partial);
-        return Err(DownloadRunError::Failed(AppError::new(
+    fs::rename(&partial, &destination).map_err(|error| {
+        DownloadRunError::Failed(AppError::new(
             "staging_write_failed",
             format!(
                 "Cannot finalize staged file {}: {error}",
                 destination.display()
+            ),
+        ))
+    })?;
+    Ok(())
+}
+
+fn partial_path(destination: &Path, display_path: &str) -> DownloadRunResult<PathBuf> {
+    let parent = destination.parent().ok_or_else(|| {
+        DownloadRunError::Failed(AppError::new(
+            "staging_write_failed",
+            format!("Cannot determine the parent of {display_path}."),
+        ))
+    })?;
+    let file_name = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned());
+    Ok(parent.join(format!(".{file_name}.asmr-sync.part")))
+}
+
+fn validate_content_range(
+    response: &reqwest::blocking::Response,
+    display_path: &str,
+    expected_start: u64,
+    expected_total: u64,
+) -> DownloadRunResult<()> {
+    let value = response
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| {
+            DownloadRunError::Failed(AppError::new(
+                "download_range_error",
+                format!("{display_path} did not include a Content-Range header."),
+            ))
+        })?;
+    let (range, total) = value.split_once('/').ok_or_else(|| {
+        DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!("{display_path} returned an invalid Content-Range header."),
+        ))
+    })?;
+    let (_, start) = range.split_once(' ').ok_or_else(|| {
+        DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!("{display_path} returned an invalid Content-Range range."),
+        ))
+    })?;
+    let (start, _) = start.split_once('-').ok_or_else(|| {
+        DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!("{display_path} returned an invalid Content-Range range."),
+        ))
+    })?;
+    let start = start.parse::<u64>().map_err(|error| {
+        DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!("{display_path} returned an invalid range start: {error}"),
+        ))
+    })?;
+    let total = total.parse::<u64>().map_err(|error| {
+        DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!("{display_path} returned an invalid total size: {error}"),
+        ))
+    })?;
+    if start != expected_start || total != expected_total {
+        return Err(DownloadRunError::Failed(AppError::new(
+            "download_range_error",
+            format!(
+                "{display_path} resumed at byte {start} of {total}, but byte {expected_start} of {expected_total} was expected."
             ),
         )));
     }
@@ -934,14 +1896,14 @@ fn download_file(
 
 fn commit_to_finalize_directory(
     request: &DownloadRequest,
-    cancellation: &AtomicBool,
+    control: &DownloadControl,
 ) -> DownloadRunResult<()> {
-    check_cancelled(cancellation)?;
+    check_control(control)?;
     let finalize_stage =
         create_unique_finalize_stage(&request.finalize_directory, &request.task_id)?;
     let copy_result = (|| -> DownloadRunResult<()> {
         for file in &request.files {
-            check_cancelled(cancellation)?;
+            check_control(control)?;
             let source = request.staging_work_root.join(&file.relative_path);
             let destination = finalize_stage.join(&file.relative_path);
             let parent = destination.parent().ok_or_else(|| {
@@ -987,7 +1949,7 @@ fn commit_to_finalize_directory(
                 )));
             }
         }
-        check_cancelled(cancellation)?;
+        check_control(control)?;
         let target = request.library_root.join(&request.work_id);
         match fs::symlink_metadata(&target) {
             Ok(_) => {
@@ -1004,7 +1966,7 @@ fn commit_to_finalize_directory(
                 )));
             }
         }
-        check_cancelled(cancellation)?;
+        check_control(control)?;
         fs::rename(&finalize_stage, &target).map_err(|error| {
             DownloadRunError::Failed(AppError::new(
                 "work_root_commit_failed",
@@ -1054,11 +2016,75 @@ fn create_unique_finalize_stage(
     )))
 }
 
-fn check_cancelled(cancellation: &AtomicBool) -> DownloadRunResult<()> {
-    if cancellation.load(Ordering::SeqCst) {
-        Err(DownloadRunError::Cancelled)
+fn check_transfer(control: &DownloadControl, abort: &AtomicBool) -> DownloadRunResult<()> {
+    check_control(control)?;
+    if abort.load(Ordering::SeqCst) {
+        Err(DownloadRunError::Failed(AppError::new(
+            "download_aborted",
+            "Another file in this Work stopped downloading.",
+        )))
     } else {
         Ok(())
+    }
+}
+
+struct RateLimiter {
+    next_available: Mutex<Instant>,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self {
+            next_available: Mutex::new(Instant::now()),
+        }
+    }
+}
+
+fn throttle_bytes(
+    limiter: &RateLimiter,
+    bytes: u64,
+    speed_limit_bytes_per_second: i32,
+    control: &DownloadControl,
+    abort: &AtomicBool,
+) -> DownloadRunResult<()> {
+    let rate = u64::try_from(speed_limit_bytes_per_second).unwrap_or(0);
+    if rate == 0 || bytes == 0 {
+        return Ok(());
+    }
+    let now = Instant::now();
+    let sleep_for = {
+        let mut next = limiter
+            .next_available
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let start = (*next).max(now);
+        let reservation = Duration::from_secs_f64(bytes as f64 / rate as f64);
+        let ready_at = start + reservation;
+        *next = ready_at;
+        ready_at.saturating_duration_since(now)
+    };
+    sleep_with_control(control, abort, sleep_for)
+}
+
+fn sleep_with_control(
+    control: &DownloadControl,
+    abort: &AtomicBool,
+    duration: Duration,
+) -> DownloadRunResult<()> {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        check_transfer(control, abort)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+    check_transfer(control, abort)
+}
+
+fn check_control(control: &DownloadControl) -> DownloadRunResult<()> {
+    match control.requested() {
+        CONTROL_PAUSE => Err(DownloadRunError::Paused),
+        CONTROL_CANCEL => Err(DownloadRunError::Cancelled),
+        _ => Ok(()),
     }
 }
 

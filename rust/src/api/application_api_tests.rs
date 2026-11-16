@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 
-use super::{AppError, ApplicationApi};
+use super::{AppError, ApplicationApi, DownloadSettingsView};
 use crate::application::PlatformVolumeResolver;
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, LoginSession, UserState};
 use crate::credential_vault::CredentialVault;
@@ -58,6 +58,52 @@ fn initializing_portable_app_creates_local_storage_and_database() {
     assert!(Path::new(&snapshot.database_path).is_file());
     assert_eq!(snapshot.settings.library_root, None);
     assert_eq!(snapshot.settings.finalize_directory, None);
+}
+
+#[test]
+fn download_resource_defaults_are_observable_and_persist_across_restart() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let defaults = api.snapshot().settings.download;
+
+    assert_eq!(defaults.max_concurrent_works, 1);
+    assert_eq!(defaults.files_per_work, 2);
+    assert_eq!(defaults.timeout_seconds, 300);
+    assert_eq!(defaults.speed_limit_bytes_per_second, 0);
+    assert_eq!(defaults.max_retries, 3);
+
+    let saved = api
+        .save_download_settings(DownloadSettingsView {
+            max_concurrent_works: 2,
+            files_per_work: 3,
+            timeout_seconds: 45,
+            speed_limit_bytes_per_second: 1_500_000,
+            max_retries: 4,
+        })
+        .expect("valid download settings should be accepted");
+
+    assert_eq!(
+        saved.settings.download,
+        DownloadSettingsView {
+            max_concurrent_works: 2,
+            files_per_work: 3,
+            timeout_seconds: 45,
+            speed_limit_bytes_per_second: 1_500_000,
+            max_retries: 4,
+        }
+    );
+    assert!(
+        std::fs::read_dir(program_dir.path().join("data"))
+            .expect("data directory")
+            .any(|entry| entry.expect("data entry").file_name() == "asmr_sync.sqlite3"),
+        "download settings must be stored in the application database"
+    );
+
+    let restarted = initialize_test_api(program_dir.path()).expect("application should restart");
+    assert_eq!(
+        restarted.snapshot().settings.download,
+        saved.settings.download
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements tickets 01 through 04:
+This branch implements tickets 01 through 05:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -23,13 +23,21 @@ This branch implements tickets 01 through 04:
 - application-local staging with content-length and expected-size verification
 - same-volume finalize staging and atomic Work Root rename into the Library Root
 - typed download task states plus streamed overall/file progress, current file,
-  byte counts, cancellation, and recoverable failures in the discovery UI
+  byte counts, pause/resume/restart/cancel controls, explicit staging cleanup,
+  retry-attempt visibility, and recoverable failures in the discovery UI
+- HTTP Range resume from retained partial files while preserving completed files
+- three-attempt exponential-backoff retry behavior with permanent-failure stops
+- configurable Work concurrency, per-Work file parallelism, timeout, speed limit,
+  and retry count with conservative product defaults
+- SQLite-persisted download task metadata and settings, including recovery after
+  application restart
+- pre-start free-space checks for application staging and the finalize volume
 
 Passwords are only sent in the login request and are never written to SQLite,
 settings, logs, or the Credential Manager. Manual file selection, Overlay
-Download, pause/resume, automatic sources, scheduling, and exclusion rules remain
-outside this branch. New downloads never write manifests or downloader state
-inside a Work Root.
+Download, automatic sources, scheduling, and exclusion rules remain outside
+this branch. New downloads never write manifests or downloader state inside a
+Work Root; task metadata lives in `data/` and resumable bytes live in `temp/`.
 
 ## Runtime layout
 
@@ -125,8 +133,14 @@ case-insensitively, or conflict as both a file and a directory.
 Downloads write temporary per-file names under the application `temp/`
 directory. A completed Work is copied into a unique staging directory on the
 Library Root volume, then atomically renamed to `LibraryRoot/<WorkID>`. Any
-failure or cancellation leaves the recoverable application staging directory in
-place and does not expose the final Work Root.
+failure, pause, or cancellation leaves the recoverable application staging
+directory in place and does not expose the final Work Root. Cancelled or failed
+staging can be removed explicitly from the download panel.
+
+Download resources default to one simultaneous Work, two parallel files per
+Work, one HTTP connection per file, 300-second requests, unlimited bandwidth,
+and three retries. Settings are stored in SQLite. Before a task starts, the app
+checks free space on both the application temp volume and the finalize volume.
 
 ## Tests
 
