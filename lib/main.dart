@@ -585,6 +585,10 @@ class _SettingsPageState extends State<_SettingsPage> {
   late final TextEditingController _timeoutSecondsController;
   late final TextEditingController _speedLimitController;
   late final TextEditingController _maxRetriesController;
+  late final TextEditingController _automaticScheduleTimeController;
+  late final TextEditingController _automaticScheduleTimezoneController;
+  late final TextEditingController _automaticScheduleMaxWorksController;
+  late final TextEditingController _automaticScheduleMaxGigabytesController;
 
   @override
   void initState() {
@@ -612,6 +616,19 @@ class _SettingsPageState extends State<_SettingsPage> {
     _maxRetriesController = TextEditingController(
       text: widget.state.maxRetries.toString(),
     );
+    final schedule = widget.state.automaticScheduleStatus.config;
+    _automaticScheduleTimeController = TextEditingController(
+      text: schedule.timeOfDay,
+    );
+    _automaticScheduleTimezoneController = TextEditingController(
+      text: schedule.timezone,
+    );
+    _automaticScheduleMaxWorksController = TextEditingController(
+      text: schedule.maxNewWorksPerDay.toString(),
+    );
+    _automaticScheduleMaxGigabytesController = TextEditingController(
+      text: _gigabytesText(schedule.maxDownloadBytesPerDay),
+    );
   }
 
   @override
@@ -637,6 +654,17 @@ class _SettingsPageState extends State<_SettingsPage> {
       widget.state.speedLimitBytesPerSecond.toString(),
     );
     _syncText(_maxRetriesController, widget.state.maxRetries.toString());
+    final schedule = widget.state.automaticScheduleStatus.config;
+    _syncText(_automaticScheduleTimeController, schedule.timeOfDay);
+    _syncText(_automaticScheduleTimezoneController, schedule.timezone);
+    _syncText(
+      _automaticScheduleMaxWorksController,
+      schedule.maxNewWorksPerDay.toString(),
+    );
+    _syncText(
+      _automaticScheduleMaxGigabytesController,
+      _gigabytesText(schedule.maxDownloadBytesPerDay),
+    );
   }
 
   void _syncText(TextEditingController controller, String value) {
@@ -659,7 +687,212 @@ class _SettingsPageState extends State<_SettingsPage> {
     _timeoutSecondsController.dispose();
     _speedLimitController.dispose();
     _maxRetriesController.dispose();
+    _automaticScheduleTimeController.dispose();
+    _automaticScheduleTimezoneController.dispose();
+    _automaticScheduleMaxWorksController.dispose();
+    _automaticScheduleMaxGigabytesController.dispose();
     super.dispose();
+  }
+
+  Widget _buildAutomaticScheduleSection(
+    BuildContext context,
+    AppState state,
+    ThemeData theme,
+  ) {
+    final schedule = state.automaticScheduleStatus;
+    final config = schedule.config;
+    final busy = state.automaticScheduleBusy || state.automaticSyncRunning;
+    final nextRun = _formatScheduleTime(
+      schedule.nextRunAtEpochSeconds,
+      config.timezone,
+    );
+    final lastRun = schedule.lastRun;
+    final lastRunLabel = lastRun == null
+        ? '上次自动同步：尚未运行'
+        : '${lastRun.trigger == AutomaticSyncTrigger.scheduled ? '定时同步' : '立即同步'} · '
+              '${_syncRunStatusLabel(lastRun.status)} · '
+              '恢复 ${lastRun.resumedTasks} 个任务，启动 ${lastRun.startedNewWorks} 个新作品'
+              '${lastRun.skippedCandidates > 0 ? '，跳过 ${lastRun.skippedCandidates} 个候选' : ''}';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('自动同步调度与预算', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 6),
+            Text(
+              '默认每天 03:00 Asia/Shanghai 运行；预算按上海当地日切分，手动任务不计入。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              key: const Key('automaticScheduleEnabledSwitch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('启用每日自动同步'),
+              subtitle: const Text('仅当应用进程运行时触发。'),
+              value: config.enabled,
+              onChanged: busy
+                  ? null
+                  : widget.controller.setAutomaticScheduleEnabledDraft,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              children: [
+                SizedBox(
+                  width: 190,
+                  child: TextField(
+                    key: const Key('automaticScheduleTimeField'),
+                    controller: _automaticScheduleTimeController,
+                    enabled: !busy,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '每日执行时间',
+                      hintText: 'HH:mm',
+                    ),
+                    onChanged: widget.controller.setAutomaticScheduleTimeDraft,
+                  ),
+                ),
+                SizedBox(
+                  width: 220,
+                  child: TextField(
+                    key: const Key('automaticScheduleTimezoneField'),
+                    controller: _automaticScheduleTimezoneController,
+                    enabled: !busy,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '时区',
+                      helperText: '当前支持 Asia/Shanghai、UTC',
+                    ),
+                    onChanged:
+                        widget.controller.setAutomaticScheduleTimezoneDraft,
+                  ),
+                ),
+                SizedBox(
+                  width: 190,
+                  child: TextField(
+                    key: const Key('automaticScheduleMaxWorksField'),
+                    controller: _automaticScheduleMaxWorksController,
+                    enabled: !busy,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '每日新作品上限',
+                      helperText: '默认 5',
+                    ),
+                    onChanged:
+                        widget.controller.setAutomaticScheduleMaxWorksDraft,
+                  ),
+                ),
+                SizedBox(
+                  width: 190,
+                  child: TextField(
+                    key: const Key('automaticScheduleMaxGigabytesField'),
+                    controller: _automaticScheduleMaxGigabytesController,
+                    enabled: !busy,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '每日下载上限（GB）',
+                      helperText: '默认 20 GB',
+                    ),
+                    onChanged: widget
+                        .controller
+                        .setAutomaticScheduleMaxGigabytesDraft,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  key: const Key('saveAutomaticScheduleButton'),
+                  onPressed: busy
+                      ? null
+                      : widget.controller.saveAutomaticSchedule,
+                  icon: state.automaticScheduleBusy
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: const Text('保存调度设置'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('syncNowButton'),
+                  onPressed: busy ? null : widget.controller.syncNow,
+                  icon: state.automaticSyncRunning
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync),
+                  label: Text(state.automaticSyncRunning ? '正在同步' : '立即同步'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '下次运行：${config.enabled ? nextRun : '已停用'}',
+                    key: const Key('automaticScheduleNextRun'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '今日预算：启动 ${schedule.usage.newWorksStarted} / '
+                    '${config.maxNewWorksPerDay} 个作品 · 实际下载 '
+                    '${_formatByteCount(schedule.usage.downloadedBytes)} / '
+                    '${_formatByteCount(config.maxDownloadBytesPerDay)}',
+                    key: const Key('automaticBudgetUsage'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    lastRunLabel,
+                    key: lastRun == null
+                        ? const Key('automaticLastRunEmpty')
+                        : const Key('automaticLastRunSummary'),
+                  ),
+                  if (lastRun != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      lastRun.message,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (state.automaticScheduleError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                state.automaticScheduleError!,
+                key: const Key('automaticScheduleError'),
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -869,6 +1102,10 @@ class _SettingsPageState extends State<_SettingsPage> {
                         const SizedBox(height: 32),
                         const Divider(),
                         const SizedBox(height: 16),
+                        _buildAutomaticScheduleSection(context, state, theme),
+                        const SizedBox(height: 32),
+                        const Divider(),
+                        const SizedBox(height: 16),
                         Text('应用数据', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 8),
                         _PathRow(label: '数据目录', value: state.dataDirectory),
@@ -898,6 +1135,51 @@ class _SettingsPageState extends State<_SettingsPage> {
       ],
     );
   }
+}
+
+String _gigabytesText(int bytes) {
+  final gigabytes = bytes / (1024 * 1024 * 1024);
+  return gigabytes == gigabytes.roundToDouble()
+      ? gigabytes.toStringAsFixed(0)
+      : gigabytes.toStringAsFixed(2);
+}
+
+String _formatByteCount(int bytes) {
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+  final units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  final digits = unitIndex >= 1 ? 2 : (value >= 10 ? 1 : 2);
+  return '${value.toStringAsFixed(digits)} ${units[unitIndex]}';
+}
+
+String _formatScheduleTime(int? epochSeconds, String timezone) {
+  if (epochSeconds == null) {
+    return '尚未安排';
+  }
+  final offsetHours = timezone == 'UTC' ? 0 : 8;
+  final local = DateTime.fromMillisecondsSinceEpoch(
+    epochSeconds * 1000,
+    isUtc: true,
+  ).add(Duration(hours: offsetHours));
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)} ($timezone)';
+}
+
+String _syncRunStatusLabel(AutomaticSyncRunStatus status) {
+  return switch (status) {
+    AutomaticSyncRunStatus.completed => '完成',
+    AutomaticSyncRunStatus.budgetExhausted => '预算已用尽',
+    AutomaticSyncRunStatus.paused => '已暂停',
+    AutomaticSyncRunStatus.failed => '失败',
+  };
 }
 
 class _AccountSection extends StatelessWidget {

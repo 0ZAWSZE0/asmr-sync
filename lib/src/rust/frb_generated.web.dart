@@ -69,6 +69,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
 
   @protected
+  AutomaticBudgetUsageView dco_decode_automatic_budget_usage_view(dynamic raw);
+
+  @protected
   AutomaticCandidateExecutionView dco_decode_automatic_candidate_execution_view(
     dynamic raw,
   );
@@ -104,6 +107,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AutomaticCandidateView dco_decode_automatic_candidate_view(dynamic raw);
 
   @protected
+  AutomaticScheduleConfigView dco_decode_automatic_schedule_config_view(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticScheduleStatusView dco_decode_automatic_schedule_status_view(
+    dynamic raw,
+  );
+
+  @protected
   AutomaticSourceConfigView dco_decode_automatic_source_config_view(
     dynamic raw,
   );
@@ -132,12 +145,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutomaticSyncRunStatus dco_decode_automatic_sync_run_status(dynamic raw);
+
+  @protected
+  AutomaticSyncRunSummaryView dco_decode_automatic_sync_run_summary_view(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticSyncTrigger dco_decode_automatic_sync_trigger(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AutomaticScheduleConfigView
+  dco_decode_box_autoadd_automatic_schedule_config_view(dynamic raw);
 
   @protected
   AutomaticSourceConfigView dco_decode_box_autoadd_automatic_source_config_view(
     dynamic raw,
   );
+
+  @protected
+  AutomaticSyncRunSummaryView
+  dco_decode_box_autoadd_automatic_sync_run_summary_view(dynamic raw);
 
   @protected
   DownloadSettingsView dco_decode_box_autoadd_download_settings_view(
@@ -294,6 +326,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  AutomaticSyncRunSummaryView?
+  dco_decode_opt_box_autoadd_automatic_sync_run_summary_view(dynamic raw);
+
+  @protected
   DownloadTaskView? dco_decode_opt_box_autoadd_download_task_view(dynamic raw);
 
   @protected
@@ -377,6 +413,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
 
   @protected
+  AutomaticBudgetUsageView sse_decode_automatic_budget_usage_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AutomaticCandidateExecutionView sse_decode_automatic_candidate_execution_view(
     SseDeserializer deserializer,
   );
@@ -416,6 +457,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutomaticScheduleConfigView sse_decode_automatic_schedule_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticScheduleStatusView sse_decode_automatic_schedule_status_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AutomaticSourceConfigView sse_decode_automatic_source_config_view(
     SseDeserializer deserializer,
   );
@@ -446,10 +497,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutomaticSyncRunStatus sse_decode_automatic_sync_run_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSyncRunSummaryView sse_decode_automatic_sync_run_summary_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSyncTrigger sse_decode_automatic_sync_trigger(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  AutomaticScheduleConfigView
+  sse_decode_box_autoadd_automatic_schedule_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AutomaticSourceConfigView sse_decode_box_autoadd_automatic_source_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSyncRunSummaryView
+  sse_decode_box_autoadd_automatic_sync_run_summary_view(
     SseDeserializer deserializer,
   );
 
@@ -650,6 +728,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  AutomaticSyncRunSummaryView?
+  sse_decode_opt_box_autoadd_automatic_sync_run_summary_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DownloadTaskView? sse_decode_opt_box_autoadd_download_task_view(
     SseDeserializer deserializer,
   );
@@ -750,6 +834,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
 
   @protected
+  void sse_encode_automatic_budget_usage_view(
+    AutomaticBudgetUsageView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_automatic_candidate_execution_view(
     AutomaticCandidateExecutionView self,
     SseSerializer serializer,
@@ -798,6 +888,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_automatic_schedule_config_view(
+    AutomaticScheduleConfigView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_schedule_status_view(
+    AutomaticScheduleStatusView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_automatic_source_config_view(
     AutomaticSourceConfigView self,
     SseSerializer serializer,
@@ -834,11 +936,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_automatic_sync_run_status(
+    AutomaticSyncRunStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_sync_run_summary_view(
+    AutomaticSyncRunSummaryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_sync_trigger(
+    AutomaticSyncTrigger self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_automatic_schedule_config_view(
+    AutomaticScheduleConfigView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_automatic_source_config_view(
     AutomaticSourceConfigView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_automatic_sync_run_summary_view(
+    AutomaticSyncRunSummaryView self,
     SseSerializer serializer,
   );
 
@@ -1087,6 +1219,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_automatic_sync_run_summary_view(
+    AutomaticSyncRunSummaryView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_download_task_view(

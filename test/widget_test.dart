@@ -10,6 +10,9 @@ class FakeAppController extends AppController {
   AppState _state;
   String? savedLibraryRoot;
   String? savedFinalizeDirectory;
+  AutomaticScheduleConfig? savedAutomaticSchedule;
+  AutomaticScheduleStatus? syncNowResult;
+  int syncNowCalls = 0;
   int? savedMaxConcurrentWorks;
   int? savedFilesPerWork;
   int? savedTimeoutSeconds;
@@ -84,6 +87,94 @@ class FakeAppController extends AppController {
   @override
   void setMaxRetriesDraft(String value) {
     _state = _state.copyWith(maxRetries: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
+  void setAutomaticScheduleEnabledDraft(bool value) {
+    _setScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(enabled: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleTimeDraft(String value) {
+    _setScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(timeOfDay: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleTimezoneDraft(String value) {
+    _setScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(timezone: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleMaxWorksDraft(String value) {
+    final parsed = int.tryParse(value);
+    if (parsed != null) {
+      _setScheduleConfig(
+        _state.automaticScheduleStatus.config.copyWith(
+          maxNewWorksPerDay: parsed,
+        ),
+      );
+    }
+  }
+
+  @override
+  void setAutomaticScheduleMaxGigabytesDraft(String value) {
+    final parsed = double.tryParse(value.replaceAll(',', '.'));
+    if (parsed != null) {
+      _setScheduleConfig(
+        _state.automaticScheduleStatus.config.copyWith(
+          maxDownloadBytesPerDay: (parsed * 1024 * 1024 * 1024).round(),
+        ),
+      );
+    }
+  }
+
+  void _setScheduleConfig(AutomaticScheduleConfig config) {
+    _state = _state.copyWith(
+      automaticScheduleStatus: AutomaticScheduleStatus(
+        config: config,
+        nextRunAtEpochSeconds:
+            _state.automaticScheduleStatus.nextRunAtEpochSeconds,
+        lastRun: _state.automaticScheduleStatus.lastRun,
+        usage: _state.automaticScheduleStatus.usage,
+      ),
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> saveAutomaticSchedule() async {
+    final config = _state.automaticScheduleStatus.config;
+    savedAutomaticSchedule = config;
+    _state = _state.copyWith(
+      automaticScheduleStatus: AutomaticScheduleStatus(
+        config: config,
+        nextRunAtEpochSeconds:
+            _state.automaticScheduleStatus.nextRunAtEpochSeconds,
+        lastRun: _state.automaticScheduleStatus.lastRun,
+        usage: _state.automaticScheduleStatus.usage,
+      ),
+      notice: '自动同步设置已保存',
+      clearAutomaticScheduleError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> syncNow() async {
+    syncNowCalls++;
+    _state = _state.copyWith(
+      automaticScheduleStatus:
+          syncNowResult ?? _state.automaticScheduleStatus,
+      automaticSyncRunning: false,
+      clearAutomaticScheduleError: true,
+    );
     notifyListeners();
   }
 
@@ -986,6 +1077,11 @@ void main() {
       await tester.pump();
 
       expect(find.text('待处理候选'), findsOneWidget);
+      expect(
+        find.byKey(const Key('automaticCandidateBudgetStatus')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('0 / 5'), findsOneWidget);
       expect(find.byKey(const Key('pendingCandidate-7')), findsOneWidget);
       expect(find.text('RJ01700554'), findsNWidgets(2));
       expect(find.text('持久化候选作品'), findsNWidgets(2));
@@ -1068,5 +1164,162 @@ void main() {
     expect(find.text('track.mp3'), findsOneWidget);
     expect(find.byKey(const Key('candidateProgressBytes-8')), findsOneWidget);
     expect(find.byKey(const Key('downloadAutomaticCandidate-8')), findsNothing);
+  });
+
+  testWidgets('user can configure and save the daily automatic schedule', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      const AppState(
+        initialized: true,
+        automaticScheduleStatus: AutomaticScheduleStatus(
+          config: AutomaticScheduleConfig(
+            enabled: true,
+            timeOfDay: '03:00',
+            timezone: 'Asia/Shanghai',
+            maxNewWorksPerDay: 5,
+            maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+          ),
+          usage: AutomaticBudgetUsage(
+            day: '2026-11-16',
+            newWorksStarted: 0,
+            downloadedBytes: 0,
+          ),
+        ),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+
+    expect(find.text('自动同步调度与预算'), findsOneWidget);
+    final timeField = find.byKey(const Key('automaticScheduleTimeField'));
+    await tester.ensureVisible(timeField);
+    await tester.enterText(timeField, '04:15');
+    await tester.enterText(
+      find.byKey(const Key('automaticScheduleTimezoneField')),
+      'Asia/Shanghai',
+    );
+    await tester.enterText(
+      find.byKey(const Key('automaticScheduleMaxWorksField')),
+      '2',
+    );
+    await tester.enterText(
+      find.byKey(const Key('automaticScheduleMaxGigabytesField')),
+      '8',
+    );
+    final saveButton = find.byKey(const Key('saveAutomaticScheduleButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.tap(saveButton);
+    await tester.pump();
+
+    expect(controller.savedAutomaticSchedule?.timeOfDay, '04:15');
+    expect(controller.savedAutomaticSchedule?.timezone, 'Asia/Shanghai');
+    expect(controller.savedAutomaticSchedule?.maxNewWorksPerDay, 2);
+    expect(
+      controller.savedAutomaticSchedule?.maxDownloadBytesPerDay,
+      8 * 1024 * 1024 * 1024,
+    );
+  });
+
+  testWidgets('schedule card shows budget, empty last run, and sync now result', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      const AppState(
+        initialized: true,
+        automaticScheduleStatus: AutomaticScheduleStatus(
+          config: AutomaticScheduleConfig(
+            enabled: true,
+            timeOfDay: '03:00',
+            timezone: 'Asia/Shanghai',
+            maxNewWorksPerDay: 5,
+            maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+          ),
+          usage: AutomaticBudgetUsage(
+            day: '2026-11-16',
+            newWorksStarted: 1,
+            downloadedBytes: 9,
+          ),
+        ),
+      ),
+    );
+    controller.syncNowResult = const AutomaticScheduleStatus(
+      config: AutomaticScheduleConfig(
+        enabled: true,
+        timeOfDay: '03:00',
+        timezone: 'Asia/Shanghai',
+        maxNewWorksPerDay: 5,
+        maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+      ),
+      usage: AutomaticBudgetUsage(
+        day: '2026-11-16',
+        newWorksStarted: 2,
+        downloadedBytes: 18,
+      ),
+      lastRun: AutomaticSyncRunSummary(
+        trigger: AutomaticSyncTrigger.syncNow,
+        status: AutomaticSyncRunStatus.completed,
+        startedAtEpochSeconds: 1794792600,
+        finishedAtEpochSeconds: 1794792610,
+        resumedTasks: 0,
+        startedNewWorks: 1,
+        skippedCandidates: 0,
+        message: '自动同步完成：恢复 0 个任务，启动 1 个新自动作品。',
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+
+    expect(find.byKey(const Key('automaticBudgetUsage')), findsOneWidget);
+    expect(find.textContaining('启动 1 / 5'), findsOneWidget);
+    expect(find.textContaining('9 B / 20.00 GB'), findsOneWidget);
+    expect(find.byKey(const Key('automaticLastRunEmpty')), findsOneWidget);
+
+    final syncButton = find.byKey(const Key('syncNowButton'));
+    await tester.ensureVisible(syncButton);
+    await tester.tap(syncButton);
+    await tester.pump();
+
+    expect(controller.syncNowCalls, 1);
+    expect(find.textContaining('启动 2 / 5'), findsOneWidget);
+    expect(find.textContaining('18 B / 20.00 GB'), findsOneWidget);
+    expect(
+      find.text('自动同步完成：恢复 0 个任务，启动 1 个新自动作品。'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('schedule errors remain visible and actionable', (tester) async {
+    final controller = FakeAppController(
+      const AppState(
+        initialized: true,
+        automaticScheduleStatus: AutomaticScheduleStatus(
+          config: AutomaticScheduleConfig(
+            enabled: true,
+            timeOfDay: '03:00',
+            timezone: 'Asia/Shanghai',
+            maxNewWorksPerDay: 5,
+            maxDownloadBytesPerDay: 20 * 1024 * 1024 * 1024,
+          ),
+          usage: AutomaticBudgetUsage(
+            day: '2026-11-16',
+            newWorksStarted: 0,
+            downloadedBytes: 0,
+          ),
+        ),
+        automaticScheduleError: '自动同步失败：无法连接 ASMR.one，请稍后重试。',
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+
+    expect(find.byKey(const Key('automaticScheduleError')), findsOneWidget);
+    expect(find.textContaining('无法连接 ASMR.one'), findsOneWidget);
   });
 }

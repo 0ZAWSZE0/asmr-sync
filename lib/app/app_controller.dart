@@ -817,6 +817,166 @@ class ExclusionRuleInputView {
 }
 
 @immutable
+class AutomaticScheduleConfig {
+  const AutomaticScheduleConfig({
+    this.enabled = true,
+    this.timeOfDay = '03:00',
+    this.timezone = 'Asia/Shanghai',
+    this.maxNewWorksPerDay = 5,
+    this.maxDownloadBytesPerDay = 20 * 1024 * 1024 * 1024,
+  });
+
+  final bool enabled;
+  final String timeOfDay;
+  final String timezone;
+  final int maxNewWorksPerDay;
+  final int maxDownloadBytesPerDay;
+
+  AutomaticScheduleConfig copyWith({
+    bool? enabled,
+    String? timeOfDay,
+    String? timezone,
+    int? maxNewWorksPerDay,
+    int? maxDownloadBytesPerDay,
+  }) {
+    return AutomaticScheduleConfig(
+      enabled: enabled ?? this.enabled,
+      timeOfDay: timeOfDay ?? this.timeOfDay,
+      timezone: timezone ?? this.timezone,
+      maxNewWorksPerDay: maxNewWorksPerDay ?? this.maxNewWorksPerDay,
+      maxDownloadBytesPerDay:
+          maxDownloadBytesPerDay ?? this.maxDownloadBytesPerDay,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticScheduleConfig &&
+        other.enabled == enabled &&
+        other.timeOfDay == timeOfDay &&
+        other.timezone == timezone &&
+        other.maxNewWorksPerDay == maxNewWorksPerDay &&
+        other.maxDownloadBytesPerDay == maxDownloadBytesPerDay;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    enabled,
+    timeOfDay,
+    timezone,
+    maxNewWorksPerDay,
+    maxDownloadBytesPerDay,
+  );
+}
+
+enum AutomaticSyncTrigger { scheduled, syncNow }
+
+enum AutomaticSyncRunStatus { completed, budgetExhausted, paused, failed }
+
+@immutable
+class AutomaticSyncRunSummary {
+  const AutomaticSyncRunSummary({
+    required this.trigger,
+    required this.status,
+    required this.startedAtEpochSeconds,
+    required this.finishedAtEpochSeconds,
+    required this.resumedTasks,
+    required this.startedNewWorks,
+    required this.skippedCandidates,
+    required this.message,
+  });
+
+  final AutomaticSyncTrigger trigger;
+  final AutomaticSyncRunStatus status;
+  final int startedAtEpochSeconds;
+  final int finishedAtEpochSeconds;
+  final int resumedTasks;
+  final int startedNewWorks;
+  final int skippedCandidates;
+  final String message;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticSyncRunSummary &&
+        other.trigger == trigger &&
+        other.status == status &&
+        other.startedAtEpochSeconds == startedAtEpochSeconds &&
+        other.finishedAtEpochSeconds == finishedAtEpochSeconds &&
+        other.resumedTasks == resumedTasks &&
+        other.startedNewWorks == startedNewWorks &&
+        other.skippedCandidates == skippedCandidates &&
+        other.message == message;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    trigger,
+    status,
+    startedAtEpochSeconds,
+    finishedAtEpochSeconds,
+    resumedTasks,
+    startedNewWorks,
+    skippedCandidates,
+    message,
+  );
+}
+
+@immutable
+class AutomaticBudgetUsage {
+  const AutomaticBudgetUsage({
+    required this.day,
+    required this.newWorksStarted,
+    required this.downloadedBytes,
+  });
+
+  final String day;
+  final int newWorksStarted;
+  final int downloadedBytes;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticBudgetUsage &&
+        other.day == day &&
+        other.newWorksStarted == newWorksStarted &&
+        other.downloadedBytes == downloadedBytes;
+  }
+
+  @override
+  int get hashCode => Object.hash(day, newWorksStarted, downloadedBytes);
+}
+
+@immutable
+class AutomaticScheduleStatus {
+  const AutomaticScheduleStatus({
+    this.config = const AutomaticScheduleConfig(),
+    this.nextRunAtEpochSeconds,
+    this.lastRun,
+    this.usage = const AutomaticBudgetUsage(
+      day: '',
+      newWorksStarted: 0,
+      downloadedBytes: 0,
+    ),
+  });
+
+  final AutomaticScheduleConfig config;
+  final int? nextRunAtEpochSeconds;
+  final AutomaticSyncRunSummary? lastRun;
+  final AutomaticBudgetUsage usage;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticScheduleStatus &&
+        other.config == config &&
+        other.nextRunAtEpochSeconds == nextRunAtEpochSeconds &&
+        other.lastRun == lastRun &&
+        other.usage == usage;
+  }
+
+  @override
+  int get hashCode => Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
+}
+
+@immutable
 class AppState {
   const AppState({
     this.initialized = false,
@@ -857,6 +1017,10 @@ class AppState {
     this.automaticCandidateSources = const <AutomaticSourceResult>[],
     this.automaticCandidateBusy = false,
     this.automaticCandidateError,
+    this.automaticScheduleStatus = const AutomaticScheduleStatus(),
+    this.automaticScheduleBusy = false,
+    this.automaticSyncRunning = false,
+    this.automaticScheduleError,
     this.playlistOptions = const <PlaylistOption>[],
     this.playlistOptionsBusy = false,
     this.playlistOptionsError,
@@ -916,6 +1080,10 @@ class AppState {
   final List<AutomaticSourceResult> automaticCandidateSources;
   final bool automaticCandidateBusy;
   final String? automaticCandidateError;
+  final AutomaticScheduleStatus automaticScheduleStatus;
+  final bool automaticScheduleBusy;
+  final bool automaticSyncRunning;
+  final String? automaticScheduleError;
   final List<PlaylistOption> playlistOptions;
   final bool playlistOptionsBusy;
   final String? playlistOptionsError;
@@ -989,6 +1157,10 @@ class AppState {
     List<AutomaticSourceResult>? automaticCandidateSources,
     bool? automaticCandidateBusy,
     String? automaticCandidateError,
+    AutomaticScheduleStatus? automaticScheduleStatus,
+    bool? automaticScheduleBusy,
+    bool? automaticSyncRunning,
+    String? automaticScheduleError,
     List<PlaylistOption>? playlistOptions,
     bool? playlistOptionsBusy,
     String? playlistOptionsError,
@@ -1017,6 +1189,7 @@ class AppState {
     bool clearAutomaticPreviewError = false,
     bool clearAutomaticPreview = false,
     bool clearAutomaticCandidateError = false,
+    bool clearAutomaticScheduleError = false,
     bool clearPlaylistOptionsError = false,
     bool clearPlaylistSourcesError = false,
     bool clearSavedSearchRulesError = false,
@@ -1087,6 +1260,15 @@ class AppState {
       automaticCandidateError: clearAutomaticCandidateError
           ? null
           : automaticCandidateError ?? this.automaticCandidateError,
+      automaticScheduleStatus:
+          automaticScheduleStatus ?? this.automaticScheduleStatus,
+      automaticScheduleBusy:
+          automaticScheduleBusy ?? this.automaticScheduleBusy,
+      automaticSyncRunning:
+          automaticSyncRunning ?? this.automaticSyncRunning,
+      automaticScheduleError: clearAutomaticScheduleError
+          ? null
+          : automaticScheduleError ?? this.automaticScheduleError,
       playlistOptions: playlistOptions ?? this.playlistOptions,
       playlistOptionsBusy: playlistOptionsBusy ?? this.playlistOptionsBusy,
       playlistOptionsError: clearPlaylistOptionsError
@@ -1144,6 +1326,20 @@ abstract class AppController extends ChangeNotifier {
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
+
+  void setAutomaticScheduleEnabledDraft(bool value) {}
+
+  void setAutomaticScheduleTimeDraft(String value) {}
+
+  void setAutomaticScheduleTimezoneDraft(String value) {}
+
+  void setAutomaticScheduleMaxWorksDraft(String value) {}
+
+  void setAutomaticScheduleMaxGigabytesDraft(String value) {}
+
+  Future<void> saveAutomaticSchedule() async {}
+
+  Future<void> syncNow() async {}
 
   void setMaxConcurrentWorksDraft(String value) {}
 

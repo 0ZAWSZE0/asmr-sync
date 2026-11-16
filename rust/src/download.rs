@@ -48,11 +48,27 @@ struct DownloadRequest {
 struct PersistedDownloadTask {
     request: DownloadRequest,
     task: DownloadTaskView,
+    #[serde(default)]
+    network_transferred_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TransferBudgetStatus {
+    Continue,
+    Exhausted(String),
 }
 
 pub(crate) trait DownloadLifecycleObserver: Send + Sync {
     fn started(&self, queue_id: i64, task: &DownloadTaskView) -> Result<(), AppError>;
     fn observe(&self, queue_id: i64, task: &DownloadTaskView);
+    fn transferred(
+        &self,
+        _queue_id: i64,
+        _task_id: &str,
+        _network_transferred_bytes: u64,
+    ) -> Result<TransferBudgetStatus, AppError> {
+        Ok(TransferBudgetStatus::Continue)
+    }
 }
 
 pub(crate) struct DownloadManager {
@@ -62,6 +78,7 @@ pub(crate) struct DownloadManager {
 struct DownloadManagerState {
     tasks: Mutex<HashMap<String, DownloadTaskView>>,
     requests: Mutex<HashMap<String, Arc<DownloadRequest>>>,
+    network_transferred: Mutex<HashMap<String, u64>>,
     controls: Mutex<HashMap<String, Arc<DownloadControl>>>,
     active_tasks: Mutex<HashSet<String>>,
     scheduling: Mutex<()>,
@@ -82,6 +99,7 @@ impl DownloadManager {
         let mut records = load_download_tasks(&database_path)?;
         let mut tasks = HashMap::new();
         let mut requests = HashMap::new();
+        let mut network_transferred = HashMap::new();
         let mut sequence = 1_u64;
         for record in &mut records {
             if record.request.automatic_candidate_queue_id.is_some()
@@ -121,6 +139,10 @@ impl DownloadManager {
                 record.request.task_id.clone(),
                 Arc::new(record.request.clone()),
             );
+            network_transferred.insert(
+                record.request.task_id.clone(),
+                record.network_transferred_bytes,
+            );
         }
         if let Some(observer) = lifecycle_observer.as_deref() {
             for record in &records {
@@ -133,6 +155,7 @@ impl DownloadManager {
             state: Arc::new(DownloadManagerState {
                 tasks: Mutex::new(tasks),
                 requests: Mutex::new(requests),
+                network_transferred: Mutex::new(network_transferred),
                 controls: Mutex::new(HashMap::new()),
                 active_tasks: Mutex::new(HashSet::new()),
                 scheduling: Mutex::new(()),
@@ -232,6 +255,11 @@ impl DownloadManager {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(request.task_id.clone(), request.clone());
+        self.state
+            .network_transferred
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(request.task_id.clone(), 0);
         self.state.persist_task(&request.task_id)?;
         if let (Some(queue_id), Some(observer)) = (
             request.automatic_candidate_queue_id,
@@ -362,6 +390,49 @@ impl DownloadManager {
         self.state.publish(&resumed);
         self.schedule_queued()?;
         Ok(resumed)
+    }
+
+    pub(crate) fn automatic_paused_tasks(&self) -> Vec<(i64, DownloadTaskView)> {
+        let requests = self
+            .state
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let tasks = self
+            .state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut paused = tasks
+            .values()
+            .filter(|task| task.state == DownloadTaskState::Paused)
+            .filter_map(|task| {
+                requests
+                    .get(&task.task_id)
+                    .and_then(|request| request.automatic_candidate_queue_id)
+                    .map(|queue_id| (queue_id, task.clone()))
+            })
+            .collect::<Vec<_>>();
+        paused.sort_by_key(|(queue_id, _)| *queue_id);
+        paused
+    }
+
+    pub(crate) fn mark_automatic_task_budget_paused(
+        &self,
+        task_id: &str,
+        reason: &str,
+    ) -> Result<DownloadTaskView, AppError> {
+        self.state
+            .update_task(task_id, |task| {
+                task.state = DownloadTaskState::Paused;
+                task.current_file_path = None;
+                task.current_file_bytes = 0;
+                task.current_file_size_bytes = 0;
+                task.active_files = 0;
+                task.error_code = Some("automatic_download_budget_exhausted".to_owned());
+                task.error_message = Some(reason.to_owned());
+            })
+            .ok_or_else(task_not_found)
     }
 
     pub(crate) fn cancel(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
@@ -638,6 +709,34 @@ impl DownloadManagerState {
         Some(task)
     }
 
+    fn record_network_progress(
+        &self,
+        task_id: &str,
+        network_transferred_bytes: u64,
+    ) -> Result<TransferBudgetStatus, AppError> {
+        {
+            let mut transferred = self
+                .network_transferred
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let current = transferred.entry(task_id.to_owned()).or_default();
+            *current = (*current).max(network_transferred_bytes);
+        }
+        self.persist_task(task_id)?;
+        let queue_id = self
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(task_id)
+            .and_then(|request| request.automatic_candidate_queue_id);
+        match (queue_id, self.lifecycle_observer.as_deref()) {
+            (Some(queue_id), Some(observer)) => {
+                observer.transferred(queue_id, task_id, network_transferred_bytes)
+            }
+            _ => Ok(TransferBudgetStatus::Continue),
+        }
+    }
+
     fn persist_task(&self, task_id: &str) -> Result<(), AppError> {
         let record = {
             let task = self
@@ -652,10 +751,18 @@ impl DownloadManagerState {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .get(task_id)
                 .cloned();
+            let network_transferred_bytes = self
+                .network_transferred
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .copied()
+                .unwrap_or_default();
             match (task, request) {
                 (Some(task), Some(request)) => Some(PersistedDownloadTask {
                     request: (*request).clone(),
                     task,
+                    network_transferred_bytes,
                 }),
                 _ => None,
             }
@@ -715,6 +822,15 @@ impl DownloadManagerState {
                 task.active_files = 0;
                 task.error_code = Some("download_cancelled".to_owned());
                 task.error_message = Some("下载已取消，暂存文件已保留。".to_owned());
+            }),
+            Err(DownloadRunError::BudgetExceeded(message)) => self.update_task(task_id, |task| {
+                task.state = DownloadTaskState::Paused;
+                task.current_file_path = None;
+                task.current_file_bytes = 0;
+                task.current_file_size_bytes = 0;
+                task.active_files = 0;
+                task.error_code = Some("automatic_download_budget_exhausted".to_owned());
+                task.error_message = Some(message);
             }),
             Err(DownloadRunError::Retryable(error) | DownloadRunError::Failed(error)) => self
                 .update_task(task_id, |task| {
@@ -1574,6 +1690,7 @@ fn invalid_remote_path(path: &str, reason: &str) -> AppError {
 enum DownloadRunError {
     Paused,
     Cancelled,
+    BudgetExceeded(String),
     Retryable(AppError),
     Failed(AppError),
 }
@@ -1629,6 +1746,15 @@ fn run_download(
     let active_files = AtomicI32::new(0);
     let next_file = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
+    let network_transferred_bytes = Arc::new(AtomicU64::new(
+        state
+            .network_transferred
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&request.task_id)
+            .copied()
+            .unwrap_or_default(),
+    ));
     let first_failure: Mutex<Option<DownloadRunError>> = Mutex::new(None);
     let worker_count = usize::try_from(settings.files_per_work.max(1))
         .unwrap_or(1)
@@ -1677,6 +1803,7 @@ fn run_download(
                         file,
                         control,
                         &abort,
+                        &network_transferred_bytes,
                         settings.max_retries,
                         settings.speed_limit_bytes_per_second,
                     );
@@ -1830,6 +1957,7 @@ fn download_file(
     file: &DownloadFile,
     control: &DownloadControl,
     abort: &AtomicBool,
+    network_transferred_bytes: &Arc<AtomicU64>,
     max_retries: i32,
     speed_limit_bytes_per_second: i32,
 ) -> DownloadRunResult<()> {
@@ -1842,11 +1970,15 @@ fn download_file(
             file,
             control,
             abort,
+            network_transferred_bytes,
             speed_limit_bytes_per_second,
         ) {
             Ok(()) => return Ok(()),
             Err(DownloadRunError::Paused) => return Err(DownloadRunError::Paused),
             Err(DownloadRunError::Cancelled) => return Err(DownloadRunError::Cancelled),
+            Err(DownloadRunError::BudgetExceeded(message)) => {
+                return Err(DownloadRunError::BudgetExceeded(message));
+            }
             Err(DownloadRunError::Failed(error)) => {
                 return Err(DownloadRunError::Failed(error));
             }
@@ -1893,6 +2025,7 @@ fn download_file_once(
     file: &DownloadFile,
     control: &DownloadControl,
     abort: &AtomicBool,
+    network_transferred_bytes: &Arc<AtomicU64>,
     speed_limit_bytes_per_second: i32,
 ) -> DownloadRunResult<()> {
     check_transfer(control, abort)?;
@@ -2043,6 +2176,7 @@ fn download_file_once(
     let mut response = response.take(remaining.saturating_add(1));
     let mut buffer = vec![0_u8; READ_CHUNK_BYTES];
     let mut written = resume_from;
+    let mut latest_network_total = network_transferred_bytes.load(Ordering::SeqCst);
     let mut last_progress = Instant::now();
     let result = loop {
         if let Err(error) = check_transfer(control, abort) {
@@ -2060,6 +2194,9 @@ fn download_file_once(
         if read == 0 {
             break Ok(());
         }
+        latest_network_total = network_transferred_bytes
+            .fetch_add(u64::try_from(read).unwrap_or(u64::MAX), Ordering::SeqCst)
+            .saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
         written = match written.checked_add(u64::try_from(read).unwrap_or(u64::MAX)) {
             Some(written) => written,
             None => {
@@ -2094,6 +2231,13 @@ fn download_file_once(
             break Err(error);
         }
         if last_progress.elapsed() >= PROGRESS_INTERVAL {
+            match state.record_network_progress(&request.task_id, latest_network_total) {
+                Ok(TransferBudgetStatus::Continue) => {}
+                Ok(TransferBudgetStatus::Exhausted(message)) => {
+                    break Err(DownloadRunError::BudgetExceeded(message));
+                }
+                Err(error) => break Err(DownloadRunError::Failed(error)),
+            }
             let active_files = state
                 .tasks
                 .lock()
@@ -2109,13 +2253,21 @@ fn download_file_once(
         }
     };
 
-    if let Err(error) = output.flush() {
+    let flush_error = output.flush().err();
+    drop(output);
+    match state.record_network_progress(&request.task_id, latest_network_total) {
+        Ok(TransferBudgetStatus::Continue) => {}
+        Ok(TransferBudgetStatus::Exhausted(message)) => {
+            return Err(DownloadRunError::BudgetExceeded(message));
+        }
+        Err(error) => return Err(DownloadRunError::Failed(error)),
+    }
+    if let Some(error) = flush_error {
         return Err(DownloadRunError::Failed(AppError::new(
             "staging_write_failed",
             format!("Cannot flush {}: {error}", partial.display()),
         )));
     }
-    drop(output);
     if let Err(error) = result {
         return Err(error);
     }
