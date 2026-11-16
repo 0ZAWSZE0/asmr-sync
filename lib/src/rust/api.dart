@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -22,10 +22,14 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<AccountView> logout();
 
+  Future<WorkDetail> resolveWork({required String input});
+
   Future<AppSnapshot> saveSettings({
     required String libraryRoot,
     required String finalizeDirectory,
   });
+
+  Future<List<WorkSummary>> searchWorks({required String query});
 
   Future<AppSnapshot> snapshot();
 }
@@ -103,6 +107,41 @@ class AppSnapshot {
           account == other.account;
 }
 
+class RemoteFileEntry {
+  final String path;
+  final String name;
+  final int depth;
+  final bool isDirectory;
+  final PlatformInt64 sizeBytes;
+
+  const RemoteFileEntry({
+    required this.path,
+    required this.name,
+    required this.depth,
+    required this.isDirectory,
+    required this.sizeBytes,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      name.hashCode ^
+      depth.hashCode ^
+      isDirectory.hashCode ^
+      sizeBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteFileEntry &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          name == other.name &&
+          depth == other.depth &&
+          isDirectory == other.isDirectory &&
+          sizeBytes == other.sizeBytes;
+}
+
 class SettingsView {
   final String? libraryRoot;
   final String? finalizeDirectory;
@@ -119,4 +158,86 @@ class SettingsView {
           runtimeType == other.runtimeType &&
           libraryRoot == other.libraryRoot &&
           finalizeDirectory == other.finalizeDirectory;
+}
+
+class WorkDetail {
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+  final int fileCount;
+  final PlatformInt64 totalSizeBytes;
+  final List<RemoteFileEntry> tree;
+
+  const WorkDetail({
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+    required this.fileCount,
+    required this.totalSizeBytes,
+    required this.tree,
+  });
+
+  @override
+  int get hashCode =>
+      workId.hashCode ^
+      title.hashCode ^
+      circle.hashCode ^
+      coverUrl.hashCode ^
+      hasSubtitle.hashCode ^
+      fileCount.hashCode ^
+      totalSizeBytes.hashCode ^
+      tree.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkDetail &&
+          runtimeType == other.runtimeType &&
+          workId == other.workId &&
+          title == other.title &&
+          circle == other.circle &&
+          coverUrl == other.coverUrl &&
+          hasSubtitle == other.hasSubtitle &&
+          fileCount == other.fileCount &&
+          totalSizeBytes == other.totalSizeBytes &&
+          tree == other.tree;
+}
+
+class WorkSummary {
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+
+  const WorkSummary({
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+  });
+
+  @override
+  int get hashCode =>
+      workId.hashCode ^
+      title.hashCode ^
+      circle.hashCode ^
+      coverUrl.hashCode ^
+      hasSubtitle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkSummary &&
+          runtimeType == other.runtimeType &&
+          workId == other.workId &&
+          title == other.title &&
+          circle == other.circle &&
+          coverUrl == other.coverUrl &&
+          hasSubtitle == other.hasSubtitle;
 }

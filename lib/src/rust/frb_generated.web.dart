@@ -61,13 +61,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
 
   @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RemoteFileEntry> dco_decode_list_remote_file_entry(dynamic raw);
+
+  @protected
+  List<WorkSummary> dco_decode_list_work_summary(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  RemoteFileEntry dco_decode_remote_file_entry(dynamic raw);
 
   @protected
   SettingsView dco_decode_settings_view(dynamic raw);
@@ -80,6 +95,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WorkDetail dco_decode_work_detail(dynamic raw);
+
+  @protected
+  WorkSummary dco_decode_work_summary(dynamic raw);
 
   @protected
   ApplicationApi
@@ -115,13 +136,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RemoteFileEntry> sse_decode_list_remote_file_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkSummary> sse_decode_list_work_summary(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer);
 
   @protected
   SettingsView sse_decode_settings_view(SseDeserializer deserializer);
@@ -136,7 +174,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  WorkDetail sse_decode_work_detail(SseDeserializer deserializer);
+
+  @protected
+  WorkSummary sse_decode_work_summary(SseDeserializer deserializer);
 
   @protected
   void
@@ -175,7 +216,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -184,7 +231,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remote_file_entry(
+    List<RemoteFileEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_work_summary(
+    List<WorkSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_remote_file_entry(
+    RemoteFileEntry self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_settings_view(SettingsView self, SseSerializer serializer);
@@ -199,7 +264,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_work_detail(WorkDetail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_work_summary(WorkSummary self, SseSerializer serializer);
 }
 
 // Section: wire_class

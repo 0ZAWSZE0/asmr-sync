@@ -64,6 +64,36 @@ pub struct SettingsView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkSummary {
+    pub work_id: String,
+    pub title: String,
+    pub circle: String,
+    pub cover_url: String,
+    pub has_subtitle: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteFileEntry {
+    pub path: String,
+    pub name: String,
+    pub depth: i32,
+    pub is_directory: bool,
+    pub size_bytes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkDetail {
+    pub work_id: String,
+    pub title: String,
+    pub circle: String,
+    pub cover_url: String,
+    pub has_subtitle: bool,
+    pub file_count: i32,
+    pub total_size_bytes: i64,
+    pub tree: Vec<RemoteFileEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSnapshot {
     pub data_directory: String,
     pub temp_directory: String,
@@ -103,6 +133,25 @@ impl ApplicationApi {
         })
     }
 
+    #[cfg(test)]
+    fn initialize_with_dependencies_and_catalog(
+        program_directory: String,
+        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn crate::catalog::CatalogService>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            inner: ApplicationCore::initialize_with_catalog(
+                program_directory,
+                volume_resolver,
+                asmr_one_api,
+                credential_vault,
+                catalog,
+            )?,
+        })
+    }
+
     pub fn snapshot(&self) -> AppSnapshot {
         self.inner.snapshot()
     }
@@ -122,10 +171,21 @@ impl ApplicationApi {
     ) -> Result<AppSnapshot, AppError> {
         self.inner.save_settings(library_root, finalize_directory)
     }
+
+    pub async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
+        self.inner.resolve_work(input).await
+    }
+
+    pub async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
+        self.inner.search_works(query).await
+    }
 }
 
 #[cfg(test)]
 mod application_api_tests;
+
+#[cfg(test)]
+mod catalog_api_tests;
 
 #[cfg(test)]
 mod tests {

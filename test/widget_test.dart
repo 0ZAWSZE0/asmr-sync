@@ -62,6 +62,21 @@ class FakeAppController extends AppController {
     );
     notifyListeners();
   }
+
+  @override
+  void setDiscoveryQueryDraft(String value) {
+    _state = _state.copyWith(discoveryQuery: value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> submitDiscovery() async {}
+
+  @override
+  Future<void> openWorkResult(String workId) async {}
+
+  @override
+  void closeWorkDetail() {}
 }
 
 void main() {

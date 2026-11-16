@@ -155,8 +155,7 @@ fn saving_settings_rejects_library_root_that_contains_app_data() {
             program_dir.path().to_string_lossy().into_owned(),
             finalize_directory.to_string_lossy().into_owned(),
         )
-        .err()
-        .expect("Library Root containing app data must be rejected");
+        .expect_err("Library Root containing app data must be rejected");
 
     assert_eq!(error.code, "invalid_library_root");
 }
@@ -174,8 +173,7 @@ fn saving_settings_rejects_a_file_as_finalize_directory() {
             library_root.to_string_lossy().into_owned(),
             finalize_directory.to_string_lossy().into_owned(),
         )
-        .err()
-        .expect("a file cannot be used as the finalize directory");
+        .expect_err("a file cannot be used as the finalize directory");
 
     assert_eq!(error.code, "storage_unavailable");
 }

@@ -1,0 +1,44 @@
+[
+  {
+    "type": "folder",
+    "title": "01_本編",
+    "children": [
+      {
+        "type": "audio",
+        "hash": "1700554/1946244",
+        "title": "01_体温まで感じる耳はむ_右.wav",
+        "work": {"id": 1700554, "source_id": "RJ01700554", "source_type": "DLSITE"},
+        "workTitle": "【KU100完全録り下ろし】こだわりが強すぎる耳舐め",
+        "mediaStreamUrl": "https://raw.example.invalid/01.wav",
+        "mediaDownloadUrl": "https://raw.example.invalid/01.wav",
+        "duration": 607.60516,
+        "size": 174990996
+      }
+    ]
+  },
+  {
+    "type": "folder",
+    "title": "02_購入特典",
+    "children": [
+      {
+        "type": "image",
+        "hash": "1700554/1946243",
+        "title": "ジャケット.jpg",
+        "mediaDownloadUrl": "https://raw.example.invalid/jacket.jpg",
+        "size": 245760
+      },
+      {
+        "type": "folder",
+        "title": "台本",
+        "children": [
+          {
+            "type": "text",
+            "title": "台本.txt",
+            "mediaDownloadUrl": "https://raw.example.invalid/script.txt",
+            "size": 1024
+          }
+        ]
+      }
+    ]
+  }
+]

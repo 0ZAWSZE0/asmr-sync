@@ -6,8 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
-use crate::api::{AccountView, AppError, AppSnapshot, SettingsView};
+use crate::api::{AccountView, AppError, AppSnapshot, SettingsView, WorkDetail, WorkSummary};
 use crate::asmr_one::AsmrOneApi;
+use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
@@ -31,6 +32,7 @@ pub(crate) struct ApplicationCore {
     settings: Mutex<SettingsView>,
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
+    catalog: Arc<dyn CatalogService>,
 }
 
 impl ApplicationCore {
@@ -39,6 +41,23 @@ impl ApplicationCore {
         volume_resolver: Arc<dyn VolumeResolver>,
         asmr_one_api: Arc<dyn AsmrOneApi>,
         credential_vault: Arc<dyn CredentialVault>,
+    ) -> Result<Self, AppError> {
+        let catalog = Arc::new(CatalogClient::new()?);
+        Self::initialize_with_catalog(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+        )
+    }
+
+    pub(crate) fn initialize_with_catalog(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn CatalogService>,
     ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
@@ -73,6 +92,7 @@ impl ApplicationCore {
             settings: Mutex::new(settings),
             account,
             volume_resolver,
+            catalog,
         })
     }
 
@@ -96,6 +116,14 @@ impl ApplicationCore {
 
     pub(crate) fn logout(&self) -> Result<AccountView, AppError> {
         self.account.logout()
+    }
+
+    pub(crate) async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
+        self.catalog.resolve_work(&input).await
+    }
+
+    pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
+        self.catalog.search_works(&query).await
     }
 
     pub(crate) fn save_settings(

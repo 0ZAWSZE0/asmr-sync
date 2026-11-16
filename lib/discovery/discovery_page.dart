@@ -1,0 +1,576 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_controller.dart';
+
+class DiscoveryPage extends StatefulWidget {
+  const DiscoveryPage({
+    super.key,
+    required this.controller,
+    required this.state,
+  });
+
+  final AppController controller;
+  final AppState state;
+
+  @override
+  State<DiscoveryPage> createState() => _DiscoveryPageState();
+}
+
+class _DiscoveryPageState extends State<DiscoveryPage> {
+  late final TextEditingController _queryController;
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController = TextEditingController(text: widget.state.discoveryQuery);
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscoveryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_queryController.text != widget.state.discoveryQuery) {
+      _queryController.value = TextEditingValue(
+        text: widget.state.discoveryQuery,
+        selection: TextSelection.collapsed(
+          offset: widget.state.discoveryQuery.length,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLowest,
+            border: Border(
+              bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('发现作品', style: theme.textTheme.headlineMedium),
+              const SizedBox(height: 4),
+              Text(
+                '输入 RJ/VJ/BJ 编号、ASMR.one 作品链接，或使用标题搜索。',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('discoveryQueryField'),
+                      controller: _queryController,
+                      enabled: !state.discoveryBusy,
+                      textInputAction: TextInputAction.search,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search),
+                        hintText: '例如 RJ01700554、作品链接或“耳舐め”',
+                      ),
+                      onChanged: widget.controller.setDiscoveryQueryDraft,
+                      onSubmitted: (_) => widget.controller.submitDiscovery(),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    key: const Key('discoverySubmitButton'),
+                    onPressed: state.discoveryBusy
+                        ? null
+                        : widget.controller.submitDiscovery,
+                    icon: state.discoveryBusy
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.travel_explore),
+                    label: const Text('查找'),
+                  ),
+                ],
+              ),
+              if (state.discoveryError != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  state.discoveryError!,
+                  key: const Key('discoveryError'),
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(child: _buildBody(context, state)),
+      ],
+    );
+  }
+
+  Widget _buildBody(BuildContext context, AppState state) {
+    if (state.selectedWork != null) {
+      return _WorkDetailPanel(
+        controller: widget.controller,
+        work: state.selectedWork!,
+      );
+    }
+    if (state.discoverySearchPerformed && state.searchResults.isEmpty) {
+      return const _DiscoveryEmptyState();
+    }
+    if (state.searchResults.isNotEmpty) {
+      return _SearchResults(
+        controller: widget.controller,
+        results: state.searchResults,
+      );
+    }
+    return const _DiscoveryIntro();
+  }
+}
+
+class _DiscoveryIntro extends StatelessWidget {
+  const _DiscoveryIntro();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.manage_search,
+                size: 64,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(height: 16),
+              Text('查找后先预览完整文件树', style: theme.textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text(
+                '本页只读取作品目录，不会创建下载任务或写入媒体库。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiscoveryEmptyState extends StatelessWidget {
+  const _DiscoveryEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.search_off,
+              size: 56,
+              color: theme.colorScheme.outline,
+            ),
+            const SizedBox(height: 12),
+            Text('没有找到匹配的作品', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text('请尝试更短的标题关键词，或直接输入作品 ID / 链接。'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchResults extends StatelessWidget {
+  const _SearchResults({required this.controller, required this.results});
+
+  final AppController controller;
+  final List<WorkSummaryView> results;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 20, 32, 8),
+          child: Text(
+            '搜索结果 · ${results.length} 个作品',
+            style: theme.textTheme.titleMedium,
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+            itemCount: results.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final work = results[index];
+              return Card(
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('workResult-${work.workId}'),
+                  onTap: () => controller.openWorkResult(work.workId),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _CoverImage(url: work.coverUrl, width: 84, height: 84),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                work.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Text('社团：'),
+                                  Expanded(
+                                    child: Text(
+                                      work.circle,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Text(
+                                    work.workId,
+                                    style: theme.textTheme.labelLarge,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  _SubtitleBadge(
+                                    hasSubtitle: work.hasSubtitle,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WorkDetailPanel extends StatelessWidget {
+  const _WorkDetailPanel({required this.controller, required this.work});
+
+  final AppController controller;
+  final WorkDetailView work;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: controller.closeWorkDetail,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('返回'),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: 286,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _CoverImage(
+                          url: work.coverUrl,
+                          width: 286,
+                          height: 286,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          work.title,
+                          key: const Key('workDetailTitle'),
+                          style: theme.textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 12),
+                        _MetadataRow(label: '社团', value: work.circle),
+                        _MetadataRow(label: '作品 ID', value: work.workId),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 8),
+                          child: _SubtitleBadge(
+                            hasSubtitle: work.hasSubtitle,
+                          ),
+                        ),
+                        _MetadataRow(
+                          label: '文件数量',
+                          value: '${work.fileCount} 个',
+                        ),
+                        _MetadataRow(
+                          label: '总大小',
+                          value: _formatBytes(work.totalSizeBytes),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 24),
+                Expanded(
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.account_tree_outlined,
+                                color: theme.colorScheme.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '远程文件树',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const Spacer(),
+                              Text(
+                                '${work.fileCount} 个文件 · '
+                                '${_formatBytes(work.totalSizeBytes)}',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        Expanded(
+                          child: ListView.builder(
+                            key: const Key('remoteTree'),
+                            itemCount: work.tree.length,
+                            itemBuilder: (context, index) {
+                              final entry = work.tree[index];
+                              return _RemoteTreeRow(entry: entry);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RemoteTreeRow extends StatelessWidget {
+  const _RemoteTreeRow({required this.entry});
+
+  final RemoteFileView entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 14 + (entry.depth.clamp(0, 24) * 20),
+        right: 14,
+      ),
+      child: Container(
+        key: ValueKey('remoteTreeRow-${entry.path}'),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              entry.isDirectory
+                  ? Icons.folder_outlined
+                  : Icons.insert_drive_file_outlined,
+              size: 19,
+              color: entry.isDirectory
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.outline,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Tooltip(
+                message: entry.path,
+                child: Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              entry.isDirectory ? '文件夹' : _formatBytes(entry.sizeBytes),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetadataRow extends StatelessWidget {
+  const _MetadataRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 76,
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Expanded(child: SelectableText(value)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SubtitleBadge extends StatelessWidget {
+  const _SubtitleBadge({required this.hasSubtitle});
+
+  final bool hasSubtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final color = hasSubtitle ? colorScheme.primary : colorScheme.outline;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        child: Text(
+          hasSubtitle ? '含中文字幕' : '无字幕',
+          style: TextStyle(color: color, fontSize: 12),
+        ),
+      ),
+    );
+  }
+}
+
+class _CoverImage extends StatelessWidget {
+  const _CoverImage({
+    required this.url,
+    required this.width,
+    required this.height,
+  });
+
+  final String url;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final placeholder = ColoredBox(
+      color: colorScheme.surfaceContainerHighest,
+      child: Icon(
+        Icons.music_note_outlined,
+        color: colorScheme.outline,
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: url.trim().isEmpty
+            ? placeholder
+            : Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => placeholder,
+              ),
+      ),
+    );
+  }
+}
+
+String _formatBytes(int bytes) {
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return '${value.toStringAsFixed(1)} ${units[unitIndex]}';
+}

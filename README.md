@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements tickets 01 and 02:
+This branch implements tickets 01, 02, and 03:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -16,9 +16,12 @@ This branch implements tickets 01 and 02:
 - authenticated, logged-out, and login-expired account states
 - Windows Credential Manager storage for the JWT, with an injectable fake for tests
 - logout that removes the stored JWT
+- manual Work lookup by RJ/VJ/BJ Work ID, ASMR.one Work URL, or title search
+- Work metadata, subtitle state, file count, total size, and complete Remote File
+  Tree preview in Simplified Chinese
 
 Passwords are only sent in the login request and are never written to SQLite,
-settings, logs, or the Credential Manager. Catalog discovery, queueing, and
+settings, logs, or the Credential Manager. Download selection, queueing, and
 downloading remain outside this branch.
 
 ## Runtime layout
@@ -115,6 +118,8 @@ Library Root free of application files.
   They cover login request shape, absence of an Authorization header on login,
   JWT persistence through a fake Credential Vault, password non-persistence,
   invalid credentials, startup session restoration, login expiry, and logout.
-- Flutter widget tests exercise the `AppController` settings and account seams,
-  including login, authenticated/logged-out states, login expiry, and Chinese
-  error presentation.
+- Catalog contract tests cover real ASMR.one response shapes, RJ/VJ/BJ lookup,
+  title search, recursive Remote File Tree flattening, and failure states.
+- Flutter widget tests exercise settings, account states, discovery input and
+  results, empty and error states, and Remote File Tree presentation through
+  `AppController`.
