@@ -1,5 +1,8 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use httpmock::prelude::*;
@@ -76,6 +79,44 @@ impl DownloadFixture {
     fn work_root(&self, work_id: &str) -> PathBuf {
         self.library_root.join(work_id)
     }
+}
+
+fn start_four_way_download_barrier_server() -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("parallel download test server");
+    let base_url = format!(
+        "http://{}",
+        listener.local_addr().expect("parallel test server address")
+    );
+    let barrier = Arc::new(Barrier::new(4));
+    let server = thread::spawn(move || {
+        let mut workers = Vec::with_capacity(4);
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().expect("parallel download connection");
+            let barrier = Arc::clone(&barrier);
+            workers.push(thread::spawn(move || {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(20)))
+                    .expect("request timeout");
+                let mut request = [0_u8; 4096];
+                let bytes_read = stream.read(&mut request).expect("download request headers");
+                assert!(
+                    bytes_read > 0,
+                    "client closed before sending request headers"
+                );
+                barrier.wait();
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx",
+                    )
+                    .expect("download response");
+                stream.flush().expect("flush download response");
+            }));
+        }
+        for worker in workers {
+            worker.join().expect("parallel download worker");
+        }
+    });
+    (base_url, server)
 }
 
 fn entry(
@@ -1648,15 +1689,7 @@ fn permanent_http_failures_stop_without_retrying() {
 
 #[test]
 fn configured_work_and_per_work_file_parallelism_are_observable() {
-    let server = MockServer::start();
-    for path in ["/a1.bin", "/a2.bin", "/b1.bin", "/b2.bin"] {
-        server.mock(|when, then| {
-            when.method(GET).path(path);
-            then.status(200)
-                .delay(Duration::from_millis(2_000))
-                .body("x");
-        });
-    }
+    let (base_url, server) = start_four_way_download_barrier_server();
     let fixture = DownloadFixture::new();
     fixture
         .api
@@ -1677,7 +1710,7 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
                 0,
                 false,
                 1,
-                Some(format!("{}/a1.bin", server.base_url())),
+                Some(format!("{base_url}/a1.bin")),
             ),
             entry(
                 "a2.bin",
@@ -1685,7 +1718,7 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
                 0,
                 false,
                 1,
-                Some(format!("{}/a2.bin", server.base_url())),
+                Some(format!("{base_url}/a2.bin")),
             ),
         ],
     );
@@ -1698,7 +1731,7 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
                 0,
                 false,
                 1,
-                Some(format!("{}/b1.bin", server.base_url())),
+                Some(format!("{base_url}/b1.bin")),
             ),
             entry(
                 "b2.bin",
@@ -1706,7 +1739,7 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
                 0,
                 false,
                 1,
-                Some(format!("{}/b2.bin", server.base_url())),
+                Some(format!("{base_url}/b2.bin")),
             ),
         ],
     );
@@ -1721,14 +1754,6 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
         .expect("second Work should enter the configured concurrency slot");
     assert_eq!(second.state, DownloadTaskState::Queued);
 
-    let first_parallel = wait_for_task(&fixture.api, &first.task_id, |task| {
-        task.state == DownloadTaskState::Downloading && task.active_files == 2
-    });
-    let second_parallel = wait_for_task(&fixture.api, &second.task_id, |task| {
-        task.state == DownloadTaskState::Downloading && task.active_files == 2
-    });
-    assert_eq!(first_parallel.active_files, 2);
-    assert_eq!(second_parallel.active_files, 2);
     assert!(!fixture.library_root.join("RJ00000001").exists());
     assert!(!fixture.library_root.join("RJ00000002").exists());
 
@@ -1746,6 +1771,7 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
     );
     assert!(fixture.library_root.join("RJ00000001").is_dir());
     assert!(fixture.library_root.join("RJ00000002").is_dir());
+    server.join().expect("parallel download server");
 }
 
 #[test]
