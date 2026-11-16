@@ -8,13 +8,15 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
   Future<List<ExclusionRuleView>> addExclusionRule({
     required ExclusionRuleInput rule,
   });
+
+  Future<List<AutomaticCandidateQueueItemView>> automaticCandidateQueue();
 
   Future<DownloadTaskView> cancelDownload({required String taskId});
 
@@ -26,6 +28,10 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<List<ExclusionRuleView>> deleteExclusionRule({
     required PlatformInt64 id,
+  });
+
+  Future<List<AutomaticCandidateQueueItemView>> deletePendingCandidate({
+    required PlatformInt64 queueId,
   });
 
   Future<List<SavedSearchRuleView>> deleteSavedSearchRule({
@@ -72,6 +78,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   });
 
   Future<AutomaticSourcePreviewView> previewAutomaticSources();
+
+  Future<AutomaticCandidateRefreshView> refreshAutomaticCandidates();
 
   Future<WorkDetail> resolveWork({required String input});
 
@@ -208,6 +216,105 @@ class AppSnapshot {
           automaticSources == other.automaticSources &&
           playlistSources == other.playlistSources &&
           savedSearchRules == other.savedSearchRules;
+}
+
+class AutomaticCandidateQueueItemView {
+  final PlatformInt64 queueId;
+  final AutomaticCandidateView candidate;
+  final AutomaticCandidateQueueStatus status;
+  final String? reason;
+  final DownloadSelectionPlan plannedSelection;
+
+  const AutomaticCandidateQueueItemView({
+    required this.queueId,
+    required this.candidate,
+    required this.status,
+    this.reason,
+    required this.plannedSelection,
+  });
+
+  @override
+  int get hashCode =>
+      queueId.hashCode ^
+      candidate.hashCode ^
+      status.hashCode ^
+      reason.hashCode ^
+      plannedSelection.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticCandidateQueueItemView &&
+          runtimeType == other.runtimeType &&
+          queueId == other.queueId &&
+          candidate == other.candidate &&
+          status == other.status &&
+          reason == other.reason &&
+          plannedSelection == other.plannedSelection;
+}
+
+enum AutomaticCandidateQueueStatus { pending }
+
+class AutomaticCandidateRefreshView {
+  final List<AutomaticCandidateQueueItemView> pending;
+  final List<AutomaticCandidateSkipView> skipped;
+  final List<AutomaticSourceResultView> sources;
+  final AccountView account;
+
+  const AutomaticCandidateRefreshView({
+    required this.pending,
+    required this.skipped,
+    required this.sources,
+    required this.account,
+  });
+
+  @override
+  int get hashCode =>
+      pending.hashCode ^ skipped.hashCode ^ sources.hashCode ^ account.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticCandidateRefreshView &&
+          runtimeType == other.runtimeType &&
+          pending == other.pending &&
+          skipped == other.skipped &&
+          sources == other.sources &&
+          account == other.account;
+}
+
+enum AutomaticCandidateSkipKind {
+  filtered,
+  excluded,
+  noAudioFormat,
+  duplicate,
+  alreadyDownloaded,
+  libraryUnavailable,
+  planningUnavailable,
+}
+
+class AutomaticCandidateSkipView {
+  final AutomaticCandidateView candidate;
+  final AutomaticCandidateSkipKind kind;
+  final String reason;
+
+  const AutomaticCandidateSkipView({
+    required this.candidate,
+    required this.kind,
+    required this.reason,
+  });
+
+  @override
+  int get hashCode => candidate.hashCode ^ kind.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticCandidateSkipView &&
+          runtimeType == other.runtimeType &&
+          candidate == other.candidate &&
+          kind == other.kind &&
+          reason == other.reason;
 }
 
 enum AutomaticCandidateStatus {

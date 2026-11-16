@@ -1,0 +1,499 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_controller.dart';
+
+class AutomaticCandidateQueuePage extends StatelessWidget {
+  const AutomaticCandidateQueuePage({
+    super.key,
+    required this.controller,
+    required this.state,
+  });
+
+  final AppController controller;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLowest,
+            border: Border(
+              bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('待处理候选', style: theme.textTheme.headlineSmall),
+                    const SizedBox(height: 4),
+                    Text(
+                      '刷新会扫描所有已启用自动来源并生成持久化规划。本页只展示候选，不会开始下载。',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              FilledButton.icon(
+                key: const Key('refreshAutomaticCandidatesButton'),
+                onPressed: state.automaticCandidateBusy
+                    ? null
+                    : controller.refreshAutomaticCandidates,
+                icon: state.automaticCandidateBusy
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: Text(state.automaticCandidateBusy ? '正在刷新' : '刷新自动候选'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (state.automaticCandidateError != null)
+                  _ErrorBanner(
+                    key: const Key('automaticCandidateError'),
+                    message: state.automaticCandidateError!,
+                  ),
+                if (state.automaticCandidateSources.isNotEmpty) ...[
+                  _SourceStatusWrap(sources: state.automaticCandidateSources),
+                  const SizedBox(height: 20),
+                ],
+                _SectionTitle(
+                  title: '待处理',
+                  count: state.automaticCandidateQueue.length,
+                  description: '顺序由稳定 queue ID 保留，新候选只追加到末尾。',
+                ),
+                const SizedBox(height: 10),
+                if (state.automaticCandidateQueue.isEmpty)
+                  const _EmptyState(message: '当前没有待处理候选。点击“刷新自动候选”开始规划。')
+                else
+                  for (final item in state.automaticCandidateQueue) ...[
+                    _PendingCandidateCard(
+                      item: item,
+                      onDelete: () =>
+                          controller.deletePendingCandidate('${item.queueId}'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                const SizedBox(height: 20),
+                _SectionTitle(
+                  title: '已跳过',
+                  count: state.automaticCandidateSkipped.length,
+                  description: '过滤、重复、已下载、无可用音频或规划失败都会保留原因。',
+                ),
+                const SizedBox(height: 10),
+                if (state.automaticCandidateSkipped.isEmpty)
+                  const _EmptyState(message: '最近一次刷新还没有跳过记录。')
+                else
+                  for (final item in state.automaticCandidateSkipped) ...[
+                    _SkippedCandidateCard(item: item),
+                    const SizedBox(height: 10),
+                  ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PendingCandidateCard extends StatelessWidget {
+  const _PendingCandidateCard({required this.item, required this.onDelete});
+
+  final AutomaticCandidateQueueItem item;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final candidate = item.candidate;
+    return Card(
+      key: Key('pendingCandidate-${item.queueId}'),
+      color: theme.colorScheme.surfaceContainerLowest,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          SelectableText(
+                            candidate.workId,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          Chip(
+                            label: const Text('待处理'),
+                            visualDensity: VisualDensity.compact,
+                            labelStyle: TextStyle(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          Chip(
+                            label: Text(
+                              candidate.sourceLabel.isEmpty
+                                  ? _sourceLabel(candidate.source)
+                                  : candidate.sourceLabel,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Text(
+                            '来源顺序 #${candidate.sourceRank + 1}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(candidate.title, style: theme.textTheme.titleSmall),
+                      const SizedBox(height: 2),
+                      Text(
+                        candidate.circle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                TextButton.icon(
+                  key: Key('deletePendingCandidate-${item.queueId}'),
+                  onPressed: onDelete,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('删除'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 18,
+              runSpacing: 8,
+              children: [
+                _Stat(
+                  key: Key('candidatePlannedCount-${item.queueId}'),
+                  label: '计划文件',
+                  value: '${item.plannedCount} 个',
+                ),
+                _Stat(
+                  key: Key('candidatePlannedSize-${item.queueId}'),
+                  label: '预计大小',
+                  value: _formatBytes(item.plannedSizeBytes),
+                ),
+                _Stat(label: 'Queue ID', value: '${item.queueId}'),
+              ],
+            ),
+            if (item.plannedPaths.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                '已规划的 Download Selection',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              for (final path in item.plannedPaths.take(6))
+                Text(
+                  '• $path',
+                  key: Key('candidatePlannedPath-${item.queueId}-$path'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              if (item.plannedPaths.length > 6)
+                Text(
+                  '…另有 ${item.plannedPaths.length - 6} 个文件',
+                  style: theme.textTheme.bodySmall,
+                ),
+            ],
+            if (candidate.excludedFiles.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                '已由来源/全局排除规则移除 ${candidate.excludedFiles.length} 个文件；它们不在上方计划内。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SkippedCandidateCard extends StatelessWidget {
+  const _SkippedCandidateCard({required this.item});
+
+  final AutomaticCandidateSkip item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final candidate = item.candidate;
+    return Card(
+      key: Key('skippedCandidate-${candidate.sourceKey}-${candidate.workId}'),
+      color: theme.colorScheme.surfaceContainerLowest,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.skip_next_outlined, color: theme.colorScheme.error),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SelectableText(
+                        candidate.workId,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Chip(
+                        label: Text(_skipKindLabel(item.kind)),
+                        visualDensity: VisualDensity.compact,
+                        labelStyle: TextStyle(color: theme.colorScheme.error),
+                      ),
+                      Text(
+                        candidate.sourceLabel.isEmpty
+                            ? _sourceLabel(candidate.source)
+                            : candidate.sourceLabel,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  Text(candidate.title, style: theme.textTheme.bodyMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    item.reason,
+                    key: Key(
+                      'skippedReason-${candidate.sourceKey}-${candidate.workId}',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceStatusWrap extends StatelessWidget {
+  const _SourceStatusWrap({required this.sources});
+
+  final List<AutomaticSourceResult> sources;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final source in sources)
+          Chip(
+            key: Key(
+              'candidateSource-${source.sourceKey}-${source.state.name}',
+            ),
+            avatar: Icon(
+              source.state == AutomaticSourcePreviewState.ready
+                  ? Icons.check_circle_outline
+                  : Icons.info_outline,
+              size: 18,
+            ),
+            label: Text(
+              '${source.sourceLabel.isEmpty ? _sourceLabel(source.kind) : source.sourceLabel}'
+              ' · ${_sourceStateLabel(source.state)}'
+              ' · ${source.candidateCount}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({
+    required this.title,
+    required this.count,
+    required this.description,
+  });
+
+  final String title;
+  final int count;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$title（$count）', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 2),
+        Text(
+          description,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({super.key, required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.labelSmall),
+        Text(
+          value,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        message,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        message,
+        style: TextStyle(color: theme.colorScheme.onErrorContainer),
+      ),
+    );
+  }
+}
+
+String _sourceLabel(AutomaticSourceKind kind) {
+  return switch (kind) {
+    AutomaticSourceKind.popular => '热门',
+    AutomaticSourceKind.recommended => '推荐',
+    AutomaticSourceKind.playlist => '播放列表',
+    AutomaticSourceKind.savedSearch => '保存搜索',
+  };
+}
+
+String _sourceStateLabel(AutomaticSourcePreviewState state) {
+  return switch (state) {
+    AutomaticSourcePreviewState.disabled => '已禁用',
+    AutomaticSourcePreviewState.ready => '可用',
+    AutomaticSourcePreviewState.loginRequired => '需要登录',
+    AutomaticSourcePreviewState.unavailable => '暂不可用',
+  };
+}
+
+String _skipKindLabel(AutomaticCandidateSkipKind kind) {
+  return switch (kind) {
+    AutomaticCandidateSkipKind.filtered => '已过滤',
+    AutomaticCandidateSkipKind.excluded => '排除后无音频',
+    AutomaticCandidateSkipKind.noAudioFormat => '无音频格式',
+    AutomaticCandidateSkipKind.duplicate => '重复',
+    AutomaticCandidateSkipKind.alreadyDownloaded => '已下载',
+    AutomaticCandidateSkipKind.libraryUnavailable => '无法检查媒体库',
+    AutomaticCandidateSkipKind.planningUnavailable => '规划失败',
+  };
+}
+
+String _formatBytes(int bytes) {
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+  final units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  return '${value.toStringAsFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}';
+}

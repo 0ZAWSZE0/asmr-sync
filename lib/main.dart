@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app_controller.dart';
 import 'app/rust_app_controller.dart';
 import 'discovery/discovery_page.dart';
+import 'download/automatic_candidate_queue_page.dart';
 import 'rules/automatic_sources_card.dart';
 import 'rules/playlist_saved_search_card.dart';
 
@@ -143,6 +144,10 @@ class _AppHomeState extends State<_AppHome> {
           Expanded(
             child: switch (_selectedIndex) {
               1 => DiscoveryPage(controller: widget.controller, state: state),
+              2 => AutomaticCandidateQueuePage(
+                controller: widget.controller,
+                state: state,
+              ),
               3 => _RulesPage(controller: widget.controller, state: state),
               4 => _SettingsPage(controller: widget.controller, state: state),
               _ => const _PlannedPage(),

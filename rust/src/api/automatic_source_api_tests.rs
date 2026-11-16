@@ -660,32 +660,33 @@ impl crate::catalog::CatalogService for StaticCatalog {
         unreachable!("automatic-source preview only requests candidate file trees")
     }
 
-    async fn candidate_file_tree(
+    async fn candidate_remote_tree(
         &self,
         internal_work_id: i64,
-    ) -> Result<crate::catalog::CatalogCandidateFiles, AppError> {
-        match internal_work_id {
-            1700001 => Ok(crate::catalog::CatalogCandidateFiles {
-                file_paths: vec!["disc/track.mp3".to_owned(), "cover.jpg".to_owned()],
-                total_size_bytes: 16,
-            }),
-            1700002 => Ok(crate::catalog::CatalogCandidateFiles {
-                file_paths: vec!["keep.flac".to_owned()],
-                total_size_bytes: 20,
-            }),
-            1700003 => Ok(crate::catalog::CatalogCandidateFiles {
-                file_paths: vec!["disc/track.mp3".to_owned()],
-                total_size_bytes: 30,
-            }),
-            1700004 => Ok(crate::catalog::CatalogCandidateFiles {
-                file_paths: vec!["cover.txt".to_owned()],
-                total_size_bytes: 40,
-            }),
-            _ => Err(AppError::new(
-                "catalog_malformed",
-                "unexpected fixture Work",
-            )),
-        }
+    ) -> Result<Vec<super::RemoteFileEntry>, AppError> {
+        let files: Vec<(&str, i64)> = match internal_work_id {
+            1700001 => vec![("disc/track.mp3", 15), ("cover.jpg", 1)],
+            1700002 => vec![("keep.flac", 20)],
+            1700003 => vec![("disc/track.mp3", 30)],
+            1700004 => vec![("cover.txt", 40)],
+            _ => {
+                return Err(AppError::new(
+                    "catalog_malformed",
+                    "unexpected fixture Work",
+                ));
+            }
+        };
+        Ok(files
+            .into_iter()
+            .map(|(path, size_bytes)| super::RemoteFileEntry {
+                path: path.to_owned(),
+                name: path.rsplit('/').next().expect("fixture name").to_owned(),
+                depth: i32::try_from(path.matches('/').count()).expect("fixture depth"),
+                is_directory: false,
+                size_bytes,
+                download_url: Some(format!("https://fixture.invalid/{path}")),
+            })
+            .collect())
     }
 }
 

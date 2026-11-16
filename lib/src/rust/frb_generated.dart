@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -47231853;
+  int get rustContentHash => -1343054926;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -83,6 +83,9 @@ abstract class RustLibApi extends BaseApi {
     required ApplicationApi that,
     required ExclusionRuleInput rule,
   });
+
+  Future<List<AutomaticCandidateQueueItemView>>
+  crateApiApplicationApiAutomaticCandidateQueue({required ApplicationApi that});
 
   Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
     required ApplicationApi that,
@@ -103,6 +106,12 @@ abstract class RustLibApi extends BaseApi {
   Future<List<ExclusionRuleView>> crateApiApplicationApiDeleteExclusionRule({
     required ApplicationApi that,
     required PlatformInt64 id,
+  });
+
+  Future<List<AutomaticCandidateQueueItemView>>
+  crateApiApplicationApiDeletePendingCandidate({
+    required ApplicationApi that,
+    required PlatformInt64 queueId,
   });
 
   Future<List<SavedSearchRuleView>>
@@ -175,6 +184,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<AutomaticSourcePreviewView>
   crateApiApplicationApiPreviewAutomaticSources({required ApplicationApi that});
+
+  Future<AutomaticCandidateRefreshView>
+  crateApiApplicationApiRefreshAutomaticCandidates({
+    required ApplicationApi that,
+  });
 
   Future<WorkDetail> crateApiApplicationApiResolveWork({
     required ApplicationApi that,
@@ -318,6 +332,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<AutomaticCandidateQueueItemView>>
+  crateApiApplicationApiAutomaticCandidateQueue({
+    required ApplicationApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_list_automatic_candidate_queue_item_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiAutomaticCandidateQueueConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiAutomaticCandidateQueueConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_automatic_candidate_queue",
+        argNames: ["that"],
+      );
+
+  @override
   Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
     required ApplicationApi that,
     required String taskId,
@@ -334,7 +386,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -372,7 +424,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -414,7 +466,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -452,7 +504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -474,6 +526,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<AutomaticCandidateQueueItemView>>
+  crateApiApplicationApiDeletePendingCandidate({
+    required ApplicationApi that,
+    required PlatformInt64 queueId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(queueId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_list_automatic_candidate_queue_item_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiDeletePendingCandidateConstMeta,
+        argValues: [that, queueId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiDeletePendingCandidateConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_delete_pending_candidate",
+        argNames: ["that", "queueId"],
+      );
+
+  @override
   Future<List<SavedSearchRuleView>>
   crateApiApplicationApiDeleteSavedSearchRule({
     required ApplicationApi that,
@@ -491,7 +583,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -529,7 +621,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -565,7 +657,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 10,
             port: port_,
           );
         },
@@ -601,7 +693,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -634,7 +726,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -671,7 +763,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -711,7 +803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },
@@ -747,7 +839,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 15,
             port: port_,
           );
         },
@@ -785,7 +877,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 16,
             port: port_,
           );
         },
@@ -824,7 +916,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 17,
             port: port_,
           );
         },
@@ -865,7 +957,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 18,
             port: port_,
           );
         },
@@ -907,7 +999,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -948,7 +1040,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 20,
             port: port_,
           );
         },
@@ -986,7 +1078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1008,6 +1100,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<AutomaticCandidateRefreshView>
+  crateApiApplicationApiRefreshAutomaticCandidates({
+    required ApplicationApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_automatic_candidate_refresh_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiRefreshAutomaticCandidatesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiApplicationApiRefreshAutomaticCandidatesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_refresh_automatic_candidates",
+        argNames: ["that"],
+      );
+
+  @override
   Future<WorkDetail> crateApiApplicationApiResolveWork({
     required ApplicationApi that,
     required String input,
@@ -1024,7 +1154,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1062,7 +1192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1100,7 +1230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1142,7 +1272,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1180,7 +1310,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1219,7 +1349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1259,7 +1389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1297,7 +1427,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1338,7 +1468,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1374,7 +1504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1412,7 +1542,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1452,7 +1582,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1492,7 +1622,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1533,7 +1663,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1577,7 +1707,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1607,7 +1737,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1637,7 +1767,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1758,6 +1888,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       automaticSources: dco_decode_list_automatic_source_config_view(arr[5]),
       playlistSources: dco_decode_list_playlist_source_config_view(arr[6]),
       savedSearchRules: dco_decode_list_saved_search_rule_view(arr[7]),
+    );
+  }
+
+  @protected
+  AutomaticCandidateQueueItemView
+  dco_decode_automatic_candidate_queue_item_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return AutomaticCandidateQueueItemView(
+      queueId: dco_decode_i_64(arr[0]),
+      candidate: dco_decode_automatic_candidate_view(arr[1]),
+      status: dco_decode_automatic_candidate_queue_status(arr[2]),
+      reason: dco_decode_opt_String(arr[3]),
+      plannedSelection: dco_decode_download_selection_plan(arr[4]),
+    );
+  }
+
+  @protected
+  AutomaticCandidateQueueStatus dco_decode_automatic_candidate_queue_status(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AutomaticCandidateQueueStatus.values[raw as int];
+  }
+
+  @protected
+  AutomaticCandidateRefreshView dco_decode_automatic_candidate_refresh_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AutomaticCandidateRefreshView(
+      pending: dco_decode_list_automatic_candidate_queue_item_view(arr[0]),
+      skipped: dco_decode_list_automatic_candidate_skip_view(arr[1]),
+      sources: dco_decode_list_automatic_source_result_view(arr[2]),
+      account: dco_decode_account_view(arr[3]),
+    );
+  }
+
+  @protected
+  AutomaticCandidateSkipKind dco_decode_automatic_candidate_skip_kind(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AutomaticCandidateSkipKind.values[raw as int];
+  }
+
+  @protected
+  AutomaticCandidateSkipView dco_decode_automatic_candidate_skip_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return AutomaticCandidateSkipView(
+      candidate: dco_decode_automatic_candidate_view(arr[0]),
+      kind: dco_decode_automatic_candidate_skip_kind(arr[1]),
+      reason: dco_decode_String(arr[2]),
     );
   }
 
@@ -2135,6 +2328,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<AutomaticCandidateQueueItemView>
+  dco_decode_list_automatic_candidate_queue_item_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_automatic_candidate_queue_item_view)
+        .toList();
+  }
+
+  @protected
+  List<AutomaticCandidateSkipView>
+  dco_decode_list_automatic_candidate_skip_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_automatic_candidate_skip_view)
+        .toList();
   }
 
   @protected
@@ -2550,6 +2761,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       automaticSources: var_automaticSources,
       playlistSources: var_playlistSources,
       savedSearchRules: var_savedSearchRules,
+    );
+  }
+
+  @protected
+  AutomaticCandidateQueueItemView
+  sse_decode_automatic_candidate_queue_item_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_queueId = sse_decode_i_64(deserializer);
+    var var_candidate = sse_decode_automatic_candidate_view(deserializer);
+    var var_status = sse_decode_automatic_candidate_queue_status(deserializer);
+    var var_reason = sse_decode_opt_String(deserializer);
+    var var_plannedSelection = sse_decode_download_selection_plan(deserializer);
+    return AutomaticCandidateQueueItemView(
+      queueId: var_queueId,
+      candidate: var_candidate,
+      status: var_status,
+      reason: var_reason,
+      plannedSelection: var_plannedSelection,
+    );
+  }
+
+  @protected
+  AutomaticCandidateQueueStatus sse_decode_automatic_candidate_queue_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AutomaticCandidateQueueStatus.values[inner];
+  }
+
+  @protected
+  AutomaticCandidateRefreshView sse_decode_automatic_candidate_refresh_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pending = sse_decode_list_automatic_candidate_queue_item_view(
+      deserializer,
+    );
+    var var_skipped = sse_decode_list_automatic_candidate_skip_view(
+      deserializer,
+    );
+    var var_sources = sse_decode_list_automatic_source_result_view(
+      deserializer,
+    );
+    var var_account = sse_decode_account_view(deserializer);
+    return AutomaticCandidateRefreshView(
+      pending: var_pending,
+      skipped: var_skipped,
+      sources: var_sources,
+      account: var_account,
+    );
+  }
+
+  @protected
+  AutomaticCandidateSkipKind sse_decode_automatic_candidate_skip_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AutomaticCandidateSkipKind.values[inner];
+  }
+
+  @protected
+  AutomaticCandidateSkipView sse_decode_automatic_candidate_skip_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_candidate = sse_decode_automatic_candidate_view(deserializer);
+    var var_kind = sse_decode_automatic_candidate_skip_kind(deserializer);
+    var var_reason = sse_decode_String(deserializer);
+    return AutomaticCandidateSkipView(
+      candidate: var_candidate,
+      kind: var_kind,
+      reason: var_reason,
     );
   }
 
@@ -3010,6 +3295,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutomaticCandidateQueueItemView>
+  sse_decode_list_automatic_candidate_queue_item_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutomaticCandidateQueueItemView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_automatic_candidate_queue_item_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutomaticCandidateSkipView>
+  sse_decode_list_automatic_candidate_skip_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutomaticCandidateSkipView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_automatic_candidate_skip_view(deserializer));
     }
     return ans_;
   }
@@ -3572,6 +3885,63 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_automatic_candidate_queue_item_view(
+    AutomaticCandidateQueueItemView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.queueId, serializer);
+    sse_encode_automatic_candidate_view(self.candidate, serializer);
+    sse_encode_automatic_candidate_queue_status(self.status, serializer);
+    sse_encode_opt_String(self.reason, serializer);
+    sse_encode_download_selection_plan(self.plannedSelection, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_queue_status(
+    AutomaticCandidateQueueStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_refresh_view(
+    AutomaticCandidateRefreshView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_automatic_candidate_queue_item_view(
+      self.pending,
+      serializer,
+    );
+    sse_encode_list_automatic_candidate_skip_view(self.skipped, serializer);
+    sse_encode_list_automatic_source_result_view(self.sources, serializer);
+    sse_encode_account_view(self.account, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_skip_kind(
+    AutomaticCandidateSkipKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_skip_view(
+    AutomaticCandidateSkipView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_candidate_view(self.candidate, serializer);
+    sse_encode_automatic_candidate_skip_kind(self.kind, serializer);
+    sse_encode_String(self.reason, serializer);
+  }
+
+  @protected
   void sse_encode_automatic_candidate_status(
     AutomaticCandidateStatus self,
     SseSerializer serializer,
@@ -3947,6 +4317,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_automatic_candidate_queue_item_view(
+    List<AutomaticCandidateQueueItemView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_automatic_candidate_queue_item_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_automatic_candidate_skip_view(
+    List<AutomaticCandidateSkipView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_automatic_candidate_skip_view(item, serializer);
     }
   }
 
@@ -4341,6 +4735,11 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     rule: rule,
   );
 
+  Future<List<AutomaticCandidateQueueItemView>> automaticCandidateQueue() =>
+      RustLib.instance.api.crateApiApplicationApiAutomaticCandidateQueue(
+        that: this,
+      );
+
   Future<DownloadTaskView> cancelDownload({required String taskId}) => RustLib
       .instance
       .api
@@ -4364,6 +4763,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
   }) => RustLib.instance.api.crateApiApplicationApiDeleteExclusionRule(
     that: this,
     id: id,
+  );
+
+  Future<List<AutomaticCandidateQueueItemView>> deletePendingCandidate({
+    required PlatformInt64 queueId,
+  }) => RustLib.instance.api.crateApiApplicationApiDeletePendingCandidate(
+    that: this,
+    queueId: queueId,
   );
 
   Future<List<SavedSearchRuleView>> deleteSavedSearchRule({
@@ -4441,6 +4847,11 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
       .instance
       .api
       .crateApiApplicationApiPreviewAutomaticSources(that: this);
+
+  Future<AutomaticCandidateRefreshView> refreshAutomaticCandidates() => RustLib
+      .instance
+      .api
+      .crateApiApplicationApiRefreshAutomaticCandidates(that: this);
 
   Future<WorkDetail> resolveWork({required String input}) => RustLib
       .instance
