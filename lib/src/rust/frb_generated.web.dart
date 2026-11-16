@@ -80,6 +80,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutomaticSourceFilterView dco_decode_automatic_source_filter_view(
+    dynamic raw,
+  );
+
+  @protected
   AutomaticSourceKind dco_decode_automatic_source_kind(dynamic raw);
 
   @protected
@@ -121,6 +126,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  SavedSearchRuleInputView dco_decode_box_autoadd_saved_search_rule_input_view(
+    dynamic raw,
+  );
 
   @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw);
@@ -221,10 +231,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExclusionRuleView> dco_decode_list_exclusion_rule_view(dynamic raw);
 
   @protected
+  List<PlaylistOptionView> dco_decode_list_playlist_option_view(dynamic raw);
+
+  @protected
+  List<PlaylistSourceConfigView> dco_decode_list_playlist_source_config_view(
+    dynamic raw,
+  );
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
   List<RemoteFileEntry> dco_decode_list_remote_file_entry(dynamic raw);
+
+  @protected
+  List<SavedSearchRuleView> dco_decode_list_saved_search_rule_view(dynamic raw);
 
   @protected
   List<WorkSummary> dco_decode_list_work_summary(dynamic raw);
@@ -245,7 +266,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  PlaylistOptionView dco_decode_playlist_option_view(dynamic raw);
+
+  @protected
+  PlaylistSourceConfigView dco_decode_playlist_source_config_view(dynamic raw);
+
+  @protected
   RemoteFileEntry dco_decode_remote_file_entry(dynamic raw);
+
+  @protected
+  SavedSearchRuleInputView dco_decode_saved_search_rule_input_view(dynamic raw);
+
+  @protected
+  SavedSearchRuleView dco_decode_saved_search_rule_view(dynamic raw);
 
   @protected
   SettingsView dco_decode_settings_view(dynamic raw);
@@ -322,6 +355,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AutomaticSourceFilterView sse_decode_automatic_source_filter_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AutomaticSourceKind sse_decode_automatic_source_kind(
     SseDeserializer deserializer,
   );
@@ -369,6 +407,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  SavedSearchRuleInputView sse_decode_box_autoadd_saved_search_rule_input_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer);
@@ -497,10 +540,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlaylistOptionView> sse_decode_list_playlist_option_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PlaylistSourceConfigView> sse_decode_list_playlist_source_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<RemoteFileEntry> sse_decode_list_remote_file_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SavedSearchRuleView> sse_decode_list_saved_search_rule_view(
     SseDeserializer deserializer,
   );
 
@@ -527,7 +585,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  PlaylistOptionView sse_decode_playlist_option_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlaylistSourceConfigView sse_decode_playlist_source_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer);
+
+  @protected
+  SavedSearchRuleInputView sse_decode_saved_search_rule_input_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SavedSearchRuleView sse_decode_saved_search_rule_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SettingsView sse_decode_settings_view(SseDeserializer deserializer);
@@ -614,6 +692,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_automatic_source_filter_view(
+    AutomaticSourceFilterView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_automatic_source_kind(
     AutomaticSourceKind self,
     SseSerializer serializer,
@@ -670,6 +754,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_saved_search_rule_input_view(
+    SavedSearchRuleInputView self,
     SseSerializer serializer,
   );
 
@@ -830,6 +920,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_playlist_option_view(
+    List<PlaylistOptionView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_playlist_source_config_view(
+    List<PlaylistSourceConfigView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -838,6 +940,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_remote_file_entry(
     List<RemoteFileEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_saved_search_rule_view(
+    List<SavedSearchRuleView> self,
     SseSerializer serializer,
   );
 
@@ -872,8 +980,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_playlist_option_view(
+    PlaylistOptionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_playlist_source_config_view(
+    PlaylistSourceConfigView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_remote_file_entry(
     RemoteFileEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_saved_search_rule_input_view(
+    SavedSearchRuleInputView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_saved_search_rule_view(
+    SavedSearchRuleView self,
     SseSerializer serializer,
   );
 

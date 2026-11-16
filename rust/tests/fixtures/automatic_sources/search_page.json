@@ -1,0 +1,47 @@
+{
+  "works": [
+    {
+      "id": 1700554,
+      "source_id": "RJ01700554",
+      "title": "Search fixture first",
+      "name": "HONEY NOIR",
+      "circle": { "id": 1004347, "name": "HONEY NOIR" },
+      "release": "2026-08-29",
+      "create_date": "2026-10-11",
+      "age_category_string": "adult",
+      "has_subtitle": true,
+      "duration": 3600,
+      "price": 1000,
+      "dl_count": 1000,
+      "rate_average_2dp": 4.8,
+      "review_count": 2,
+      "mainCoverUrl": "https://fixture.invalid/cover/1700554.jpg",
+      "tags": [{ "id": 222, "name": "tag/one" }],
+      "vas": [{ "id": "00000000-0000-0000-0000-000000000002", "name": "Fixture VA" }]
+    },
+    {
+      "id": 1700555,
+      "source_id": "RJ01700555",
+      "title": "Search fixture second",
+      "name": "HONEY NOIR",
+      "circle": { "id": 1004347, "name": "HONEY NOIR" },
+      "release": "2026-08-30",
+      "create_date": "2026-10-12",
+      "age_category_string": "adult",
+      "has_subtitle": true,
+      "duration": 3601,
+      "price": 1001,
+      "dl_count": 1001,
+      "rate_average_2dp": 4.81,
+      "review_count": 3,
+      "mainCoverUrl": "https://fixture.invalid/cover/1700555.jpg",
+      "tags": [{ "id": 222, "name": "tag/one" }],
+      "vas": [{ "id": "00000000-0000-0000-0000-000000000002", "name": "Fixture VA" }]
+    }
+  ],
+  "pagination": {
+    "currentPage": 2,
+    "pageSize": 3,
+    "totalCount": 5
+  }
+}

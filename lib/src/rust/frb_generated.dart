@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -166534949;
+  int get rustContentHash => -47231853;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -94,7 +94,19 @@ abstract class RustLibApi extends BaseApi {
     required String taskId,
   });
 
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiCreateSavedSearchRule({
+    required ApplicationApi that,
+    required SavedSearchRuleInputView input,
+  });
+
   Future<List<ExclusionRuleView>> crateApiApplicationApiDeleteExclusionRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+  });
+
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiDeleteSavedSearchRule({
     required ApplicationApi that,
     required PlatformInt64 id,
   });
@@ -114,6 +126,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<ApplicationApi> crateApiApplicationApiInitialize({
     required String programDirectory,
+  });
+
+  Future<List<PlaylistOptionView>> crateApiApplicationApiListPlaylists({
+    required ApplicationApi that,
   });
 
   Future<AccountView> crateApiApplicationApiLogin({
@@ -186,6 +202,12 @@ abstract class RustLibApi extends BaseApi {
     required DownloadSettingsView settings,
   });
 
+  Future<List<PlaylistSourceConfigView>>
+  crateApiApplicationApiSavePlaylistSources({
+    required ApplicationApi that,
+    required List<PlaylistSourceConfigView> sources,
+  });
+
   Future<AppSnapshot> crateApiApplicationApiSaveSettings({
     required ApplicationApi that,
     required String libraryRoot,
@@ -195,6 +217,13 @@ abstract class RustLibApi extends BaseApi {
   Future<List<WorkSummary>> crateApiApplicationApiSearchWorks({
     required ApplicationApi that,
     required String query,
+  });
+
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiSetSavedSearchRuleEnabled({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required bool enabled,
   });
 
   Future<AppSnapshot> crateApiApplicationApiSnapshot({
@@ -220,6 +249,15 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 id,
     required ExclusionRuleInput rule,
   });
+
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiUpdateSavedSearchRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required SavedSearchRuleInputView input,
+  });
+
+  Future<AutomaticSourceFilterView> crateApiAutomaticSourceFilterViewDefault();
 
   Future<DownloadSettingsView> crateApiDownloadSettingsViewDefault();
 
@@ -356,6 +394,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiCreateSavedSearchRule({
+    required ApplicationApi that,
+    required SavedSearchRuleInputView input,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_saved_search_rule_input_view(
+            input,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_saved_search_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiCreateSavedSearchRuleConstMeta,
+        argValues: [that, input],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiCreateSavedSearchRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_create_saved_search_rule",
+        argNames: ["that", "input"],
+      );
+
+  @override
   Future<List<ExclusionRuleView>> crateApiApplicationApiDeleteExclusionRule({
     required ApplicationApi that,
     required PlatformInt64 id,
@@ -372,7 +452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -394,6 +474,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiDeleteSavedSearchRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_saved_search_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiDeleteSavedSearchRuleConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiDeleteSavedSearchRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_delete_saved_search_rule",
+        argNames: ["that", "id"],
+      );
+
+  @override
   Future<DownloadTaskView?> crateApiApplicationApiDownloadTask({
     required ApplicationApi that,
     required String taskId,
@@ -410,7 +529,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 7,
             port: port_,
           );
         },
@@ -446,7 +565,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -482,7 +601,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -515,7 +634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 10,
             port: port_,
           );
         },
@@ -538,6 +657,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<PlaylistOptionView>> crateApiApplicationApiListPlaylists({
+    required ApplicationApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_playlist_option_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiListPlaylistsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiListPlaylistsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_list_playlists",
+        argNames: ["that"],
+      );
+
+  @override
   Future<AccountView> crateApiApplicationApiLogin({
     required ApplicationApi that,
     required String name,
@@ -556,7 +711,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 12,
             port: port_,
           );
         },
@@ -592,7 +747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 13,
             port: port_,
           );
         },
@@ -630,7 +785,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 14,
             port: port_,
           );
         },
@@ -669,7 +824,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 15,
             port: port_,
           );
         },
@@ -710,7 +865,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 16,
             port: port_,
           );
         },
@@ -752,7 +907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 17,
             port: port_,
           );
         },
@@ -793,7 +948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 18,
             port: port_,
           );
         },
@@ -831,7 +986,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 19,
             port: port_,
           );
         },
@@ -869,7 +1024,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 20,
             port: port_,
           );
         },
@@ -907,7 +1062,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 21,
             port: port_,
           );
         },
@@ -945,7 +1100,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 22,
             port: port_,
           );
         },
@@ -987,7 +1142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1025,7 +1180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1047,6 +1202,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<PlaylistSourceConfigView>>
+  crateApiApplicationApiSavePlaylistSources({
+    required ApplicationApi that,
+    required List<PlaylistSourceConfigView> sources,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_list_playlist_source_config_view(sources, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_playlist_source_config_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiSavePlaylistSourcesConstMeta,
+        argValues: [that, sources],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiSavePlaylistSourcesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_save_playlist_sources",
+        argNames: ["that", "sources"],
+      );
+
+  @override
   Future<AppSnapshot> crateApiApplicationApiSaveSettings({
     required ApplicationApi that,
     required String libraryRoot,
@@ -1065,7 +1259,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1103,7 +1297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1125,6 +1319,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiSetSavedSearchRuleEnabled({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required bool enabled,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(id, serializer);
+          sse_encode_bool(enabled, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_saved_search_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiSetSavedSearchRuleEnabledConstMeta,
+        argValues: [that, id, enabled],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiSetSavedSearchRuleEnabledConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_set_saved_search_rule_enabled",
+        argNames: ["that", "id", "enabled"],
+      );
+
+  @override
   Future<AppSnapshot> crateApiApplicationApiSnapshot({
     required ApplicationApi that,
   }) {
@@ -1139,7 +1374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1177,7 +1412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1217,7 +1452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1257,7 +1492,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1298,7 +1533,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1320,6 +1555,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<SavedSearchRuleView>>
+  crateApiApplicationApiUpdateSavedSearchRule({
+    required ApplicationApi that,
+    required PlatformInt64 id,
+    required SavedSearchRuleInputView input,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(id, serializer);
+          sse_encode_box_autoadd_saved_search_rule_input_view(
+            input,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_saved_search_rule_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiUpdateSavedSearchRuleConstMeta,
+        argValues: [that, id, input],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiUpdateSavedSearchRuleConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_update_saved_search_rule",
+        argNames: ["that", "id", "input"],
+      );
+
+  @override
+  Future<AutomaticSourceFilterView> crateApiAutomaticSourceFilterViewDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 35,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_automatic_source_filter_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAutomaticSourceFilterViewDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAutomaticSourceFilterViewDefaultConstMeta =>
+      const TaskConstMeta(
+        debugName: "automatic_source_filter_view_default",
+        argNames: [],
+      );
+
+  @override
   Future<DownloadSettingsView> crateApiDownloadSettingsViewDefault() {
     return handler.executeNormal(
       NormalTask(
@@ -1328,7 +1637,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1438,8 +1747,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSnapshot dco_decode_app_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return AppSnapshot(
       dataDirectory: dco_decode_String(arr[0]),
       tempDirectory: dco_decode_String(arr[1]),
@@ -1447,6 +1756,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       settings: dco_decode_settings_view(arr[3]),
       account: dco_decode_account_view(arr[4]),
       automaticSources: dco_decode_list_automatic_source_config_view(arr[5]),
+      playlistSources: dco_decode_list_playlist_source_config_view(arr[6]),
+      savedSearchRules: dco_decode_list_saved_search_rule_view(arr[7]),
     );
   }
 
@@ -1460,31 +1771,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AutomaticCandidateView dco_decode_automatic_candidate_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 22)
-      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    if (arr.length != 24)
+      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
     return AutomaticCandidateView(
       source: dco_decode_automatic_source_kind(arr[0]),
-      sourceRank: dco_decode_i_32(arr[1]),
-      workId: dco_decode_String(arr[2]),
-      title: dco_decode_String(arr[3]),
-      circle: dco_decode_String(arr[4]),
-      coverUrl: dco_decode_String(arr[5]),
-      hasSubtitle: dco_decode_bool(arr[6]),
-      releaseDate: dco_decode_opt_String(arr[7]),
-      createDate: dco_decode_opt_String(arr[8]),
-      ageCategory: dco_decode_opt_String(arr[9]),
-      durationSeconds: dco_decode_opt_box_autoadd_i_64(arr[10]),
-      price: dco_decode_opt_box_autoadd_i_64(arr[11]),
-      downloadCount: dco_decode_opt_box_autoadd_i_64(arr[12]),
-      rating: dco_decode_opt_box_autoadd_f_64(arr[13]),
-      reviewCount: dco_decode_opt_box_autoadd_i_64(arr[14]),
-      tags: dco_decode_list_String(arr[15]),
-      voiceActors: dco_decode_list_String(arr[16]),
-      status: dco_decode_automatic_candidate_status(arr[17]),
-      filterReasons: dco_decode_list_candidate_filter_reason_view(arr[18]),
-      excludedFiles: dco_decode_list_candidate_excluded_file_view(arr[19]),
-      estimatedSizeBytes: dco_decode_opt_box_autoadd_i_64(arr[20]),
-      sizeBasis: dco_decode_candidate_size_basis(arr[21]),
+      sourceKey: dco_decode_String(arr[1]),
+      sourceLabel: dco_decode_String(arr[2]),
+      sourceRank: dco_decode_i_32(arr[3]),
+      workId: dco_decode_String(arr[4]),
+      title: dco_decode_String(arr[5]),
+      circle: dco_decode_String(arr[6]),
+      coverUrl: dco_decode_String(arr[7]),
+      hasSubtitle: dco_decode_bool(arr[8]),
+      releaseDate: dco_decode_opt_String(arr[9]),
+      createDate: dco_decode_opt_String(arr[10]),
+      ageCategory: dco_decode_opt_String(arr[11]),
+      durationSeconds: dco_decode_opt_box_autoadd_i_64(arr[12]),
+      price: dco_decode_opt_box_autoadd_i_64(arr[13]),
+      downloadCount: dco_decode_opt_box_autoadd_i_64(arr[14]),
+      rating: dco_decode_opt_box_autoadd_f_64(arr[15]),
+      reviewCount: dco_decode_opt_box_autoadd_i_64(arr[16]),
+      tags: dco_decode_list_String(arr[17]),
+      voiceActors: dco_decode_list_String(arr[18]),
+      status: dco_decode_automatic_candidate_status(arr[19]),
+      filterReasons: dco_decode_list_candidate_filter_reason_view(arr[20]),
+      excludedFiles: dco_decode_list_candidate_excluded_file_view(arr[21]),
+      estimatedSizeBytes: dco_decode_opt_box_autoadd_i_64(arr[22]),
+      sizeBasis: dco_decode_candidate_size_basis(arr[23]),
     );
   }
 
@@ -1512,6 +1825,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minRating: dco_decode_opt_box_autoadd_f_64(arr[12]),
       minSales: dco_decode_opt_box_autoadd_i_64(arr[13]),
       exclusionRules: dco_decode_list_exclusion_rule_input(arr[14]),
+    );
+  }
+
+  @protected
+  AutomaticSourceFilterView dco_decode_automatic_source_filter_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return AutomaticSourceFilterView(
+      subtitleOnly: dco_decode_bool(arr[0]),
+      ageCategories: dco_decode_list_String(arr[1]),
+      releaseFrom: dco_decode_opt_String(arr[2]),
+      releaseTo: dco_decode_opt_String(arr[3]),
+      circles: dco_decode_list_String(arr[4]),
+      voiceActors: dco_decode_list_String(arr[5]),
+      tags: dco_decode_list_String(arr[6]),
+      minRating: dco_decode_opt_box_autoadd_f_64(arr[7]),
+      minSales: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      exclusionRules: dco_decode_list_exclusion_rule_input(arr[9]),
     );
   }
 
@@ -1550,13 +1885,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AutomaticSourceResultView(
       kind: dco_decode_automatic_source_kind(arr[0]),
-      state: dco_decode_automatic_source_preview_state(arr[1]),
-      message: dco_decode_opt_String(arr[2]),
-      candidateCount: dco_decode_i_32(arr[3]),
+      sourceKey: dco_decode_String(arr[1]),
+      sourceLabel: dco_decode_String(arr[2]),
+      state: dco_decode_automatic_source_preview_state(arr[3]),
+      message: dco_decode_opt_String(arr[4]),
+      candidateCount: dco_decode_i_32(arr[5]),
     );
   }
 
@@ -1604,6 +1941,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
+  }
+
+  @protected
+  SavedSearchRuleInputView dco_decode_box_autoadd_saved_search_rule_input_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_saved_search_rule_input_view(raw);
   }
 
   @protected
@@ -1873,6 +2218,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlaylistOptionView> dco_decode_list_playlist_option_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_playlist_option_view).toList();
+  }
+
+  @protected
+  List<PlaylistSourceConfigView> dco_decode_list_playlist_source_config_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_playlist_source_config_view)
+        .toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -1882,6 +2243,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<RemoteFileEntry> dco_decode_list_remote_file_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_remote_file_entry).toList();
+  }
+
+  @protected
+  List<SavedSearchRuleView> dco_decode_list_saved_search_rule_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_saved_search_rule_view)
+        .toList();
   }
 
   @protected
@@ -1929,6 +2300,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaylistOptionView dco_decode_playlist_option_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PlaylistOptionView(
+      playlistId: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      isSystem: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  PlaylistSourceConfigView dco_decode_playlist_source_config_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return PlaylistSourceConfigView(
+      playlistId: dco_decode_String(arr[0]),
+      nameSnapshot: dco_decode_String(arr[1]),
+      maxPages: dco_decode_i_32(arr[2]),
+      filters: dco_decode_automatic_source_filter_view(arr[3]),
+    );
+  }
+
+  @protected
   RemoteFileEntry dco_decode_remote_file_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1941,6 +2339,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       isDirectory: dco_decode_bool(arr[3]),
       sizeBytes: dco_decode_i_64(arr[4]),
       downloadUrl: dco_decode_opt_String(arr[5]),
+    );
+  }
+
+  @protected
+  SavedSearchRuleInputView dco_decode_saved_search_rule_input_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return SavedSearchRuleInputView(
+      name: dco_decode_String(arr[0]),
+      enabled: dco_decode_bool(arr[1]),
+      keywords: dco_decode_list_String(arr[2]),
+      topN: dco_decode_i_32(arr[3]),
+      pageStart: dco_decode_i_32(arr[4]),
+      pageEnd: dco_decode_i_32(arr[5]),
+      filters: dco_decode_automatic_source_filter_view(arr[6]),
+    );
+  }
+
+  @protected
+  SavedSearchRuleView dco_decode_saved_search_rule_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return SavedSearchRuleView(
+      id: dco_decode_i_64(arr[0]),
+      name: dco_decode_String(arr[1]),
+      enabled: dco_decode_bool(arr[2]),
+      keywords: dco_decode_list_String(arr[3]),
+      topN: dco_decode_i_32(arr[4]),
+      pageStart: dco_decode_i_32(arr[5]),
+      pageEnd: dco_decode_i_32(arr[6]),
+      filters: dco_decode_automatic_source_filter_view(arr[7]),
     );
   }
 
@@ -2100,6 +2535,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_automaticSources = sse_decode_list_automatic_source_config_view(
       deserializer,
     );
+    var var_playlistSources = sse_decode_list_playlist_source_config_view(
+      deserializer,
+    );
+    var var_savedSearchRules = sse_decode_list_saved_search_rule_view(
+      deserializer,
+    );
     return AppSnapshot(
       dataDirectory: var_dataDirectory,
       tempDirectory: var_tempDirectory,
@@ -2107,6 +2548,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       settings: var_settings,
       account: var_account,
       automaticSources: var_automaticSources,
+      playlistSources: var_playlistSources,
+      savedSearchRules: var_savedSearchRules,
     );
   }
 
@@ -2125,6 +2568,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_source = sse_decode_automatic_source_kind(deserializer);
+    var var_sourceKey = sse_decode_String(deserializer);
+    var var_sourceLabel = sse_decode_String(deserializer);
     var var_sourceRank = sse_decode_i_32(deserializer);
     var var_workId = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
@@ -2152,6 +2597,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sizeBasis = sse_decode_candidate_size_basis(deserializer);
     return AutomaticCandidateView(
       source: var_source,
+      sourceKey: var_sourceKey,
+      sourceLabel: var_sourceLabel,
       sourceRank: var_sourceRank,
       workId: var_workId,
       title: var_title,
@@ -2216,6 +2663,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AutomaticSourceFilterView sse_decode_automatic_source_filter_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_subtitleOnly = sse_decode_bool(deserializer);
+    var var_ageCategories = sse_decode_list_String(deserializer);
+    var var_releaseFrom = sse_decode_opt_String(deserializer);
+    var var_releaseTo = sse_decode_opt_String(deserializer);
+    var var_circles = sse_decode_list_String(deserializer);
+    var var_voiceActors = sse_decode_list_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_minRating = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_minSales = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_exclusionRules = sse_decode_list_exclusion_rule_input(deserializer);
+    return AutomaticSourceFilterView(
+      subtitleOnly: var_subtitleOnly,
+      ageCategories: var_ageCategories,
+      releaseFrom: var_releaseFrom,
+      releaseTo: var_releaseTo,
+      circles: var_circles,
+      voiceActors: var_voiceActors,
+      tags: var_tags,
+      minRating: var_minRating,
+      minSales: var_minSales,
+      exclusionRules: var_exclusionRules,
+    );
+  }
+
+  @protected
   AutomaticSourceKind sse_decode_automatic_source_kind(
     SseDeserializer deserializer,
   ) {
@@ -2256,11 +2732,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_kind = sse_decode_automatic_source_kind(deserializer);
+    var var_sourceKey = sse_decode_String(deserializer);
+    var var_sourceLabel = sse_decode_String(deserializer);
     var var_state = sse_decode_automatic_source_preview_state(deserializer);
     var var_message = sse_decode_opt_String(deserializer);
     var var_candidateCount = sse_decode_i_32(deserializer);
     return AutomaticSourceResultView(
       kind: var_kind,
+      sourceKey: var_sourceKey,
+      sourceLabel: var_sourceLabel,
       state: var_state,
       message: var_message,
       candidateCount: var_candidateCount,
@@ -2315,6 +2795,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  SavedSearchRuleInputView sse_decode_box_autoadd_saved_search_rule_input_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_saved_search_rule_input_view(deserializer));
   }
 
   @protected
@@ -2667,6 +3155,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlaylistOptionView> sse_decode_list_playlist_option_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlaylistOptionView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_playlist_option_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PlaylistSourceConfigView> sse_decode_list_playlist_source_config_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlaylistSourceConfigView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_playlist_source_config_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -2683,6 +3199,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <RemoteFileEntry>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_remote_file_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SavedSearchRuleView> sse_decode_list_saved_search_rule_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SavedSearchRuleView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_saved_search_rule_view(deserializer));
     }
     return ans_;
   }
@@ -2763,6 +3293,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaylistOptionView sse_decode_playlist_option_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_playlistId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_isSystem = sse_decode_bool(deserializer);
+    return PlaylistOptionView(
+      playlistId: var_playlistId,
+      name: var_name,
+      isSystem: var_isSystem,
+    );
+  }
+
+  @protected
+  PlaylistSourceConfigView sse_decode_playlist_source_config_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_playlistId = sse_decode_String(deserializer);
+    var var_nameSnapshot = sse_decode_String(deserializer);
+    var var_maxPages = sse_decode_i_32(deserializer);
+    var var_filters = sse_decode_automatic_source_filter_view(deserializer);
+    return PlaylistSourceConfigView(
+      playlistId: var_playlistId,
+      nameSnapshot: var_nameSnapshot,
+      maxPages: var_maxPages,
+      filters: var_filters,
+    );
+  }
+
+  @protected
   RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_path = sse_decode_String(deserializer);
@@ -2778,6 +3340,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       isDirectory: var_isDirectory,
       sizeBytes: var_sizeBytes,
       downloadUrl: var_downloadUrl,
+    );
+  }
+
+  @protected
+  SavedSearchRuleInputView sse_decode_saved_search_rule_input_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_enabled = sse_decode_bool(deserializer);
+    var var_keywords = sse_decode_list_String(deserializer);
+    var var_topN = sse_decode_i_32(deserializer);
+    var var_pageStart = sse_decode_i_32(deserializer);
+    var var_pageEnd = sse_decode_i_32(deserializer);
+    var var_filters = sse_decode_automatic_source_filter_view(deserializer);
+    return SavedSearchRuleInputView(
+      name: var_name,
+      enabled: var_enabled,
+      keywords: var_keywords,
+      topN: var_topN,
+      pageStart: var_pageStart,
+      pageEnd: var_pageEnd,
+      filters: var_filters,
+    );
+  }
+
+  @protected
+  SavedSearchRuleView sse_decode_saved_search_rule_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_i_64(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_enabled = sse_decode_bool(deserializer);
+    var var_keywords = sse_decode_list_String(deserializer);
+    var var_topN = sse_decode_i_32(deserializer);
+    var var_pageStart = sse_decode_i_32(deserializer);
+    var var_pageEnd = sse_decode_i_32(deserializer);
+    var var_filters = sse_decode_automatic_source_filter_view(deserializer);
+    return SavedSearchRuleView(
+      id: var_id,
+      name: var_name,
+      enabled: var_enabled,
+      keywords: var_keywords,
+      topN: var_topN,
+      pageStart: var_pageStart,
+      pageEnd: var_pageEnd,
+      filters: var_filters,
     );
   }
 
@@ -2954,6 +3564,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.automaticSources,
       serializer,
     );
+    sse_encode_list_playlist_source_config_view(
+      self.playlistSources,
+      serializer,
+    );
+    sse_encode_list_saved_search_rule_view(self.savedSearchRules, serializer);
   }
 
   @protected
@@ -2972,6 +3587,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_automatic_source_kind(self.source, serializer);
+    sse_encode_String(self.sourceKey, serializer);
+    sse_encode_String(self.sourceLabel, serializer);
     sse_encode_i_32(self.sourceRank, serializer);
     sse_encode_String(self.workId, serializer);
     sse_encode_String(self.title, serializer);
@@ -3025,6 +3642,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_automatic_source_filter_view(
+    AutomaticSourceFilterView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.subtitleOnly, serializer);
+    sse_encode_list_String(self.ageCategories, serializer);
+    sse_encode_opt_String(self.releaseFrom, serializer);
+    sse_encode_opt_String(self.releaseTo, serializer);
+    sse_encode_list_String(self.circles, serializer);
+    sse_encode_list_String(self.voiceActors, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.minRating, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.minSales, serializer);
+    sse_encode_list_exclusion_rule_input(self.exclusionRules, serializer);
+  }
+
+  @protected
   void sse_encode_automatic_source_kind(
     AutomaticSourceKind self,
     SseSerializer serializer,
@@ -3060,6 +3695,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_automatic_source_kind(self.kind, serializer);
+    sse_encode_String(self.sourceKey, serializer);
+    sse_encode_String(self.sourceLabel, serializer);
     sse_encode_automatic_source_preview_state(self.state, serializer);
     sse_encode_opt_String(self.message, serializer);
     sse_encode_i_32(self.candidateCount, serializer);
@@ -3120,6 +3757,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_saved_search_rule_input_view(
+    SavedSearchRuleInputView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_saved_search_rule_input_view(self, serializer);
   }
 
   @protected
@@ -3425,6 +4071,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_playlist_option_view(
+    List<PlaylistOptionView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_playlist_option_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_playlist_source_config_view(
+    List<PlaylistSourceConfigView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_playlist_source_config_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -3443,6 +4113,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_remote_file_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_saved_search_rule_view(
+    List<SavedSearchRuleView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_saved_search_rule_view(item, serializer);
     }
   }
 
@@ -3517,6 +4199,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_playlist_option_view(
+    PlaylistOptionView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.playlistId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.isSystem, serializer);
+  }
+
+  @protected
+  void sse_encode_playlist_source_config_view(
+    PlaylistSourceConfigView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.playlistId, serializer);
+    sse_encode_String(self.nameSnapshot, serializer);
+    sse_encode_i_32(self.maxPages, serializer);
+    sse_encode_automatic_source_filter_view(self.filters, serializer);
+  }
+
+  @protected
   void sse_encode_remote_file_entry(
     RemoteFileEntry self,
     SseSerializer serializer,
@@ -3528,6 +4233,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.isDirectory, serializer);
     sse_encode_i_64(self.sizeBytes, serializer);
     sse_encode_opt_String(self.downloadUrl, serializer);
+  }
+
+  @protected
+  void sse_encode_saved_search_rule_input_view(
+    SavedSearchRuleInputView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.enabled, serializer);
+    sse_encode_list_String(self.keywords, serializer);
+    sse_encode_i_32(self.topN, serializer);
+    sse_encode_i_32(self.pageStart, serializer);
+    sse_encode_i_32(self.pageEnd, serializer);
+    sse_encode_automatic_source_filter_view(self.filters, serializer);
+  }
+
+  @protected
+  void sse_encode_saved_search_rule_view(
+    SavedSearchRuleView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.enabled, serializer);
+    sse_encode_list_String(self.keywords, serializer);
+    sse_encode_i_32(self.topN, serializer);
+    sse_encode_i_32(self.pageStart, serializer);
+    sse_encode_i_32(self.pageEnd, serializer);
+    sse_encode_automatic_source_filter_view(self.filters, serializer);
   }
 
   @protected
@@ -3616,9 +4352,23 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
         taskId: taskId,
       );
 
+  Future<List<SavedSearchRuleView>> createSavedSearchRule({
+    required SavedSearchRuleInputView input,
+  }) => RustLib.instance.api.crateApiApplicationApiCreateSavedSearchRule(
+    that: this,
+    input: input,
+  );
+
   Future<List<ExclusionRuleView>> deleteExclusionRule({
     required PlatformInt64 id,
   }) => RustLib.instance.api.crateApiApplicationApiDeleteExclusionRule(
+    that: this,
+    id: id,
+  );
+
+  Future<List<SavedSearchRuleView>> deleteSavedSearchRule({
+    required PlatformInt64 id,
+  }) => RustLib.instance.api.crateApiApplicationApiDeleteSavedSearchRule(
     that: this,
     id: id,
   );
@@ -3633,6 +4383,9 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
 
   Future<List<ExclusionRuleView>> exclusionRules() =>
       RustLib.instance.api.crateApiApplicationApiExclusionRules(that: this);
+
+  Future<List<PlaylistOptionView>> listPlaylists() =>
+      RustLib.instance.api.crateApiApplicationApiListPlaylists(that: this);
 
   Future<AccountView> login({required String name, required String password}) =>
       RustLib.instance.api.crateApiApplicationApiLogin(
@@ -3718,6 +4471,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     settings: settings,
   );
 
+  Future<List<PlaylistSourceConfigView>> savePlaylistSources({
+    required List<PlaylistSourceConfigView> sources,
+  }) => RustLib.instance.api.crateApiApplicationApiSavePlaylistSources(
+    that: this,
+    sources: sources,
+  );
+
   Future<AppSnapshot> saveSettings({
     required String libraryRoot,
     required String finalizeDirectory,
@@ -3731,6 +4491,15 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
       .instance
       .api
       .crateApiApplicationApiSearchWorks(that: this, query: query);
+
+  Future<List<SavedSearchRuleView>> setSavedSearchRuleEnabled({
+    required PlatformInt64 id,
+    required bool enabled,
+  }) => RustLib.instance.api.crateApiApplicationApiSetSavedSearchRuleEnabled(
+    that: this,
+    id: id,
+    enabled: enabled,
+  );
 
   Future<AppSnapshot> snapshot() =>
       RustLib.instance.api.crateApiApplicationApiSnapshot(that: this);
@@ -3762,5 +4531,14 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     that: this,
     id: id,
     rule: rule,
+  );
+
+  Future<List<SavedSearchRuleView>> updateSavedSearchRule({
+    required PlatformInt64 id,
+    required SavedSearchRuleInputView input,
+  }) => RustLib.instance.api.crateApiApplicationApiUpdateSavedSearchRule(
+    that: this,
+    id: id,
+    input: input,
   );
 }

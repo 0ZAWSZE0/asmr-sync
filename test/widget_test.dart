@@ -27,6 +27,14 @@ class FakeAppController extends AppController {
   AutomaticSourceConfig? savedAutomaticSource;
   AutomaticSourcePreview? automaticPreviewResult;
   int previewAutomaticSourcesCalls = 0;
+  List<PlaylistOption> playlistOptionsResult = const [];
+  List<PlaylistSourceConfig>? savedPlaylistSources;
+  SavedSearchRuleInput? createdSavedSearchRule;
+  String? updatedSavedSearchRuleId;
+  SavedSearchRuleInput? updatedSavedSearchRule;
+  String? toggledSavedSearchRuleId;
+  bool? toggledSavedSearchRuleEnabled;
+  String? deletedSavedSearchRuleId;
 
   @override
   AppState get state => _state;
@@ -216,6 +224,112 @@ class FakeAppController extends AppController {
       _state = _state.copyWith(automaticPreview: preview);
       notifyListeners();
     }
+  }
+
+  @override
+  Future<void> loadPlaylists() async {
+    _state = _state.copyWith(
+      playlistOptions: playlistOptionsResult,
+      clearPlaylistOptionsError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> savePlaylistSources(List<PlaylistSourceConfig> sources) async {
+    savedPlaylistSources = sources;
+    _state = _state.copyWith(
+      playlistSources: sources,
+      clearPlaylistSourcesError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> createSavedSearchRule(SavedSearchRuleInput input) async {
+    createdSavedSearchRule = input;
+    final rule = SavedSearchRule(
+      id: '${_state.savedSearchRules.length + 1}',
+      name: input.name,
+      enabled: input.enabled,
+      keywords: input.keywords,
+      topN: input.topN,
+      pageStart: input.pageStart,
+      pageEnd: input.pageEnd,
+      filters: input.filters,
+    );
+    _state = _state.copyWith(
+      savedSearchRules: [..._state.savedSearchRules, rule],
+      clearSavedSearchRulesError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> updateSavedSearchRule(
+    String id,
+    SavedSearchRuleInput input,
+  ) async {
+    updatedSavedSearchRuleId = id;
+    updatedSavedSearchRule = input;
+    _state = _state.copyWith(
+      savedSearchRules: [
+        for (final rule in _state.savedSearchRules)
+          if (rule.id == id)
+            SavedSearchRule(
+              id: id,
+              name: input.name,
+              enabled: input.enabled,
+              keywords: input.keywords,
+              topN: input.topN,
+              pageStart: input.pageStart,
+              pageEnd: input.pageEnd,
+              filters: input.filters,
+            )
+          else
+            rule,
+      ],
+      clearSavedSearchRulesError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setSavedSearchRuleEnabled(String id, bool enabled) async {
+    toggledSavedSearchRuleId = id;
+    toggledSavedSearchRuleEnabled = enabled;
+    _state = _state.copyWith(
+      savedSearchRules: [
+        for (final rule in _state.savedSearchRules)
+          if (rule.id == id)
+            SavedSearchRule(
+              id: rule.id,
+              name: rule.name,
+              enabled: enabled,
+              keywords: rule.keywords,
+              topN: rule.topN,
+              pageStart: rule.pageStart,
+              pageEnd: rule.pageEnd,
+              filters: rule.filters,
+            )
+          else
+            rule,
+      ],
+      clearSavedSearchRulesError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteSavedSearchRule(String id) async {
+    deletedSavedSearchRuleId = id;
+    _state = _state.copyWith(
+      savedSearchRules: _state.savedSearchRules
+          .where((rule) => rule.id != id)
+          .toList(growable: false),
+      clearSavedSearchRulesError: true,
+    );
+    notifyListeners();
   }
 }
 
@@ -558,6 +672,199 @@ void main() {
       expect(find.text('应用无法启动'), findsOneWidget);
       expect(find.textContaining('无法写入应用数据或临时目录'), findsOneWidget);
       expect(find.byKey(const Key('libraryRootField')), findsNothing);
+    },
+  );
+  testWidgets(
+    'rules page has usable logged-out and empty playlist saved-search states',
+    (tester) async {
+      final controller = FakeAppController(const AppState(initialized: true));
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('规则'));
+      await tester.pump();
+
+      final card = find.byKey(const Key('playlistSavedSearchCard'));
+      await tester.ensureVisible(card);
+      await tester.pump();
+      expect(find.text('播放列表与保存搜索'), findsOneWidget);
+      expect(find.textContaining('登录后可加载账号可见'), findsOneWidget);
+      expect(find.byKey(const Key('emptyPlaylistSources')), findsOneWidget);
+      expect(find.byKey(const Key('emptySavedSearchRules')), findsOneWidget);
+      expect(
+        find.byKey(const Key('previewPlaylistSavedSearchButton')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'user selects playlists with per-source max pages and manages saved searches',
+    (tester) async {
+      const marked = PlaylistOption(
+        playlistId: '00000000-0000-0000-0000-000000000001',
+        name: '__SYS_PLAYLIST_MARKED',
+        isSystem: true,
+      );
+      const normal = PlaylistOption(
+        playlistId: '00000000-0000-0000-0000-000000000002',
+        name: 'Fixture playlist',
+        isSystem: false,
+      );
+      const existingRule = SavedSearchRule(
+        id: '7',
+        name: '社团新作',
+        enabled: true,
+        keywords: ['耳舐め'],
+        topN: 20,
+        pageStart: 1,
+        pageEnd: 2,
+        filters: AutomaticSourceFilterConfig(
+          circles: ['HONEY NOIR'],
+          voiceActors: ['Fixture VA'],
+          tags: ['耳舐め'],
+        ),
+      );
+      final controller = FakeAppController(
+        const AppState(
+          initialized: true,
+          accountStatus: AccountStatus.authenticated,
+          accountUserName: 'alice',
+          savedSearchRules: [existingRule],
+        ),
+      )..playlistOptionsResult = const [marked, normal];
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('规则'));
+      await tester.pump();
+
+      final card = find.byKey(const Key('playlistSavedSearchCard'));
+      await tester.ensureVisible(card);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('loadPlaylistsButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('标记收藏（系统）'), findsOneWidget);
+      expect(find.text('喜欢收藏（系统）'), findsNothing);
+      await tester.tap(
+        find.byKey(
+          const Key('playlistOption-00000000-0000-0000-0000-000000000001'),
+        ),
+      );
+      await tester.pump();
+      final maxPages = find.byKey(
+        const Key('playlistMaxPages-00000000-0000-0000-0000-000000000001'),
+      );
+      await tester.ensureVisible(maxPages);
+      await tester.enterText(maxPages, '4');
+      final savePlaylists = find.byKey(const Key('savePlaylistSourcesButton'));
+      await tester.ensureVisible(savePlaylists);
+      await tester.tap(savePlaylists);
+      await tester.pumpAndSettle();
+
+      expect(controller.savedPlaylistSources, hasLength(1));
+      expect(
+        controller.savedPlaylistSources!.single.playlistId,
+        marked.playlistId,
+      );
+      expect(controller.savedPlaylistSources!.single.maxPages, 4);
+      expect(
+        controller.savedPlaylistSources!.single.nameSnapshot,
+        '__SYS_PLAYLIST_MARKED',
+      );
+
+      final enabledSwitch = find.byKey(const Key('savedSearchEnabled-7'));
+      await tester.ensureVisible(enabledSwitch);
+      await tester.tap(enabledSwitch);
+      await tester.pumpAndSettle();
+      expect(controller.toggledSavedSearchRuleId, '7');
+      expect(controller.toggledSavedSearchRuleEnabled, isFalse);
+
+      final editRule = find.byKey(const Key('editSavedSearchRule-7'));
+      await tester.ensureVisible(editRule);
+      await tester.tap(editRule);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('savedSearchNameField')),
+        '编辑后的搜索',
+      );
+      await tester.tap(find.byKey(const Key('saveSavedSearchRuleButton')));
+      await tester.pumpAndSettle();
+      expect(controller.updatedSavedSearchRuleId, '7');
+      expect(controller.updatedSavedSearchRule?.name, '编辑后的搜索');
+
+      final deleteRule = find.byKey(const Key('deleteSavedSearchRule-7'));
+      await tester.ensureVisible(deleteRule);
+      await tester.tap(deleteRule);
+      await tester.pumpAndSettle();
+      expect(controller.deletedSavedSearchRuleId, '7');
+      expect(find.byKey(const Key('emptySavedSearchRules')), findsOneWidget);
+
+      final addRule = find.byKey(const Key('addSavedSearchRuleButton'));
+      await tester.ensureVisible(addRule);
+      await tester.tap(addRule);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('savedSearchNameField')),
+        '新建搜索',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchKeywordsField')),
+        '耳舐め, KU100',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchCircleField')),
+        'HONEY NOIR',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchVoiceActorField')),
+        'Fixture VA',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchTagField')),
+        '耳舐め',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchReleaseFromField')),
+        '2026-01-01',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchReleaseToField')),
+        '2026-12-31',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchTopNField')),
+        '30',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchPageStartField')),
+        '1',
+      );
+      await tester.enterText(
+        find.byKey(const Key('savedSearchPageEndField')),
+        '3',
+      );
+      final saveRule = find.byKey(const Key('saveSavedSearchRuleButton'));
+      await tester.ensureVisible(saveRule);
+      await tester.tap(saveRule);
+      await tester.pumpAndSettle();
+      expect(controller.createdSavedSearchRule?.name, '新建搜索');
+      expect(controller.createdSavedSearchRule?.keywords, ['耳舐め', 'KU100']);
+      expect(controller.createdSavedSearchRule?.topN, 30);
+      expect(controller.createdSavedSearchRule?.pageEnd, 3);
+      expect(
+        controller.createdSavedSearchRule?.filters.releaseFrom,
+        '2026-01-01',
+      );
+
+      final preview = find.byKey(const Key('previewPlaylistSavedSearchButton'));
+      await tester.ensureVisible(preview);
+      await tester.tap(preview);
+      await tester.pump();
+      expect(controller.previewAutomaticSourcesCalls, 1);
     },
   );
 }

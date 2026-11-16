@@ -9,16 +9,17 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::account_session::AccountSession;
 use crate::api::{
     AccountView, AppError, AppSnapshot, AutomaticCandidateStatus, AutomaticCandidateView,
-    AutomaticSourceConfigView, AutomaticSourceKind, AutomaticSourcePreviewState,
-    AutomaticSourcePreviewView, AutomaticSourceResultView, CandidateExcludedFileView,
-    CandidateFilterKind, CandidateFilterReasonView, CandidateSizeBasis, DownloadSettingsView,
-    DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, SettingsView,
-    WorkDetail, WorkSummary,
+    AutomaticSourceConfigView, AutomaticSourceFilterView, AutomaticSourceKind,
+    AutomaticSourcePreviewState, AutomaticSourcePreviewView, AutomaticSourceResultView,
+    CandidateExcludedFileView, CandidateFilterKind, CandidateFilterReasonView, CandidateSizeBasis,
+    DownloadSettingsView, DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind,
+    ExclusionRuleView, PlaylistOptionView, PlaylistSourceConfigView, SavedSearchRuleInputView,
+    SavedSearchRuleView, SettingsView, WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::automatic_source::{
     AutomaticSourceErrorKind, AutomaticSourceService, DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
-    HttpAutomaticSourceService, SourceCandidate,
+    HttpAutomaticSourceService, SourceCandidate, is_valid_playlist_id,
 };
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
@@ -49,6 +50,8 @@ pub(crate) struct ApplicationCore {
     database_path: PathBuf,
     settings: Mutex<SettingsView>,
     automatic_sources: Mutex<Vec<AutomaticSourceConfigView>>,
+    playlist_sources: Mutex<Vec<PlaylistSourceConfigView>>,
+    saved_search_rules: Mutex<Vec<SavedSearchRuleView>>,
     download_settings: Arc<Mutex<DownloadSettingsView>>,
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
@@ -127,6 +130,8 @@ impl ApplicationCore {
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
         let automatic_sources = load_automatic_sources(&connection)?;
+        let playlist_sources = load_playlist_sources(&connection)?;
+        let saved_search_rules = load_saved_search_rules(&connection)?;
         let download_settings = Arc::new(Mutex::new(settings.download.clone()));
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
 
@@ -136,6 +141,8 @@ impl ApplicationCore {
             database_path: database_path.clone(),
             settings: Mutex::new(settings),
             automatic_sources: Mutex::new(automatic_sources),
+            playlist_sources: Mutex::new(playlist_sources),
+            saved_search_rules: Mutex::new(saved_search_rules),
             download_settings: download_settings.clone(),
             account,
             volume_resolver,
@@ -161,6 +168,16 @@ impl ApplicationCore {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+            playlist_sources: self
+                .playlist_sources
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            saved_search_rules: self
+                .saved_search_rules
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
         }
     }
 
@@ -168,6 +185,14 @@ impl ApplicationCore {
         &self,
         config: AutomaticSourceConfigView,
     ) -> Result<Vec<AutomaticSourceConfigView>, AppError> {
+        if !matches!(
+            config.kind,
+            AutomaticSourceKind::Popular | AutomaticSourceKind::Recommended
+        ) {
+            return Err(invalid_automatic_source(
+                "Only popular and recommendation configurations use this API.",
+            ));
+        }
         let config = normalize_automatic_source_config(config)?;
         let config_json = serde_json::to_string(&config).map_err(|error| {
             AppError::new(
@@ -197,6 +222,41 @@ impl ApplicationCore {
         Ok(sources.clone())
     }
 
+    pub(crate) async fn list_playlists(&self) -> Result<Vec<PlaylistOptionView>, AppError> {
+        let credentials = self.account.credentials().ok_or_else(|| {
+            AppError::new(
+                "login_required",
+                "Loading playlists requires an ASMR.one login session.",
+            )
+        })?;
+        match self
+            .automatic_source_service
+            .list_playlists(&credentials)
+            .await
+        {
+            Ok(options) => Ok(options
+                .into_iter()
+                .map(|option| PlaylistOptionView {
+                    playlist_id: option.playlist_id,
+                    name: option.name,
+                    is_system: option.is_system,
+                })
+                .collect()),
+            Err(error) => {
+                let kind = error.kind;
+                if kind == AutomaticSourceErrorKind::LoginRequired {
+                    let _ = self.account.mark_login_expired();
+                    Err(AppError::new(
+                        "login_required",
+                        "The ASMR.one session expired while loading playlists.",
+                    ))
+                } else {
+                    Err(map_automatic_source_error(kind, error.detail))
+                }
+            }
+        }
+    }
+
     pub(crate) async fn preview_automatic_sources(
         &self,
     ) -> Result<AutomaticSourcePreviewView, AppError> {
@@ -205,7 +265,17 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let credentials = self.account.credentials();
+        let playlist_sources = self
+            .playlist_sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let saved_search_rules = self
+            .saved_search_rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mut credentials = self.account.credentials();
         let connection = open_database(&self.database_path)?;
         let global_rules = load_exclusion_rules(&connection)?
             .iter()
@@ -213,10 +283,14 @@ impl ApplicationCore {
             .collect::<Vec<_>>();
         let mut candidates = Vec::new();
         let mut source_results = Vec::new();
+
         for config in configs {
+            let (source_key, source_label) = automatic_source_identity(config.kind);
             if !config.enabled {
                 source_results.push(AutomaticSourceResultView {
                     kind: config.kind,
+                    source_key,
+                    source_label,
                     state: AutomaticSourcePreviewState::Disabled,
                     message: None,
                     candidate_count: 0,
@@ -234,6 +308,8 @@ impl ApplicationCore {
                     let Some(credentials) = credentials.as_ref() else {
                         source_results.push(AutomaticSourceResultView {
                             kind: config.kind,
+                            source_key,
+                            source_label,
                             state: AutomaticSourcePreviewState::LoginRequired,
                             message: Some("个性化推荐需要有效的 ASMR.one 登录会话。".to_owned()),
                             candidate_count: 0,
@@ -244,6 +320,9 @@ impl ApplicationCore {
                         .scan_recommended(&config, credentials)
                         .await
                 }
+                AutomaticSourceKind::Playlist | AutomaticSourceKind::SavedSearch => {
+                    unreachable!("playlist and saved search sources use dedicated tables")
+                }
             };
 
             match scan {
@@ -251,21 +330,30 @@ impl ApplicationCore {
                     let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
                     for candidate in scanned {
                         candidates.push(
-                            self.preview_candidate(config.kind, candidate, &source_rules)
-                                .await,
+                            self.preview_candidate(
+                                config.kind,
+                                source_key.clone(),
+                                source_label.clone(),
+                                candidate,
+                                &source_rules,
+                            )
+                            .await,
                         );
                     }
                     source_results.push(AutomaticSourceResultView {
                         kind: config.kind,
+                        source_key,
+                        source_label,
                         state: AutomaticSourcePreviewState::Ready,
                         message: None,
                         candidate_count,
                     });
                 }
                 Err(error) => {
+                    let kind = error.kind;
                     let mut message = error.detail;
                     if config.kind == AutomaticSourceKind::Recommended
-                        && error.kind == AutomaticSourceErrorKind::LoginRequired
+                        && kind == AutomaticSourceErrorKind::LoginRequired
                     {
                         if let Err(cleanup_error) = self.account.mark_login_expired() {
                             message.push_str(&format!(
@@ -273,25 +361,312 @@ impl ApplicationCore {
                                 cleanup_error.message
                             ));
                         }
+                        credentials = None;
                     }
                     source_results.push(AutomaticSourceResultView {
                         kind: config.kind,
-                        state: if error.kind == AutomaticSourceErrorKind::LoginRequired {
-                            AutomaticSourcePreviewState::LoginRequired
-                        } else {
-                            AutomaticSourcePreviewState::Unavailable
-                        },
+                        source_key,
+                        source_label,
+                        state: source_preview_state(kind),
                         message: Some(message),
                         candidate_count: 0,
                     });
                 }
             }
         }
+
+        let mut playlist_paused_message: Option<String> = None;
+        for playlist in playlist_sources {
+            let source_key = format!("playlist:{}", playlist.playlist_id);
+            let source_label = playlist.name_snapshot.clone();
+            let mut source_rules = global_rules.clone();
+            append_supplemental_rules(&mut source_rules, playlist.filters.exclusion_rules.clone())?;
+
+            let Some(active_credentials) = credentials.as_ref() else {
+                source_results.push(AutomaticSourceResultView {
+                    kind: AutomaticSourceKind::Playlist,
+                    source_key,
+                    source_label,
+                    state: AutomaticSourcePreviewState::LoginRequired,
+                    message: Some(playlist_paused_message.clone().unwrap_or_else(|| {
+                        "播放列表/收藏夹来源需要有效的 ASMR.one 登录会话。".to_owned()
+                    })),
+                    candidate_count: 0,
+                });
+                continue;
+            };
+            if playlist_paused_message.is_some() {
+                source_results.push(AutomaticSourceResultView {
+                    kind: AutomaticSourceKind::Playlist,
+                    source_key,
+                    source_label,
+                    state: AutomaticSourcePreviewState::LoginRequired,
+                    message: playlist_paused_message.clone(),
+                    candidate_count: 0,
+                });
+                continue;
+            }
+
+            match self
+                .automatic_source_service
+                .scan_playlist(&playlist, active_credentials)
+                .await
+            {
+                Ok(scanned) => {
+                    let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
+                    for candidate in scanned {
+                        candidates.push(
+                            self.preview_candidate(
+                                AutomaticSourceKind::Playlist,
+                                source_key.clone(),
+                                source_label.clone(),
+                                candidate,
+                                &source_rules,
+                            )
+                            .await,
+                        );
+                    }
+                    source_results.push(AutomaticSourceResultView {
+                        kind: AutomaticSourceKind::Playlist,
+                        source_key,
+                        source_label,
+                        state: AutomaticSourcePreviewState::Ready,
+                        message: None,
+                        candidate_count,
+                    });
+                }
+                Err(error) => {
+                    let kind = error.kind;
+                    let mut message = error.detail;
+                    if kind == AutomaticSourceErrorKind::LoginRequired {
+                        if let Err(cleanup_error) = self.account.mark_login_expired() {
+                            message.push_str(&format!(
+                                "；会话已暂停，但无法清除本地凭据：{}",
+                                cleanup_error.message
+                            ));
+                        }
+                        playlist_paused_message = Some(message.clone());
+                        credentials = None;
+                    }
+                    source_results.push(AutomaticSourceResultView {
+                        kind: AutomaticSourceKind::Playlist,
+                        source_key,
+                        source_label,
+                        state: source_preview_state(kind),
+                        message: Some(message),
+                        candidate_count: 0,
+                    });
+                }
+            }
+        }
+
+        for rule in saved_search_rules {
+            let source_key = format!("saved-search:{}", rule.id);
+            let source_label = rule.name.clone();
+            if !rule.enabled {
+                source_results.push(AutomaticSourceResultView {
+                    kind: AutomaticSourceKind::SavedSearch,
+                    source_key,
+                    source_label,
+                    state: AutomaticSourcePreviewState::Disabled,
+                    message: None,
+                    candidate_count: 0,
+                });
+                continue;
+            }
+            let mut source_rules = global_rules.clone();
+            append_supplemental_rules(&mut source_rules, rule.filters.exclusion_rules.clone())?;
+            match self.automatic_source_service.scan_saved_search(&rule).await {
+                Ok(scanned) => {
+                    let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
+                    for candidate in scanned {
+                        candidates.push(
+                            self.preview_candidate(
+                                AutomaticSourceKind::SavedSearch,
+                                source_key.clone(),
+                                source_label.clone(),
+                                candidate,
+                                &source_rules,
+                            )
+                            .await,
+                        );
+                    }
+                    source_results.push(AutomaticSourceResultView {
+                        kind: AutomaticSourceKind::SavedSearch,
+                        source_key,
+                        source_label,
+                        state: AutomaticSourcePreviewState::Ready,
+                        message: None,
+                        candidate_count,
+                    });
+                }
+                Err(error) => source_results.push(AutomaticSourceResultView {
+                    kind: AutomaticSourceKind::SavedSearch,
+                    source_key,
+                    source_label,
+                    state: source_preview_state(error.kind),
+                    message: Some(error.detail),
+                    candidate_count: 0,
+                }),
+            }
+        }
+
         Ok(AutomaticSourcePreviewView {
             candidates,
             sources: source_results,
             account: self.account.view(),
         })
+    }
+
+    pub(crate) fn save_playlist_sources(
+        &self,
+        sources: Vec<PlaylistSourceConfigView>,
+    ) -> Result<Vec<PlaylistSourceConfigView>, AppError> {
+        let sources = normalize_playlist_sources(sources)?;
+        let connection = open_database(&self.database_path)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin saving playlist sources: {error}"),
+            )
+        })?;
+        transaction
+            .execute("DELETE FROM playlist_sources", [])
+            .map_err(playlist_source_storage_error)?;
+        for source in &sources {
+            let config_json = serde_json::to_string(source).map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot serialize a playlist source: {error}"),
+                )
+            })?;
+            transaction
+                .execute(
+                    "INSERT INTO playlist_sources
+                     (playlist_id, name_snapshot, max_pages, config_json)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![
+                        source.playlist_id,
+                        source.name_snapshot,
+                        source.max_pages,
+                        config_json
+                    ],
+                )
+                .map_err(playlist_source_storage_error)?;
+        }
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot commit playlist sources: {error}"),
+            )
+        })?;
+        *self
+            .playlist_sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = sources.clone();
+        Ok(sources)
+    }
+
+    pub(crate) fn create_saved_search_rule(
+        &self,
+        input: SavedSearchRuleInputView,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        let input = normalize_saved_search_rule_input(input)?;
+        let config_json = serde_json::to_string(&input).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot serialize a Saved Search Rule: {error}"),
+            )
+        })?;
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute(
+                "INSERT INTO saved_search_rules (config_json) VALUES (?1)",
+                [&config_json],
+            )
+            .map_err(saved_search_rule_storage_error)?;
+        let rules = load_saved_search_rules(&connection)?;
+        *self
+            .saved_search_rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = rules.clone();
+        Ok(rules)
+    }
+
+    pub(crate) fn update_saved_search_rule(
+        &self,
+        id: i64,
+        input: SavedSearchRuleInputView,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        let input = normalize_saved_search_rule_input(input)?;
+        let config_json = serde_json::to_string(&input).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot serialize a Saved Search Rule: {error}"),
+            )
+        })?;
+        let connection = open_database(&self.database_path)?;
+        let updated = connection
+            .execute(
+                "UPDATE saved_search_rules SET config_json = ?1 WHERE id = ?2",
+                rusqlite::params![config_json, id],
+            )
+            .map_err(saved_search_rule_storage_error)?;
+        if updated == 0 {
+            return Err(AppError::new(
+                "saved_search_rule_not_found",
+                "The Saved Search Rule no longer exists.",
+            ));
+        }
+        let rules = load_saved_search_rules(&connection)?;
+        *self
+            .saved_search_rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = rules.clone();
+        Ok(rules)
+    }
+
+    pub(crate) fn set_saved_search_rule_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        let current = load_saved_search_rules(&connection)?
+            .into_iter()
+            .find(|rule| rule.id == id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "saved_search_rule_not_found",
+                    "The Saved Search Rule no longer exists.",
+                )
+            })?;
+        let input = SavedSearchRuleInputView {
+            name: current.name,
+            enabled,
+            keywords: current.keywords,
+            top_n: current.top_n,
+            page_start: current.page_start,
+            page_end: current.page_end,
+            filters: current.filters,
+        };
+        self.update_saved_search_rule(id, input)
+    }
+
+    pub(crate) fn delete_saved_search_rule(
+        &self,
+        id: i64,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute("DELETE FROM saved_search_rules WHERE id = ?1", [id])
+            .map_err(saved_search_rule_storage_error)?;
+        let rules = load_saved_search_rules(&connection)?;
+        *self
+            .saved_search_rules
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = rules.clone();
+        Ok(rules)
     }
 
     pub(crate) fn exclusion_rules(&self) -> Result<Vec<ExclusionRuleView>, AppError> {
@@ -492,11 +867,13 @@ impl ApplicationCore {
     async fn preview_candidate(
         &self,
         source: AutomaticSourceKind,
+        source_key: String,
+        source_label: String,
         candidate: SourceCandidate,
         rules: &[NormalizedExclusionRule],
     ) -> AutomaticCandidateView {
         let internal_work_id = candidate.internal_work_id;
-        let mut view = candidate_view(source, candidate);
+        let mut view = candidate_view(source, source_key, source_label, candidate);
         if view.status != AutomaticCandidateStatus::Included || rules.is_empty() {
             return view;
         }
@@ -695,6 +1072,39 @@ impl ApplicationCore {
     }
 }
 
+fn automatic_source_identity(kind: AutomaticSourceKind) -> (String, String) {
+    match kind {
+        AutomaticSourceKind::Popular => ("popular".to_owned(), "热门".to_owned()),
+        AutomaticSourceKind::Recommended => ("recommended".to_owned(), "推荐".to_owned()),
+        AutomaticSourceKind::Playlist => ("playlist".to_owned(), "播放列表".to_owned()),
+        AutomaticSourceKind::SavedSearch => ("saved-search".to_owned(), "保存搜索".to_owned()),
+    }
+}
+
+fn source_preview_state(kind: AutomaticSourceErrorKind) -> AutomaticSourcePreviewState {
+    match kind {
+        AutomaticSourceErrorKind::LoginRequired | AutomaticSourceErrorKind::AccessDenied => {
+            AutomaticSourcePreviewState::LoginRequired
+        }
+        AutomaticSourceErrorKind::QueryInvalid
+        | AutomaticSourceErrorKind::NotFound
+        | AutomaticSourceErrorKind::Unavailable
+        | AutomaticSourceErrorKind::InvalidResponse => AutomaticSourcePreviewState::Unavailable,
+    }
+}
+
+fn map_automatic_source_error(kind: AutomaticSourceErrorKind, detail: String) -> AppError {
+    let code = match kind {
+        AutomaticSourceErrorKind::LoginRequired => "login_required",
+        AutomaticSourceErrorKind::AccessDenied => "playlist_access_denied",
+        AutomaticSourceErrorKind::QueryInvalid => "source_query_invalid",
+        AutomaticSourceErrorKind::NotFound => "playlist_not_found",
+        AutomaticSourceErrorKind::Unavailable => "asmr_one_unavailable",
+        AutomaticSourceErrorKind::InvalidResponse => "asmr_one_invalid_response",
+    };
+    AppError::new(code, detail)
+}
+
 fn ensure_writable_directory(path: &Path) -> Result<(), AppError> {
     fs::create_dir_all(path).map_err(|error| {
         AppError::new(
@@ -770,6 +1180,16 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  source_kind TEXT PRIMARY KEY NOT NULL
                      CHECK (source_kind IN ('popular', 'recommended')),
                  config_json TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS playlist_sources (
+                 playlist_id TEXT PRIMARY KEY NOT NULL,
+                 name_snapshot TEXT NOT NULL,
+                 max_pages INTEGER NOT NULL,
+                 config_json TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS saved_search_rules (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 config_json TEXT NOT NULL
              );",
         )
         .map_err(|error| {
@@ -782,10 +1202,14 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
 
 fn candidate_view(
     source: AutomaticSourceKind,
+    source_key: String,
+    source_label: String,
     candidate: SourceCandidate,
 ) -> AutomaticCandidateView {
     AutomaticCandidateView {
         source,
+        source_key,
+        source_label,
         source_rank: candidate.source_rank,
         work_id: candidate.work_id,
         title: candidate.title,
@@ -883,6 +1307,199 @@ fn load_automatic_sources(
     }
     sources.sort_by_key(|source| automatic_source_sort_key(source.kind));
     Ok(sources)
+}
+
+fn load_playlist_sources(
+    connection: &Connection,
+) -> Result<Vec<PlaylistSourceConfigView>, AppError> {
+    let mut statement = connection
+        .prepare("SELECT config_json FROM playlist_sources ORDER BY rowid")
+        .map_err(playlist_source_storage_error)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(playlist_source_storage_error)?;
+    let mut sources = Vec::new();
+    for row in rows {
+        let config_json = row.map_err(playlist_source_storage_error)?;
+        let source =
+            serde_json::from_str::<PlaylistSourceConfigView>(&config_json).map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored playlist source configuration is invalid: {error}"),
+                )
+            })?;
+        sources.push(source);
+    }
+    normalize_playlist_sources(sources)
+}
+
+fn load_saved_search_rules(connection: &Connection) -> Result<Vec<SavedSearchRuleView>, AppError> {
+    let mut statement = connection
+        .prepare("SELECT id, config_json FROM saved_search_rules ORDER BY id")
+        .map_err(saved_search_rule_storage_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(saved_search_rule_storage_error)?;
+    let mut rules = Vec::new();
+    for row in rows {
+        let (id, config_json) = row.map_err(saved_search_rule_storage_error)?;
+        let input =
+            serde_json::from_str::<SavedSearchRuleInputView>(&config_json).map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored Saved Search Rule configuration is invalid: {error}"),
+                )
+            })?;
+        let input = normalize_saved_search_rule_input(input)?;
+        rules.push(SavedSearchRuleView {
+            id,
+            name: input.name,
+            enabled: input.enabled,
+            keywords: input.keywords,
+            top_n: input.top_n,
+            page_start: input.page_start,
+            page_end: input.page_end,
+            filters: input.filters,
+        });
+    }
+    Ok(rules)
+}
+
+fn normalize_playlist_sources(
+    sources: Vec<PlaylistSourceConfigView>,
+) -> Result<Vec<PlaylistSourceConfigView>, AppError> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for mut source in sources {
+        source.playlist_id = source.playlist_id.trim().to_owned();
+        source.name_snapshot = source.name_snapshot.trim().to_owned();
+        if !is_valid_playlist_id(&source.playlist_id) || source.name_snapshot.is_empty() {
+            return Err(AppError::new(
+                "invalid_playlist_source",
+                "A selected playlist needs its account-visible UUID ID and a non-empty name snapshot.",
+            ));
+        }
+        if !(1..=1_000).contains(&source.max_pages) {
+            return Err(AppError::new(
+                "invalid_playlist_source",
+                "The per-playlist maximum page count must be between 1 and 1000.",
+            ));
+        }
+        source.filters = normalize_source_filter(source.filters)
+            .map_err(|message| AppError::new("invalid_playlist_source", message))?;
+        if seen.insert(source.playlist_id.clone()) {
+            normalized.push(source);
+        }
+    }
+    Ok(normalized)
+}
+
+fn normalize_saved_search_rule_input(
+    mut input: SavedSearchRuleInputView,
+) -> Result<SavedSearchRuleInputView, AppError> {
+    input.name = input.name.trim().to_owned();
+    if input.name.is_empty() {
+        return Err(invalid_saved_search_rule(
+            "A Saved Search Rule needs a name.",
+        ));
+    }
+    input.keywords = normalize_source_values(input.keywords);
+    input.filters = normalize_source_filter(input.filters)
+        .map_err(|message| invalid_saved_search_rule(message))?;
+    if !(1..=1_000).contains(&input.top_n) {
+        return Err(invalid_saved_search_rule(
+            "Top N must be between 1 and 1000.",
+        ));
+    }
+    if !(1..=1_000).contains(&input.page_start)
+        || !(1..=1_000).contains(&input.page_end)
+        || input.page_start > input.page_end
+    {
+        return Err(invalid_saved_search_rule(
+            "The page range must be positive and its start must not exceed its end.",
+        ));
+    }
+    if input.keywords.is_empty()
+        && input.filters.circles.is_empty()
+        && input.filters.voice_actors.is_empty()
+        && input.filters.tags.is_empty()
+    {
+        return Err(invalid_saved_search_rule(
+            "A Saved Search Rule needs a keyword, circle, voice actor, or tag.",
+        ));
+    }
+    let contains_operator = input
+        .keywords
+        .iter()
+        .chain(input.filters.circles.iter())
+        .chain(input.filters.voice_actors.iter())
+        .chain(input.filters.tags.iter())
+        .any(|value| value.contains('$'));
+    if contains_operator {
+        return Err(invalid_saved_search_rule(
+            "Search terms cannot contain '$' because operator escaping is not verified.",
+        ));
+    }
+    Ok(input)
+}
+
+fn normalize_source_filter(
+    mut filter: AutomaticSourceFilterView,
+) -> Result<AutomaticSourceFilterView, String> {
+    if let Some(value) = filter.min_rating {
+        if !value.is_finite() || !(0.0..=5.0).contains(&value) {
+            return Err("The minimum rating must be between 0 and 5.".to_owned());
+        }
+    }
+    if filter.min_sales.is_some_and(|value| value < 0) {
+        return Err("The minimum sales threshold cannot be negative.".to_owned());
+    }
+    filter.age_categories = normalize_source_values(filter.age_categories);
+    filter.circles = normalize_source_values(filter.circles);
+    filter.voice_actors = normalize_source_values(filter.voice_actors);
+    filter.tags = normalize_source_values(filter.tags);
+    filter.release_from = normalize_optional_date(filter.release_from, "release start")
+        .map_err(|error| error.message)?;
+    filter.release_to =
+        normalize_optional_date(filter.release_to, "release end").map_err(|error| error.message)?;
+    if let (Some(from), Some(to)) = (&filter.release_from, &filter.release_to) {
+        if from > to {
+            return Err("The release-date start must not be after its end.".to_owned());
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut normalized_rules = Vec::new();
+    for rule in filter.exclusion_rules {
+        let rule = normalize_exclusion_rule(&rule).map_err(|error| error.message)?;
+        if seen.insert((rule.kind, rule.value.clone())) {
+            normalized_rules.push(ExclusionRuleInput {
+                kind: rule.kind,
+                value: rule.value,
+            });
+        }
+    }
+    filter.exclusion_rules = normalized_rules;
+    Ok(filter)
+}
+
+fn invalid_saved_search_rule(message: impl Into<String>) -> AppError {
+    AppError::new("invalid_saved_search_rule", message)
+}
+
+fn playlist_source_storage_error(error: rusqlite::Error) -> AppError {
+    AppError::new(
+        "database_unavailable",
+        format!("Cannot access playlist source configuration: {error}"),
+    )
+}
+
+fn saved_search_rule_storage_error(error: rusqlite::Error) -> AppError {
+    AppError::new(
+        "database_unavailable",
+        format!("Cannot access Saved Search Rule configuration: {error}"),
+    )
 }
 
 fn normalize_automatic_source_config(
@@ -1004,6 +1621,8 @@ fn automatic_source_kind_storage(kind: AutomaticSourceKind) -> &'static str {
     match kind {
         AutomaticSourceKind::Popular => "popular",
         AutomaticSourceKind::Recommended => "recommended",
+        AutomaticSourceKind::Playlist => "playlist",
+        AutomaticSourceKind::SavedSearch => "saved_search",
     }
 }
 
@@ -1011,6 +1630,8 @@ fn automatic_source_sort_key(kind: AutomaticSourceKind) -> u8 {
     match kind {
         AutomaticSourceKind::Popular => 0,
         AutomaticSourceKind::Recommended => 1,
+        AutomaticSourceKind::Playlist => 2,
+        AutomaticSourceKind::SavedSearch => 3,
     }
 }
 

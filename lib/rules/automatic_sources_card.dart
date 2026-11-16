@@ -530,7 +530,13 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
               ),
             ],
             const SizedBox(height: 12),
-            _PreviewContent(preview: state.automaticPreview),
+            AutomaticCandidatePreview(
+              preview: state.automaticPreview,
+              sourceKinds: const {
+                AutomaticSourceKind.popular,
+                AutomaticSourceKind.recommended,
+              },
+            ),
           ],
         ),
       ),
@@ -538,10 +544,15 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   }
 }
 
-class _PreviewContent extends StatelessWidget {
-  const _PreviewContent({required this.preview});
+class AutomaticCandidatePreview extends StatelessWidget {
+  const AutomaticCandidatePreview({
+    super.key,
+    required this.preview,
+    this.sourceKinds,
+  });
 
   final AutomaticSourcePreview? preview;
+  final Set<AutomaticSourceKind>? sourceKinds;
 
   @override
   Widget build(BuildContext context) {
@@ -554,6 +565,16 @@ class _PreviewContent extends StatelessWidget {
       );
     }
     final theme = Theme.of(context);
+    final sources = sourceKinds == null
+        ? value.sources
+        : value.sources
+              .where((source) => sourceKinds!.contains(source.kind))
+              .toList(growable: false);
+    final candidates = sourceKinds == null
+        ? value.candidates
+        : value.candidates
+              .where((candidate) => sourceKinds!.contains(candidate.source))
+              .toList(growable: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -561,9 +582,12 @@ class _PreviewContent extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final source in value.sources)
+            for (final source in sources)
               Chip(
-                key: Key('automaticSourceStatus-${source.kind.name}'),
+                key: Key(
+                  'automaticSourceStatus-'
+                  '${source.sourceKey.isEmpty ? source.kind.name : source.sourceKey}',
+                ),
                 avatar: Icon(
                   source.state == AutomaticSourcePreviewState.ready
                       ? Icons.check_circle_outline
@@ -571,13 +595,13 @@ class _PreviewContent extends StatelessWidget {
                   size: 18,
                 ),
                 label: Text(
-                  '${_sourceLabel(source.kind)}：${_previewStateLabel(source.state)}'
-                  '（${source.candidateCount}）',
+                  '${source.sourceLabel.isEmpty ? _sourceLabel(source.kind) : source.sourceLabel}：'
+                  '${_previewStateLabel(source.state)}（${source.candidateCount}）',
                 ),
               ),
           ],
         ),
-        for (final source in value.sources)
+        for (final source in sources)
           if (source.message != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -587,7 +611,7 @@ class _PreviewContent extends StatelessWidget {
               ),
             ),
         const SizedBox(height: 12),
-        if (value.candidates.isEmpty)
+        if (candidates.isEmpty)
           Container(
             padding: const EdgeInsets.all(24),
             alignment: Alignment.center,
@@ -598,7 +622,7 @@ class _PreviewContent extends StatelessWidget {
             child: const Text('当前没有可展示的候选。'),
           )
         else
-          for (final candidate in value.candidates) ...[
+          for (final candidate in candidates) ...[
             _CandidateCard(candidate: candidate),
             const SizedBox(height: 10),
           ],
@@ -622,7 +646,10 @@ class _CandidateCard extends StatelessWidget {
       AutomaticCandidateStatus.evaluationUnavailable => theme.colorScheme.error,
     };
     return Card(
-      key: Key('automaticCandidate-${candidate.workId}'),
+      key: Key(
+        'automaticCandidate-'
+        '${candidate.sourceKey.isEmpty ? candidate.workId : candidate.sourceKey}',
+      ),
       color: theme.colorScheme.surfaceContainerLowest,
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -679,7 +706,11 @@ class _CandidateCard extends StatelessWidget {
                     children: [
                       Text(candidate.circle),
                       Chip(
-                        label: Text(_sourceLabel(candidate.source)),
+                        label: Text(
+                          candidate.sourceLabel.isEmpty
+                              ? _sourceLabel(candidate.source)
+                              : candidate.sourceLabel,
+                        ),
                         visualDensity: VisualDensity.compact,
                       ),
                       Chip(
@@ -842,6 +873,8 @@ String _sourceLabel(AutomaticSourceKind kind) {
   return switch (kind) {
     AutomaticSourceKind.popular => '热门',
     AutomaticSourceKind.recommended => '推荐',
+    AutomaticSourceKind.playlist => '播放列表',
+    AutomaticSourceKind.savedSearch => '保存搜索',
   };
 }
 

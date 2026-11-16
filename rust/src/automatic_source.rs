@@ -1,10 +1,42 @@
 use async_trait::async_trait;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Url;
 use serde::Deserialize;
 
 use crate::api::{AutomaticSourceConfigView, CandidateFilterKind, CandidateFilterReasonView};
 
 pub(crate) const DEFAULT_AUTOMATIC_SOURCE_BASE_URL: &str = "https://api.asmr.one/api/";
+pub(crate) const SYSTEM_PLAYLIST_MARKED: &str = "__SYS_PLAYLIST_MARKED";
+pub(crate) const SYSTEM_PLAYLIST_LIKED: &str = "__SYS_PLAYLIST_LIKED";
+const PLAYLIST_LIST_PAGE_SIZE: u32 = 20;
+const PLAYLIST_WORKS_PAGE_SIZE: u32 = 100;
+
+pub(crate) fn is_reserved_playlist_identifier(value: &str) -> bool {
+    matches!(value, SYSTEM_PLAYLIST_MARKED | SYSTEM_PLAYLIST_LIKED)
+        || value.starts_with("__SYS_PLAYLIST_")
+}
+
+pub(crate) fn is_valid_playlist_id(value: &str) -> bool {
+    if is_reserved_playlist_identifier(value) {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                *byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlaylistOption {
+    pub(crate) playlist_id: String,
+    pub(crate) name: String,
+    pub(crate) is_system: bool,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SourceCandidate {
@@ -35,7 +67,9 @@ pub(crate) struct SourceCandidate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AutomaticSourceErrorKind {
     LoginRequired,
+    AccessDenied,
     QueryInvalid,
+    NotFound,
     Unavailable,
     InvalidResponse,
 }
@@ -74,6 +108,34 @@ pub(crate) trait AutomaticSourceService: Send + Sync {
         config: &AutomaticSourceConfigView,
         credentials: &crate::account_session::AccountCredentials,
     ) -> Result<Vec<SourceCandidate>, AutomaticSourceError>;
+
+    async fn list_playlists(
+        &self,
+        _credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<PlaylistOption>, AutomaticSourceError> {
+        Err(AutomaticSourceError::unavailable(
+            "Playlist listing is not available from this source service.",
+        ))
+    }
+
+    async fn scan_playlist(
+        &self,
+        _config: &crate::api::PlaylistSourceConfigView,
+        _credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        Err(AutomaticSourceError::unavailable(
+            "Playlist scanning is not available from this source service.",
+        ))
+    }
+
+    async fn scan_saved_search(
+        &self,
+        _rule: &crate::api::SavedSearchRuleView,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        Err(AutomaticSourceError::unavailable(
+            "Saved Search scanning is not available from this source service.",
+        ))
+    }
 }
 
 pub(crate) struct HttpAutomaticSourceService {
@@ -104,6 +166,231 @@ impl HttpAutomaticSourceService {
         })
     }
 
+    async fn get_json<T>(&self, url: Url, bearer: Option<&str>) -> Result<T, AutomaticSourceError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let mut request = self
+            .client
+            .get(url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::REFERER, "https://asmr.one/")
+            .header(reqwest::header::ORIGIN, "https://asmr.one");
+        if let Some(token) = bearer {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| AutomaticSourceError::unavailable(error.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(match status.as_u16() {
+                401 if bearer.is_some() => AutomaticSourceError {
+                    kind: AutomaticSourceErrorKind::LoginRequired,
+                    detail: format!("ASMR.one rejected the account session (HTTP {status})."),
+                },
+                403 if bearer.is_some() => AutomaticSourceError {
+                    kind: AutomaticSourceErrorKind::AccessDenied,
+                    detail: format!(
+                        "ASMR.one denied access to this account source (HTTP {status})."
+                    ),
+                },
+                404 => AutomaticSourceError {
+                    kind: AutomaticSourceErrorKind::NotFound,
+                    detail: "ASMR.one could not find the requested playlist.".to_owned(),
+                },
+                400 | 401 | 403 | 422 => AutomaticSourceError {
+                    kind: AutomaticSourceErrorKind::QueryInvalid,
+                    detail: format!("ASMR.one rejected the source request (HTTP {status})."),
+                },
+                _ => AutomaticSourceError::unavailable(format!(
+                    "ASMR.one is unavailable (HTTP {status})."
+                )),
+            });
+        }
+        let body = response
+            .text()
+            .await
+            .map_err(|error| AutomaticSourceError::unavailable(error.to_string()))?;
+        if body.trim().is_empty() {
+            return Err(AutomaticSourceError::invalid_response(
+                "ASMR.one returned an empty automatic-source response.",
+            ));
+        }
+        serde_json::from_str(&body).map_err(|error| {
+            AutomaticSourceError::invalid_response(format!(
+                "ASMR.one returned malformed automatic-source data: {error}"
+            ))
+        })
+    }
+
+    pub(crate) async fn list_playlists(
+        &self,
+        credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<PlaylistOption>, AutomaticSourceError> {
+        if credentials.token.trim().is_empty() {
+            return Err(AutomaticSourceError {
+                kind: AutomaticSourceErrorKind::LoginRequired,
+                detail: "The ASMR.one account session is missing a JWT.".to_owned(),
+            });
+        }
+        let mut options = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut page_number = 1u32;
+        loop {
+            let mut url = self.endpoint_url("playlist/get-playlists")?;
+            url.query_pairs_mut()
+                .append_pair("page", &page_number.to_string())
+                .append_pair("pageSize", &PLAYLIST_LIST_PAGE_SIZE.to_string())
+                .append_pair("filterBy", "all");
+            let page: ApiPlaylistPage = self.get_json(url, Some(&credentials.token)).await?;
+            validate_playlist_page(&page)?;
+            let page_was_empty = page.playlists.is_empty();
+            for playlist in page.playlists {
+                let playlist_id = playlist.id.trim().to_owned();
+                let name = playlist.name.trim().to_owned();
+                if playlist_id.is_empty() || name.is_empty() || !is_valid_playlist_id(&playlist_id)
+                {
+                    return Err(AutomaticSourceError::invalid_response(
+                        "ASMR.one returned a playlist without a valid UUID ID or name.",
+                    ));
+                }
+                if !seen.insert(playlist_id.clone()) {
+                    continue;
+                }
+                options.push(PlaylistOption {
+                    playlist_id,
+                    is_system: is_reserved_playlist_identifier(&name),
+                    name,
+                });
+            }
+            let total_count = usize::try_from(page.pagination.total_count).unwrap_or(usize::MAX);
+            if page_was_empty || options.len() >= total_count || page_number >= 1_000 {
+                break;
+            }
+            page_number += 1;
+        }
+        Ok(options)
+    }
+
+    pub(crate) async fn scan_playlist(
+        &self,
+        config: &crate::api::PlaylistSourceConfigView,
+        credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        if credentials.token.trim().is_empty() {
+            return Err(AutomaticSourceError {
+                kind: AutomaticSourceErrorKind::LoginRequired,
+                detail: "The ASMR.one account session is missing a JWT.".to_owned(),
+            });
+        }
+        if config.playlist_id.trim().is_empty() || config.playlist_id.starts_with("__SYS_PLAYLIST_")
+        {
+            return Err(AutomaticSourceError {
+                kind: AutomaticSourceErrorKind::QueryInvalid,
+                detail: "The selected playlist must use its account-visible UUID ID.".to_owned(),
+            });
+        }
+
+        let max_pages = config.max_pages.clamp(1, 1_000);
+        let mut candidates = Vec::new();
+        for page_number in 1..=max_pages {
+            let mut url = self.endpoint_url("playlist/get-playlist-works")?;
+            url.query_pairs_mut()
+                .append_pair("id", config.playlist_id.trim())
+                .append_pair("page", &page_number.to_string())
+                .append_pair("pageSize", &PLAYLIST_WORKS_PAGE_SIZE.to_string());
+            let page: ApiWorkPage = self.get_json(url, Some(&credentials.token)).await?;
+            validate_page(&page)?;
+            let page_was_empty = page.works.is_empty();
+            let total_count = usize::try_from(page.pagination.total_count).unwrap_or(usize::MAX);
+            let rank_offset = candidates.len();
+            for (index, work) in page.works.into_iter().enumerate() {
+                candidates.push(work.into_candidate(rank_offset + index)?);
+            }
+            if page_was_empty || candidates.len() >= total_count {
+                break;
+            }
+        }
+        let filter_config = config.filters.to_config();
+        apply_metadata_filters(&filter_config, &mut candidates);
+        Ok(candidates)
+    }
+
+    pub(crate) async fn scan_saved_search(
+        &self,
+        rule: &crate::api::SavedSearchRuleView,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        let query = saved_search_query(rule)?;
+        if query.chars().count() > 500 {
+            return Err(AutomaticSourceError {
+                kind: AutomaticSourceErrorKind::QueryInvalid,
+                detail: "The Saved Search Rule query exceeds the 500-character GET limit."
+                    .to_owned(),
+            });
+        }
+        let encoded_query = utf8_percent_encode(&query, NON_ALPHANUMERIC).to_string();
+        let url = self.endpoint_url(&format!("search/{encoded_query}"))?;
+        let page_size = 100u32;
+        let top_n = usize::try_from(rule.top_n.max(0)).unwrap_or(usize::MAX);
+        let filter_config = rule.filters.to_config();
+        let mut candidates = Vec::new();
+        let mut seen_work_ids = std::collections::HashSet::new();
+        let mut fetched_count = 0usize;
+        for page_number in rule.page_start..=rule.page_end {
+            let mut page_url = url.clone();
+            page_url
+                .query_pairs_mut()
+                .append_pair("order", "create_date")
+                .append_pair("sort", "desc")
+                .append_pair("page", &page_number.to_string())
+                .append_pair("pageSize", &page_size.to_string())
+                .append_pair(
+                    "subtitle",
+                    &i32::from(rule.filters.subtitle_only).to_string(),
+                )
+                .append_pair("includeTranslationWorks", "true");
+            let page: ApiWorkPage = self.get_json(page_url, None).await?;
+            validate_page(&page)?;
+            let page_was_empty = page.works.is_empty();
+            let total_count = usize::try_from(page.pagination.total_count).unwrap_or(usize::MAX);
+            let rank_offset = fetched_count;
+            let mut page_candidates = Vec::new();
+            for (index, work) in page.works.into_iter().enumerate() {
+                fetched_count += 1;
+                let candidate = work.into_candidate(rank_offset + index)?;
+                if seen_work_ids.insert(candidate.work_id.clone()) {
+                    page_candidates.push(candidate);
+                }
+            }
+            apply_metadata_filters(&filter_config, &mut page_candidates);
+            candidates.extend(page_candidates);
+            let included_count = candidates
+                .iter()
+                .filter(|candidate| candidate.included)
+                .count();
+            if page_was_empty
+                || fetched_count >= total_count
+                || (top_n > 0 && included_count >= top_n)
+            {
+                break;
+            }
+        }
+        if top_n > 0 {
+            let mut included = 0usize;
+            candidates.retain(|candidate| {
+                if candidate.included {
+                    included += 1;
+                    included <= top_n
+                } else {
+                    true
+                }
+            });
+        }
+        Ok(candidates)
+    }
+
     async fn post_json<T, B>(
         &self,
         url: Url,
@@ -131,9 +418,15 @@ impl HttpAutomaticSourceService {
         let status = response.status();
         if !status.is_success() {
             return Err(match status.as_u16() {
-                401 | 403 if bearer.is_some() => AutomaticSourceError {
+                401 if bearer.is_some() => AutomaticSourceError {
                     kind: AutomaticSourceErrorKind::LoginRequired,
                     detail: format!("ASMR.one rejected the account session (HTTP {status})."),
+                },
+                403 if bearer.is_some() => AutomaticSourceError {
+                    kind: AutomaticSourceErrorKind::AccessDenied,
+                    detail: format!(
+                        "ASMR.one denied access to this account source (HTTP {status})."
+                    ),
                 },
                 400 | 401 | 403 | 422 => AutomaticSourceError {
                     kind: AutomaticSourceErrorKind::QueryInvalid,
@@ -158,6 +451,28 @@ impl HttpAutomaticSourceService {
                 "ASMR.one returned malformed automatic-source data: {error}"
             ))
         })
+    }
+}
+
+impl crate::api::AutomaticSourceFilterView {
+    fn to_config(&self) -> AutomaticSourceConfigView {
+        AutomaticSourceConfigView {
+            kind: crate::api::AutomaticSourceKind::Popular,
+            enabled: true,
+            top_n: 100,
+            page_start: 1,
+            page_end: 1,
+            subtitle_only: self.subtitle_only,
+            age_categories: self.age_categories.clone(),
+            release_from: self.release_from.clone(),
+            release_to: self.release_to.clone(),
+            circles: self.circles.clone(),
+            voice_actors: self.voice_actors.clone(),
+            tags: self.tags.clone(),
+            min_rating: self.min_rating,
+            min_sales: self.min_sales,
+            exclusion_rules: self.exclusion_rules.clone(),
+        }
     }
 }
 
@@ -250,6 +565,28 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
         apply_metadata_filters(config, &mut candidates);
         Ok(candidates)
     }
+
+    async fn list_playlists(
+        &self,
+        credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<PlaylistOption>, AutomaticSourceError> {
+        HttpAutomaticSourceService::list_playlists(self, credentials).await
+    }
+
+    async fn scan_playlist(
+        &self,
+        config: &crate::api::PlaylistSourceConfigView,
+        credentials: &crate::account_session::AccountCredentials,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        HttpAutomaticSourceService::scan_playlist(self, config, credentials).await
+    }
+
+    async fn scan_saved_search(
+        &self,
+        rule: &crate::api::SavedSearchRuleView,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        HttpAutomaticSourceService::scan_saved_search(self, rule).await
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -280,6 +617,86 @@ struct PopularRequest<'a> {
     with_playlist_status: Vec<String>,
 }
 
+fn saved_search_query(
+    rule: &crate::api::SavedSearchRuleView,
+) -> Result<String, AutomaticSourceError> {
+    let mut parts = rule
+        .keywords
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let contains_operator = parts
+        .iter()
+        .chain(rule.filters.tags.iter())
+        .chain(rule.filters.circles.iter())
+        .chain(rule.filters.voice_actors.iter())
+        .any(|value| value.contains('$'));
+    if contains_operator {
+        return Err(AutomaticSourceError {
+            kind: AutomaticSourceErrorKind::QueryInvalid,
+            detail: "Search terms cannot contain '$' because operator escaping is not verified."
+                .to_owned(),
+        });
+    }
+    for tag in rule
+        .filters
+        .tags
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        parts.push(format!("$tag:{tag}$"));
+    }
+    for circle in rule
+        .filters
+        .circles
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        parts.push(format!("$circle:{circle}$"));
+    }
+    for voice_actor in rule
+        .filters
+        .voice_actors
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        parts.push(format!("$va:{voice_actor}$"));
+    }
+    if parts.is_empty() {
+        return Err(AutomaticSourceError {
+            kind: AutomaticSourceErrorKind::QueryInvalid,
+            detail: "A Saved Search Rule needs a keyword, circle, voice actor, or tag.".to_owned(),
+        });
+    }
+    Ok(parts.join(" "))
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiPlaylistPage {
+    playlists: Vec<ApiPlaylist>,
+    pagination: ApiPagination,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiPlaylist {
+    id: String,
+    name: String,
+}
+
+fn validate_playlist_page(page: &ApiPlaylistPage) -> Result<(), AutomaticSourceError> {
+    if page.pagination.current_page == 0 || page.pagination.page_size == 0 {
+        return Err(AutomaticSourceError::invalid_response(
+            "ASMR.one returned invalid playlist pagination.",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 struct ApiWorkPage {
     works: Vec<ApiSourceWork>,
@@ -288,7 +705,7 @@ struct ApiWorkPage {
 
 #[derive(Debug, Deserialize)]
 struct ApiPagination {
-    #[serde(rename = "currentPage")]
+    #[serde(rename = "currentPage", alias = "page")]
     current_page: u32,
     #[serde(rename = "pageSize")]
     page_size: u32,
@@ -595,6 +1012,420 @@ mod tests {
     use crate::api::AutomaticSourceConfigView;
     use crate::api::AutomaticSourceKind;
     use crate::api::CandidateFilterKind;
+
+    #[tokio::test]
+    async fn playlist_errors_map_to_distinct_login_access_not_found_query_and_response_states() {
+        let server = MockServer::start_async().await;
+        for (playlist_id, status, body) in [
+            (
+                "00000000-0000-0000-0000-000000000010",
+                403,
+                serde_json::json!({ "error": "permission denied" }),
+            ),
+            (
+                "00000000-0000-0000-0000-000000000011",
+                404,
+                serde_json::json!({ "error": "playlist.playlistNotFound" }),
+            ),
+            (
+                "00000000-0000-0000-0000-000000000012",
+                400,
+                serde_json::json!({ "error": "invalid page" }),
+            ),
+            (
+                "00000000-0000-0000-0000-000000000013",
+                503,
+                serde_json::json!({ "error": "unavailable" }),
+            ),
+        ] {
+            server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path("/api/playlist/get-playlist-works")
+                        .query_param("id", playlist_id);
+                    then.status(status).json_body(body);
+                })
+                .await;
+        }
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/playlist/get-playlist-works")
+                    .query_param("id", "00000000-0000-0000-0000-000000000014");
+                then.status(200).body("{not-json");
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let credentials = crate::account_session::AccountCredentials {
+            token: "jwt-playlist".to_owned(),
+            recommender_uuid: None,
+        };
+        let config = |playlist_id: &str| crate::api::PlaylistSourceConfigView {
+            playlist_id: playlist_id.to_owned(),
+            name_snapshot: "fixture".to_owned(),
+            max_pages: 1,
+            filters: crate::api::AutomaticSourceFilterView {
+                subtitle_only: false,
+                ..Default::default()
+            },
+        };
+        for (playlist_id, expected) in [
+            (
+                "00000000-0000-0000-0000-000000000010",
+                super::AutomaticSourceErrorKind::AccessDenied,
+            ),
+            (
+                "00000000-0000-0000-0000-000000000011",
+                super::AutomaticSourceErrorKind::NotFound,
+            ),
+            (
+                "00000000-0000-0000-0000-000000000012",
+                super::AutomaticSourceErrorKind::QueryInvalid,
+            ),
+            (
+                "00000000-0000-0000-0000-000000000013",
+                super::AutomaticSourceErrorKind::Unavailable,
+            ),
+            (
+                "00000000-0000-0000-0000-000000000014",
+                super::AutomaticSourceErrorKind::InvalidResponse,
+            ),
+        ] {
+            let error = service
+                .scan_playlist(&config(playlist_id), &credentials)
+                .await
+                .expect_err("playlist failures must be typed");
+            assert_eq!(error.kind, expected, "playlist {playlist_id}");
+        }
+
+        let missing_credentials = service
+            .scan_playlist(
+                &config("00000000-0000-0000-0000-000000000015"),
+                &crate::account_session::AccountCredentials {
+                    token: String::new(),
+                    recommender_uuid: None,
+                },
+            )
+            .await
+            .expect_err("missing credentials must not send an anonymous playlist request");
+        assert_eq!(
+            missing_credentials.kind,
+            super::AutomaticSourceErrorKind::LoginRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn saved_search_422_and_malformed_responses_are_not_login_failures() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/search/invalid")
+                    .header_missing("authorization");
+                then.status(422)
+                    .json_body(serde_json::json!({ "error": "subtitle: Invalid value" }));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/search/malformed")
+                    .header_missing("authorization");
+                then.status(200).body("{not-json");
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let rule = |keyword: &str| crate::api::SavedSearchRuleView {
+            id: 10,
+            name: "fixture".to_owned(),
+            enabled: true,
+            keywords: vec![keyword.to_owned()],
+            top_n: 20,
+            page_start: 1,
+            page_end: 1,
+            filters: crate::api::AutomaticSourceFilterView {
+                subtitle_only: false,
+                ..Default::default()
+            },
+        };
+        let invalid = service
+            .scan_saved_search(&rule("invalid"))
+            .await
+            .expect_err("422 should be a query error");
+        assert_eq!(invalid.kind, super::AutomaticSourceErrorKind::QueryInvalid);
+        let malformed = service
+            .scan_saved_search(&rule("malformed"))
+            .await
+            .expect_err("malformed JSON should be an invalid response");
+        assert_eq!(
+            malformed.kind,
+            super::AutomaticSourceErrorKind::InvalidResponse
+        );
+    }
+
+    #[tokio::test]
+    async fn saved_search_builds_a_percent_encoded_newest_first_query_and_honors_top_n_pages() {
+        let encoded_path = "/api/search/%E8%80%B3%E8%88%90%E3%82%81%20keyword%20with%20slash%2Fcomma%20%24tag%3Atag%2Fone%24%20%24circle%3AHONEY%20NOIR%24%20%24va%3AFixture%20VA%24";
+        let server = MockServer::start_async().await;
+        let first = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path(encoded_path)
+                    .query_param("order", "create_date")
+                    .query_param("sort", "desc")
+                    .query_param("page", "2")
+                    .query_param("pageSize", "100")
+                    .query_param("subtitle", "0")
+                    .query_param("includeTranslationWorks", "true")
+                    .header_missing("authorization");
+                then.status(200).body(include_str!(
+                    "../tests/fixtures/automatic_sources/search_page.json"
+                ));
+            })
+            .await;
+        let second = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path(encoded_path)
+                    .query_param("order", "create_date")
+                    .query_param("sort", "desc")
+                    .query_param("page", "3")
+                    .query_param("pageSize", "100")
+                    .query_param("subtitle", "0")
+                    .query_param("includeTranslationWorks", "true");
+                then.status(200).json_body(serde_json::json!({
+                    "works": [search_work(1700556, "RJ01700556", "Search fixture third", true, "2026-08-31")],
+                    "pagination": { "currentPage": 3, "pageSize": 100, "totalCount": 5 }
+                }));
+            })
+            .await;
+        let later_page = server
+            .mock_async(|when, then| {
+                when.method(GET).path(encoded_path).query_param("page", "4");
+                then.status(500);
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let candidates = service
+            .scan_saved_search(&crate::api::SavedSearchRuleView {
+                id: 7,
+                name: "fixture search".to_owned(),
+                enabled: true,
+                keywords: vec!["耳舐め".to_owned(), "keyword with slash/comma".to_owned()],
+                top_n: 3,
+                page_start: 2,
+                page_end: 3,
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    circles: vec!["HONEY NOIR".to_owned()],
+                    voice_actors: vec!["Fixture VA".to_owned()],
+                    tags: vec!["tag/one".to_owned()],
+                    ..Default::default()
+                },
+            })
+            .await
+            .expect("saved search should use the encoded search endpoint");
+
+        first.assert_async().await;
+        second.assert_async().await;
+        later_page.assert_calls_async(0).await;
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.work_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["RJ01700554", "RJ01700555", "RJ01700556"]
+        );
+    }
+
+    #[tokio::test]
+    async fn saved_search_applies_date_range_before_top_n_and_dedupes_work_ids() {
+        let encoded_path = "/api/search/fixture";
+        let server = MockServer::start_async().await;
+        let search = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path(encoded_path)
+                    .query_param("order", "create_date")
+                    .query_param("sort", "desc")
+                    .query_param("page", "1")
+                    .query_param("pageSize", "100")
+                    .query_param("subtitle", "0");
+                then.status(200).json_body(serde_json::json!({
+                    "works": [
+                        search_work(1700554, "RJ01700554", "First included", true, "2026-08-29"),
+                        search_work(1700554, "RJ01700554", "Duplicate", true, "2026-08-29"),
+                        search_work(1700555, "RJ01700555", "Outside date", true, "2025-01-01"),
+                        search_work(1700556, "RJ01700556", "Second included", true, "2026-08-30"),
+                        search_work(1700557, "RJ01700557", "Beyond Top N", true, "2026-08-31")
+                    ],
+                    "pagination": { "currentPage": 1, "pageSize": 100, "totalCount": 5 }
+                }));
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let candidates = service
+            .scan_saved_search(&crate::api::SavedSearchRuleView {
+                id: 8,
+                name: "date fixture".to_owned(),
+                enabled: true,
+                keywords: vec!["fixture".to_owned()],
+                top_n: 2,
+                page_start: 1,
+                page_end: 1,
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: false,
+                    release_from: Some("2026-08-01".to_owned()),
+                    release_to: Some("2026-08-31".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .expect("date filtering should precede Top N");
+
+        search.assert_async().await;
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.work_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["RJ01700554", "RJ01700555", "RJ01700556"]
+        );
+        assert!(candidates[0].included);
+        assert!(!candidates[1].included);
+        assert_eq!(
+            candidates[1].filter_reasons[0].kind,
+            CandidateFilterKind::ReleaseDate
+        );
+        assert!(candidates[2].included);
+    }
+
+    #[tokio::test]
+    async fn playlist_scan_preserves_site_order_and_stops_at_the_page_limit() {
+        let server = MockServer::start_async().await;
+        let first = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/playlist/get-playlist-works")
+                    .query_param("id", "00000000-0000-0000-0000-000000000002")
+                    .query_param("page", "1")
+                    .query_param("pageSize", "100")
+                    .header("authorization", "Bearer jwt-playlist");
+                then.status(200).body(include_str!(
+                    "../tests/fixtures/automatic_sources/playlist_works_page.json"
+                ));
+            })
+            .await;
+        let second = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/playlist/get-playlist-works")
+                    .query_param("id", "00000000-0000-0000-0000-000000000002")
+                    .query_param("page", "2")
+                    .query_param("pageSize", "100")
+                    .header("authorization", "Bearer jwt-playlist");
+                then.status(200).json_body(serde_json::json!({
+                    "works": [playlist_work(1700556, "RJ01700556", "Playlist fixture third")],
+                    "pagination": { "currentPage": 2, "pageSize": 100, "totalCount": 3 }
+                }));
+            })
+            .await;
+        let third_page = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/playlist/get-playlist-works")
+                    .query_param("id", "00000000-0000-0000-0000-000000000002")
+                    .query_param("page", "3");
+                then.status(500);
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let candidates = service
+            .scan_playlist(
+                &crate::api::PlaylistSourceConfigView {
+                    playlist_id: "00000000-0000-0000-0000-000000000002".to_owned(),
+                    name_snapshot: "fixture playlist".to_owned(),
+                    max_pages: 2,
+                    filters: crate::api::AutomaticSourceFilterView {
+                        subtitle_only: false,
+                        ..Default::default()
+                    },
+                },
+                &crate::account_session::AccountCredentials {
+                    token: "jwt-playlist".to_owned(),
+                    recommender_uuid: None,
+                },
+            )
+            .await
+            .expect("playlist works should paginate");
+
+        first.assert_async().await;
+        second.assert_async().await;
+        third_page.assert_calls_async(0).await;
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.work_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["RJ01700554", "RJ01700555", "RJ01700556"]
+        );
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.source_rank)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn playlist_options_keep_uuid_ids_and_identify_system_lists() {
+        let server = MockServer::start_async().await;
+        let playlists = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/playlist/get-playlists")
+                    .query_param("page", "1")
+                    .query_param("pageSize", "20")
+                    .query_param("filterBy", "all")
+                    .header("authorization", "Bearer jwt-playlist");
+                then.status(200).body(include_str!(
+                    "../tests/fixtures/automatic_sources/playlists_page.json"
+                ));
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let options = service
+            .list_playlists(&crate::account_session::AccountCredentials {
+                token: "jwt-playlist".to_owned(),
+                recommender_uuid: None,
+            })
+            .await
+            .expect("playlist options should load from the account endpoint");
+
+        playlists.assert_async().await;
+        assert_eq!(options.len(), 3);
+        assert_eq!(
+            options[0].playlist_id,
+            "00000000-0000-0000-0000-000000000001"
+        );
+        assert_eq!(options[0].name, super::SYSTEM_PLAYLIST_MARKED);
+        assert!(options[0].is_system);
+        assert!(!options[1].is_system);
+        assert_eq!(
+            options[1].playlist_id,
+            "00000000-0000-0000-0000-000000000002"
+        );
+        assert_eq!(options[2].name, super::SYSTEM_PLAYLIST_LIKED);
+        assert!(options[2].is_system);
+        assert_ne!(options[0].playlist_id, options[0].name);
+    }
 
     #[tokio::test]
     async fn rejected_recommendation_session_maps_to_login_required_without_leaking_credentials() {
@@ -1064,6 +1895,56 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["RJ01700001", "RJ01700002", "RJ01700003"]
         );
+    }
+
+    fn search_work(
+        id: u64,
+        source_id: &str,
+        title: &str,
+        has_subtitle: bool,
+        release: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "source_id": source_id,
+            "title": title,
+            "name": "HONEY NOIR",
+            "circle": { "id": 1004347, "name": "HONEY NOIR" },
+            "release": release,
+            "create_date": "2026-10-11",
+            "age_category_string": "adult",
+            "has_subtitle": has_subtitle,
+            "duration": 3600,
+            "price": 1000,
+            "dl_count": 1000,
+            "rate_average_2dp": 4.8,
+            "review_count": 2,
+            "mainCoverUrl": "https://fixture.invalid/cover.jpg",
+            "tags": [{ "id": 222, "name": "tag/one" }],
+            "vas": [{ "id": "va-fixture", "name": "Fixture VA" }]
+        })
+    }
+
+    fn playlist_work(id: u64, source_id: &str, title: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "source_id": source_id,
+            "title": title,
+            "name": "Fixture circle",
+            "circle": { "id": 1004347, "name": "Fixture circle" },
+            "release": "2026-08-29",
+            "create_date": "2026-10-11",
+            "age_category_string": "r15",
+            "has_subtitle": true,
+            "duration": 603,
+            "price": 1320,
+            "dl_count": 7960,
+            "rate_average_2dp": 4.87,
+            "review_count": 6,
+            "mainCoverUrl": "https://fixture.invalid/cover.jpg",
+            "tags": [],
+            "vas": []
+        })
     }
 
     fn source_work(id: u64, source_id: &str, title: &str) -> serde_json::Value {

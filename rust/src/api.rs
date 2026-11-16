@@ -101,6 +101,77 @@ pub struct ExcludedFileView {
 pub enum AutomaticSourceKind {
     Popular,
     Recommended,
+    Playlist,
+    SavedSearch,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutomaticSourceFilterView {
+    pub subtitle_only: bool,
+    pub age_categories: Vec<String>,
+    pub release_from: Option<String>,
+    pub release_to: Option<String>,
+    pub circles: Vec<String>,
+    pub voice_actors: Vec<String>,
+    pub tags: Vec<String>,
+    pub min_rating: Option<f64>,
+    pub min_sales: Option<i64>,
+    pub exclusion_rules: Vec<ExclusionRuleInput>,
+}
+
+impl Default for AutomaticSourceFilterView {
+    fn default() -> Self {
+        Self {
+            subtitle_only: true,
+            age_categories: Vec::new(),
+            release_from: None,
+            release_to: None,
+            circles: Vec::new(),
+            voice_actors: Vec::new(),
+            tags: Vec::new(),
+            min_rating: None,
+            min_sales: None,
+            exclusion_rules: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchRuleInputView {
+    pub name: String,
+    pub enabled: bool,
+    pub keywords: Vec<String>,
+    pub top_n: i32,
+    pub page_start: i32,
+    pub page_end: i32,
+    pub filters: AutomaticSourceFilterView,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSearchRuleView {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    pub keywords: Vec<String>,
+    pub top_n: i32,
+    pub page_start: i32,
+    pub page_end: i32,
+    pub filters: AutomaticSourceFilterView,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistOptionView {
+    pub playlist_id: String,
+    pub name: String,
+    pub is_system: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistSourceConfigView {
+    pub playlist_id: String,
+    pub name_snapshot: String,
+    pub max_pages: i32,
+    pub filters: AutomaticSourceFilterView,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,6 +243,8 @@ pub struct CandidateExcludedFileView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomaticCandidateView {
     pub source: AutomaticSourceKind,
+    pub source_key: String,
+    pub source_label: String,
     pub source_rank: i32,
     pub work_id: String,
     pub title: String,
@@ -198,6 +271,8 @@ pub struct AutomaticCandidateView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutomaticSourceResultView {
     pub kind: AutomaticSourceKind,
+    pub source_key: String,
+    pub source_label: String,
     pub state: AutomaticSourcePreviewState,
     pub message: Option<String>,
     pub candidate_count: i32,
@@ -320,6 +395,8 @@ pub struct AppSnapshot {
     pub settings: SettingsView,
     pub account: AccountView,
     pub automatic_sources: Vec<AutomaticSourceConfigView>,
+    pub playlist_sources: Vec<PlaylistSourceConfigView>,
+    pub saved_search_rules: Vec<SavedSearchRuleView>,
 }
 
 #[frb(opaque)]
@@ -404,8 +481,46 @@ impl ApplicationApi {
         self.inner.save_automatic_source(config)
     }
 
+    pub async fn list_playlists(&self) -> Result<Vec<PlaylistOptionView>, AppError> {
+        self.inner.list_playlists().await
+    }
+
     pub async fn preview_automatic_sources(&self) -> Result<AutomaticSourcePreviewView, AppError> {
         self.inner.preview_automatic_sources().await
+    }
+
+    pub fn save_playlist_sources(
+        &self,
+        sources: Vec<PlaylistSourceConfigView>,
+    ) -> Result<Vec<PlaylistSourceConfigView>, AppError> {
+        self.inner.save_playlist_sources(sources)
+    }
+
+    pub fn create_saved_search_rule(
+        &self,
+        input: SavedSearchRuleInputView,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        self.inner.create_saved_search_rule(input)
+    }
+
+    pub fn update_saved_search_rule(
+        &self,
+        id: i64,
+        input: SavedSearchRuleInputView,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        self.inner.update_saved_search_rule(id, input)
+    }
+
+    pub fn set_saved_search_rule_enabled(
+        &self,
+        id: i64,
+        enabled: bool,
+    ) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        self.inner.set_saved_search_rule_enabled(id, enabled)
+    }
+
+    pub fn delete_saved_search_rule(&self, id: i64) -> Result<Vec<SavedSearchRuleView>, AppError> {
+        self.inner.delete_saved_search_rule(id)
     }
 
     pub fn login(&self, name: String, password: String) -> Result<AccountView, AppError> {

@@ -68,6 +68,7 @@ dependencies = [
  "flutter_rust_bridge",
  "httpmock",
  "libc",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",

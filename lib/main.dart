@@ -4,6 +4,7 @@ import 'app/app_controller.dart';
 import 'app/rust_app_controller.dart';
 import 'discovery/discovery_page.dart';
 import 'rules/automatic_sources_card.dart';
+import 'rules/playlist_saved_search_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -351,6 +352,11 @@ class _RulesPageState extends State<_RulesPage> {
                   ),
                   const SizedBox(height: 24),
                   AutomaticSourcesCard(
+                    controller: widget.controller,
+                    state: widget.state,
+                  ),
+                  const SizedBox(height: 24),
+                  PlaylistSavedSearchCard(
                     controller: widget.controller,
                     state: widget.state,
                   ),

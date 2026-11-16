@@ -209,7 +209,7 @@ class DownloadTaskView {
   }
 }
 
-enum AutomaticSourceKind { popular, recommended }
+enum AutomaticSourceKind { popular, recommended, playlist, savedSearch }
 
 enum AutomaticSourcePreviewState { disabled, ready, loginRequired, unavailable }
 
@@ -257,6 +257,8 @@ class CandidateExcludedFileView {
 class AutomaticCandidate {
   const AutomaticCandidate({
     required this.source,
+    this.sourceKey = '',
+    this.sourceLabel = '',
     required this.sourceRank,
     required this.workId,
     required this.title,
@@ -281,6 +283,8 @@ class AutomaticCandidate {
   });
 
   final AutomaticSourceKind source;
+  final String sourceKey;
+  final String sourceLabel;
   final int sourceRank;
   final String workId;
   final String title;
@@ -308,12 +312,16 @@ class AutomaticCandidate {
 class AutomaticSourceResult {
   const AutomaticSourceResult({
     required this.kind,
+    this.sourceKey = '',
+    this.sourceLabel = '',
     required this.state,
     required this.candidateCount,
     this.message,
   });
 
   final AutomaticSourceKind kind;
+  final String sourceKey;
+  final String sourceLabel;
   final AutomaticSourcePreviewState state;
   final int candidateCount;
   final String? message;
@@ -412,6 +420,261 @@ class AutomaticSourceConfig {
 }
 
 @immutable
+class AutomaticSourceFilterConfig {
+  const AutomaticSourceFilterConfig({
+    this.subtitleOnly = true,
+    this.ageCategories = const [],
+    this.releaseFrom,
+    this.releaseTo,
+    this.circles = const [],
+    this.voiceActors = const [],
+    this.tags = const [],
+    this.minRating,
+    this.minSales,
+    this.exclusionRules = const [],
+  });
+
+  final bool subtitleOnly;
+  final List<String> ageCategories;
+  final String? releaseFrom;
+  final String? releaseTo;
+  final List<String> circles;
+  final List<String> voiceActors;
+  final List<String> tags;
+  final double? minRating;
+  final int? minSales;
+  final List<ExclusionRuleInputView> exclusionRules;
+
+  AutomaticSourceFilterConfig copyWith({
+    bool? subtitleOnly,
+    List<String>? ageCategories,
+    String? releaseFrom,
+    String? releaseTo,
+    List<String>? circles,
+    List<String>? voiceActors,
+    List<String>? tags,
+    double? minRating,
+    int? minSales,
+    List<ExclusionRuleInputView>? exclusionRules,
+    bool clearReleaseFrom = false,
+    bool clearReleaseTo = false,
+    bool clearMinRating = false,
+    bool clearMinSales = false,
+  }) {
+    return AutomaticSourceFilterConfig(
+      subtitleOnly: subtitleOnly ?? this.subtitleOnly,
+      ageCategories: ageCategories ?? this.ageCategories,
+      releaseFrom: clearReleaseFrom ? null : releaseFrom ?? this.releaseFrom,
+      releaseTo: clearReleaseTo ? null : releaseTo ?? this.releaseTo,
+      circles: circles ?? this.circles,
+      voiceActors: voiceActors ?? this.voiceActors,
+      tags: tags ?? this.tags,
+      minRating: clearMinRating ? null : minRating ?? this.minRating,
+      minSales: clearMinSales ? null : minSales ?? this.minSales,
+      exclusionRules: exclusionRules ?? this.exclusionRules,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticSourceFilterConfig &&
+        other.subtitleOnly == subtitleOnly &&
+        _sameList(other.ageCategories, ageCategories) &&
+        other.releaseFrom == releaseFrom &&
+        other.releaseTo == releaseTo &&
+        _sameList(other.circles, circles) &&
+        _sameList(other.voiceActors, voiceActors) &&
+        _sameList(other.tags, tags) &&
+        other.minRating == minRating &&
+        other.minSales == minSales &&
+        _sameList(other.exclusionRules, exclusionRules);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    subtitleOnly,
+    Object.hashAll(ageCategories),
+    releaseFrom,
+    releaseTo,
+    Object.hashAll(circles),
+    Object.hashAll(voiceActors),
+    Object.hashAll(tags),
+    minRating,
+    minSales,
+    Object.hashAll(exclusionRules),
+  );
+}
+
+@immutable
+class PlaylistOption {
+  const PlaylistOption({
+    required this.playlistId,
+    required this.name,
+    required this.isSystem,
+  });
+
+  final String playlistId;
+  final String name;
+  final bool isSystem;
+
+  @override
+  bool operator ==(Object other) {
+    return other is PlaylistOption &&
+        other.playlistId == playlistId &&
+        other.name == name &&
+        other.isSystem == isSystem;
+  }
+
+  @override
+  int get hashCode => Object.hash(playlistId, name, isSystem);
+}
+
+@immutable
+class PlaylistSourceConfig {
+  const PlaylistSourceConfig({
+    required this.playlistId,
+    required this.nameSnapshot,
+    required this.maxPages,
+    this.filters = const AutomaticSourceFilterConfig(),
+  });
+
+  final String playlistId;
+  final String nameSnapshot;
+  final int maxPages;
+  final AutomaticSourceFilterConfig filters;
+
+  PlaylistSourceConfig copyWith({
+    String? playlistId,
+    String? nameSnapshot,
+    int? maxPages,
+    AutomaticSourceFilterConfig? filters,
+  }) {
+    return PlaylistSourceConfig(
+      playlistId: playlistId ?? this.playlistId,
+      nameSnapshot: nameSnapshot ?? this.nameSnapshot,
+      maxPages: maxPages ?? this.maxPages,
+      filters: filters ?? this.filters,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PlaylistSourceConfig &&
+        other.playlistId == playlistId &&
+        other.nameSnapshot == nameSnapshot &&
+        other.maxPages == maxPages &&
+        other.filters == filters;
+  }
+
+  @override
+  int get hashCode => Object.hash(playlistId, nameSnapshot, maxPages, filters);
+}
+
+@immutable
+class SavedSearchRuleInput {
+  const SavedSearchRuleInput({
+    required this.name,
+    required this.enabled,
+    required this.keywords,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.filters,
+  });
+
+  final String name;
+  final bool enabled;
+  final List<String> keywords;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final AutomaticSourceFilterConfig filters;
+
+  @override
+  bool operator ==(Object other) {
+    return other is SavedSearchRuleInput &&
+        other.name == name &&
+        other.enabled == enabled &&
+        _sameList(other.keywords, keywords) &&
+        other.topN == topN &&
+        other.pageStart == pageStart &&
+        other.pageEnd == pageEnd &&
+        other.filters == filters;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    enabled,
+    Object.hashAll(keywords),
+    topN,
+    pageStart,
+    pageEnd,
+    filters,
+  );
+}
+
+@immutable
+class SavedSearchRule {
+  const SavedSearchRule({
+    required this.id,
+    required this.name,
+    required this.enabled,
+    required this.keywords,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.filters,
+  });
+
+  final String id;
+  final String name;
+  final bool enabled;
+  final List<String> keywords;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final AutomaticSourceFilterConfig filters;
+
+  SavedSearchRuleInput toInput({bool? enabled}) {
+    return SavedSearchRuleInput(
+      name: name,
+      enabled: enabled ?? this.enabled,
+      keywords: keywords,
+      topN: topN,
+      pageStart: pageStart,
+      pageEnd: pageEnd,
+      filters: filters,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SavedSearchRule &&
+        other.id == id &&
+        other.name == name &&
+        other.enabled == enabled &&
+        _sameList(other.keywords, keywords) &&
+        other.topN == topN &&
+        other.pageStart == pageStart &&
+        other.pageEnd == pageEnd &&
+        other.filters == filters;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    enabled,
+    Object.hashAll(keywords),
+    topN,
+    pageStart,
+    pageEnd,
+    filters,
+  );
+}
+
+@immutable
 class ExclusionRuleInputView {
   const ExclusionRuleInputView({required this.kind, required this.value});
 
@@ -455,6 +718,15 @@ class AppState {
     this.automaticPreviewBusy = false,
     this.automaticPreviewError,
     this.automaticPreview,
+    this.playlistOptions = const <PlaylistOption>[],
+    this.playlistOptionsBusy = false,
+    this.playlistOptionsError,
+    this.playlistSources = const <PlaylistSourceConfig>[],
+    this.playlistSourcesBusy = false,
+    this.playlistSourcesError,
+    this.savedSearchRules = const <SavedSearchRule>[],
+    this.savedSearchRulesBusy = false,
+    this.savedSearchRulesError,
     this.selectedWork,
     this.selectedPaths = const <String>{},
     this.selectionReady = false,
@@ -500,6 +772,15 @@ class AppState {
   final bool automaticPreviewBusy;
   final String? automaticPreviewError;
   final AutomaticSourcePreview? automaticPreview;
+  final List<PlaylistOption> playlistOptions;
+  final bool playlistOptionsBusy;
+  final String? playlistOptionsError;
+  final List<PlaylistSourceConfig> playlistSources;
+  final bool playlistSourcesBusy;
+  final String? playlistSourcesError;
+  final List<SavedSearchRule> savedSearchRules;
+  final bool savedSearchRulesBusy;
+  final String? savedSearchRulesError;
   final WorkDetailView? selectedWork;
   final Set<String> selectedPaths;
   final bool selectionReady;
@@ -559,6 +840,15 @@ class AppState {
     bool? automaticPreviewBusy,
     String? automaticPreviewError,
     AutomaticSourcePreview? automaticPreview,
+    List<PlaylistOption>? playlistOptions,
+    bool? playlistOptionsBusy,
+    String? playlistOptionsError,
+    List<PlaylistSourceConfig>? playlistSources,
+    bool? playlistSourcesBusy,
+    String? playlistSourcesError,
+    List<SavedSearchRule>? savedSearchRules,
+    bool? savedSearchRulesBusy,
+    String? savedSearchRulesError,
     WorkDetailView? selectedWork,
     Set<String>? selectedPaths,
     bool? selectionReady,
@@ -577,6 +867,9 @@ class AppState {
     bool clearAutomaticSourcesError = false,
     bool clearAutomaticPreviewError = false,
     bool clearAutomaticPreview = false,
+    bool clearPlaylistOptionsError = false,
+    bool clearPlaylistSourcesError = false,
+    bool clearSavedSearchRulesError = false,
     bool clearSelectedWork = false,
     bool clearSelection = false,
     bool clearSelectionError = false,
@@ -633,6 +926,21 @@ class AppState {
       automaticPreview: clearAutomaticPreview
           ? null
           : automaticPreview ?? this.automaticPreview,
+      playlistOptions: playlistOptions ?? this.playlistOptions,
+      playlistOptionsBusy: playlistOptionsBusy ?? this.playlistOptionsBusy,
+      playlistOptionsError: clearPlaylistOptionsError
+          ? null
+          : playlistOptionsError ?? this.playlistOptionsError,
+      playlistSources: playlistSources ?? this.playlistSources,
+      playlistSourcesBusy: playlistSourcesBusy ?? this.playlistSourcesBusy,
+      playlistSourcesError: clearPlaylistSourcesError
+          ? null
+          : playlistSourcesError ?? this.playlistSourcesError,
+      savedSearchRules: savedSearchRules ?? this.savedSearchRules,
+      savedSearchRulesBusy: savedSearchRulesBusy ?? this.savedSearchRulesBusy,
+      savedSearchRulesError: clearSavedSearchRulesError
+          ? null
+          : savedSearchRulesError ?? this.savedSearchRulesError,
       selectedWork: clearSelectedWork
           ? null
           : selectedWork ?? this.selectedWork,
@@ -734,4 +1042,34 @@ abstract class AppController extends ChangeNotifier {
   Future<void> saveAutomaticSource(AutomaticSourceConfig config) async {}
 
   Future<void> previewAutomaticSources() async {}
+
+  Future<void> loadPlaylists() async {}
+
+  Future<void> savePlaylistSources(List<PlaylistSourceConfig> sources) async {}
+
+  Future<void> createSavedSearchRule(SavedSearchRuleInput input) async {}
+
+  Future<void> updateSavedSearchRule(
+    String id,
+    SavedSearchRuleInput input,
+  ) async {}
+
+  Future<void> setSavedSearchRuleEnabled(String id, bool enabled) async {}
+
+  Future<void> deleteSavedSearchRule(String id) async {}
+}
+
+bool _sameList<T>(List<T> left, List<T> right) {
+  if (identical(left, right)) {
+    return true;
+  }
+  if (left.length != right.length) {
+    return false;
+  }
+  for (var index = 0; index < left.length; index++) {
+    if (left[index] != right[index]) {
+      return false;
+    }
+  }
+  return true;
 }

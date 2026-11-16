@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -166534949;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -47231853;
 
 // Section: executor
 
@@ -203,6 +203,59 @@ fn wire__crate__api__ApplicationApi_cleanup_download_staging_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_create_saved_search_rule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_create_saved_search_rule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_input = <crate::api::SavedSearchRuleInputView>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::create_saved_search_rule(
+                        &*api_that_guard,
+                        api_input,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -247,6 +300,59 @@ fn wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::ApplicationApi::delete_exclusion_rule(
+                        &*api_that_guard,
+                        api_id,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_delete_saved_search_rule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_delete_saved_search_rule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::delete_saved_search_rule(
                         &*api_that_guard,
                         api_id,
                     )?;
@@ -435,6 +541,62 @@ fn wire__crate__api__ApplicationApi_initialize_impl(
                     let output_ok = crate::api::ApplicationApi::initialize(api_program_directory)?;
                     std::result::Result::Ok(output_ok)
                 })())
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_list_playlists_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_list_playlists",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::AppError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::ApplicationApi::list_playlists(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
             }
         },
     )
@@ -1109,6 +1271,60 @@ fn wire__crate__api__ApplicationApi_save_download_settings_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_save_playlist_sources_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_save_playlist_sources",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_sources =
+                <Vec<crate::api::PlaylistSourceConfigView>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::save_playlist_sources(
+                        &*api_that_guard,
+                        api_sources,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__ApplicationApi_save_settings_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1218,6 +1434,61 @@ fn wire__crate__api__ApplicationApi_search_works_impl(
                     })()
                     .await,
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_set_saved_search_rule_enabled",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <i64>::sse_decode(&mut deserializer);
+            let api_enabled = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::set_saved_search_rule_enabled(
+                        &*api_that_guard,
+                        api_id,
+                        api_enabled,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
             }
         },
     )
@@ -1498,6 +1769,93 @@ fn wire__crate__api__ApplicationApi_update_exclusion_rule_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_update_saved_search_rule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_update_saved_search_rule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <i64>::sse_decode(&mut deserializer);
+            let api_input = <crate::api::SavedSearchRuleInputView>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::update_saved_search_rule(
+                        &*api_that_guard,
+                        api_id,
+                        api_input,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__automatic_source_filter_view_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "automatic_source_filter_view_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::AutomaticSourceFilterView::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__download_settings_view_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1632,6 +1990,10 @@ impl SseDecode for crate::api::AppSnapshot {
         let mut var_account = <crate::api::AccountView>::sse_decode(deserializer);
         let mut var_automaticSources =
             <Vec<crate::api::AutomaticSourceConfigView>>::sse_decode(deserializer);
+        let mut var_playlistSources =
+            <Vec<crate::api::PlaylistSourceConfigView>>::sse_decode(deserializer);
+        let mut var_savedSearchRules =
+            <Vec<crate::api::SavedSearchRuleView>>::sse_decode(deserializer);
         return crate::api::AppSnapshot {
             data_directory: var_dataDirectory,
             temp_directory: var_tempDirectory,
@@ -1639,6 +2001,8 @@ impl SseDecode for crate::api::AppSnapshot {
             settings: var_settings,
             account: var_account,
             automatic_sources: var_automaticSources,
+            playlist_sources: var_playlistSources,
+            saved_search_rules: var_savedSearchRules,
         };
     }
 }
@@ -1661,6 +2025,8 @@ impl SseDecode for crate::api::AutomaticCandidateView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_source = <crate::api::AutomaticSourceKind>::sse_decode(deserializer);
+        let mut var_sourceKey = <String>::sse_decode(deserializer);
+        let mut var_sourceLabel = <String>::sse_decode(deserializer);
         let mut var_sourceRank = <i32>::sse_decode(deserializer);
         let mut var_workId = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
@@ -1686,6 +2052,8 @@ impl SseDecode for crate::api::AutomaticCandidateView {
         let mut var_sizeBasis = <crate::api::CandidateSizeBasis>::sse_decode(deserializer);
         return crate::api::AutomaticCandidateView {
             source: var_source,
+            source_key: var_sourceKey,
+            source_label: var_sourceLabel,
             source_rank: var_sourceRank,
             work_id: var_workId,
             title: var_title,
@@ -1750,6 +2118,35 @@ impl SseDecode for crate::api::AutomaticSourceConfigView {
     }
 }
 
+impl SseDecode for crate::api::AutomaticSourceFilterView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_subtitleOnly = <bool>::sse_decode(deserializer);
+        let mut var_ageCategories = <Vec<String>>::sse_decode(deserializer);
+        let mut var_releaseFrom = <Option<String>>::sse_decode(deserializer);
+        let mut var_releaseTo = <Option<String>>::sse_decode(deserializer);
+        let mut var_circles = <Vec<String>>::sse_decode(deserializer);
+        let mut var_voiceActors = <Vec<String>>::sse_decode(deserializer);
+        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
+        let mut var_minRating = <Option<f64>>::sse_decode(deserializer);
+        let mut var_minSales = <Option<i64>>::sse_decode(deserializer);
+        let mut var_exclusionRules =
+            <Vec<crate::api::ExclusionRuleInput>>::sse_decode(deserializer);
+        return crate::api::AutomaticSourceFilterView {
+            subtitle_only: var_subtitleOnly,
+            age_categories: var_ageCategories,
+            release_from: var_releaseFrom,
+            release_to: var_releaseTo,
+            circles: var_circles,
+            voice_actors: var_voiceActors,
+            tags: var_tags,
+            min_rating: var_minRating,
+            min_sales: var_minSales,
+            exclusion_rules: var_exclusionRules,
+        };
+    }
+}
+
 impl SseDecode for crate::api::AutomaticSourceKind {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1757,6 +2154,8 @@ impl SseDecode for crate::api::AutomaticSourceKind {
         return match inner {
             0 => crate::api::AutomaticSourceKind::Popular,
             1 => crate::api::AutomaticSourceKind::Recommended,
+            2 => crate::api::AutomaticSourceKind::Playlist,
+            3 => crate::api::AutomaticSourceKind::SavedSearch,
             _ => unreachable!("Invalid variant for AutomaticSourceKind: {}", inner),
         };
     }
@@ -1796,11 +2195,15 @@ impl SseDecode for crate::api::AutomaticSourceResultView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_kind = <crate::api::AutomaticSourceKind>::sse_decode(deserializer);
+        let mut var_sourceKey = <String>::sse_decode(deserializer);
+        let mut var_sourceLabel = <String>::sse_decode(deserializer);
         let mut var_state = <crate::api::AutomaticSourcePreviewState>::sse_decode(deserializer);
         let mut var_message = <Option<String>>::sse_decode(deserializer);
         let mut var_candidateCount = <i32>::sse_decode(deserializer);
         return crate::api::AutomaticSourceResultView {
             kind: var_kind,
+            source_key: var_sourceKey,
+            source_label: var_sourceLabel,
             state: var_state,
             message: var_message,
             candidate_count: var_candidateCount,
@@ -2188,6 +2591,32 @@ impl SseDecode for Vec<crate::api::ExclusionRuleView> {
     }
 }
 
+impl SseDecode for Vec<crate::api::PlaylistOptionView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PlaylistOptionView>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::PlaylistSourceConfigView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PlaylistSourceConfigView>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2207,6 +2636,18 @@ impl SseDecode for Vec<crate::api::RemoteFileEntry> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::RemoteFileEntry>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::SavedSearchRuleView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::SavedSearchRuleView>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2284,6 +2725,36 @@ impl SseDecode for Option<i64> {
     }
 }
 
+impl SseDecode for crate::api::PlaylistOptionView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_playlistId = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_isSystem = <bool>::sse_decode(deserializer);
+        return crate::api::PlaylistOptionView {
+            playlist_id: var_playlistId,
+            name: var_name,
+            is_system: var_isSystem,
+        };
+    }
+}
+
+impl SseDecode for crate::api::PlaylistSourceConfigView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_playlistId = <String>::sse_decode(deserializer);
+        let mut var_nameSnapshot = <String>::sse_decode(deserializer);
+        let mut var_maxPages = <i32>::sse_decode(deserializer);
+        let mut var_filters = <crate::api::AutomaticSourceFilterView>::sse_decode(deserializer);
+        return crate::api::PlaylistSourceConfigView {
+            playlist_id: var_playlistId,
+            name_snapshot: var_nameSnapshot,
+            max_pages: var_maxPages,
+            filters: var_filters,
+        };
+    }
+}
+
 impl SseDecode for crate::api::RemoteFileEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2300,6 +2771,52 @@ impl SseDecode for crate::api::RemoteFileEntry {
             is_directory: var_isDirectory,
             size_bytes: var_sizeBytes,
             download_url: var_downloadUrl,
+        };
+    }
+}
+
+impl SseDecode for crate::api::SavedSearchRuleInputView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_keywords = <Vec<String>>::sse_decode(deserializer);
+        let mut var_topN = <i32>::sse_decode(deserializer);
+        let mut var_pageStart = <i32>::sse_decode(deserializer);
+        let mut var_pageEnd = <i32>::sse_decode(deserializer);
+        let mut var_filters = <crate::api::AutomaticSourceFilterView>::sse_decode(deserializer);
+        return crate::api::SavedSearchRuleInputView {
+            name: var_name,
+            enabled: var_enabled,
+            keywords: var_keywords,
+            top_n: var_topN,
+            page_start: var_pageStart,
+            page_end: var_pageEnd,
+            filters: var_filters,
+        };
+    }
+}
+
+impl SseDecode for crate::api::SavedSearchRuleView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <i64>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_keywords = <Vec<String>>::sse_decode(deserializer);
+        let mut var_topN = <i32>::sse_decode(deserializer);
+        let mut var_pageStart = <i32>::sse_decode(deserializer);
+        let mut var_pageEnd = <i32>::sse_decode(deserializer);
+        let mut var_filters = <crate::api::AutomaticSourceFilterView>::sse_decode(deserializer);
+        return crate::api::SavedSearchRuleView {
+            id: var_id,
+            name: var_name,
+            enabled: var_enabled,
+            keywords: var_keywords,
+            top_n: var_topN,
+            page_start: var_pageStart,
+            page_end: var_pageEnd,
+            filters: var_filters,
         };
     }
 }
@@ -2391,32 +2908,39 @@ fn pde_ffi_dispatcher_primary_impl(
                         1 => wire__crate__api__ApplicationApi_add_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
 2 => wire__crate__api__ApplicationApi_cancel_download_impl(port, ptr, rust_vec_len, data_len),
 3 => wire__crate__api__ApplicationApi_cleanup_download_staging_impl(port, ptr, rust_vec_len, data_len),
-4 => wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
-5 => wire__crate__api__ApplicationApi_download_task_impl(port, ptr, rust_vec_len, data_len),
-6 => wire__crate__api__ApplicationApi_download_tasks_impl(port, ptr, rust_vec_len, data_len),
-7 => wire__crate__api__ApplicationApi_exclusion_rules_impl(port, ptr, rust_vec_len, data_len),
-8 => wire__crate__api__ApplicationApi_initialize_impl(port, ptr, rust_vec_len, data_len),
-9 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
+4 => wire__crate__api__ApplicationApi_create_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+5 => wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
+6 => wire__crate__api__ApplicationApi_delete_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+7 => wire__crate__api__ApplicationApi_download_task_impl(port, ptr, rust_vec_len, data_len),
+8 => wire__crate__api__ApplicationApi_download_tasks_impl(port, ptr, rust_vec_len, data_len),
+9 => wire__crate__api__ApplicationApi_exclusion_rules_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__crate__api__ApplicationApi_initialize_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__ApplicationApi_list_playlists_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__ApplicationApi_save_playlist_sources_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__ApplicationApi_update_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -2509,6 +3033,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppSnapshot {
             self.settings.into_into_dart().into_dart(),
             self.account.into_into_dart().into_dart(),
             self.automatic_sources.into_into_dart().into_dart(),
+            self.playlist_sources.into_into_dart().into_dart(),
+            self.saved_search_rules.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2547,6 +3073,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::AutomaticCandidateView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.source.into_into_dart().into_dart(),
+            self.source_key.into_into_dart().into_dart(),
+            self.source_label.into_into_dart().into_dart(),
             self.source_rank.into_into_dart().into_dart(),
             self.work_id.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
@@ -2618,11 +3146,42 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSourceConfigView>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceFilterView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.subtitle_only.into_into_dart().into_dart(),
+            self.age_categories.into_into_dart().into_dart(),
+            self.release_from.into_into_dart().into_dart(),
+            self.release_to.into_into_dart().into_dart(),
+            self.circles.into_into_dart().into_dart(),
+            self.voice_actors.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
+            self.min_rating.into_into_dart().into_dart(),
+            self.min_sales.into_into_dart().into_dart(),
+            self.exclusion_rules.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticSourceFilterView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSourceFilterView>
+    for crate::api::AutomaticSourceFilterView
+{
+    fn into_into_dart(self) -> crate::api::AutomaticSourceFilterView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceKind {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Popular => 0.into_dart(),
             Self::Recommended => 1.into_dart(),
+            Self::Playlist => 2.into_dart(),
+            Self::SavedSearch => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2688,6 +3247,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceResultView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.kind.into_into_dart().into_dart(),
+            self.source_key.into_into_dart().into_dart(),
+            self.source_label.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
             self.message.into_into_dart().into_dart(),
             self.candidate_count.into_into_dart().into_dart(),
@@ -3024,6 +3585,51 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ManualSelectionPlanView>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlaylistOptionView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.playlist_id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.is_system.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::PlaylistOptionView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlaylistOptionView>
+    for crate::api::PlaylistOptionView
+{
+    fn into_into_dart(self) -> crate::api::PlaylistOptionView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlaylistSourceConfigView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.playlist_id.into_into_dart().into_dart(),
+            self.name_snapshot.into_into_dart().into_dart(),
+            self.max_pages.into_into_dart().into_dart(),
+            self.filters.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::PlaylistSourceConfigView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlaylistSourceConfigView>
+    for crate::api::PlaylistSourceConfigView
+{
+    fn into_into_dart(self) -> crate::api::PlaylistSourceConfigView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::RemoteFileEntry {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3042,6 +3648,59 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::RemoteFileEntry>
     for crate::api::RemoteFileEntry
 {
     fn into_into_dart(self) -> crate::api::RemoteFileEntry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::SavedSearchRuleInputView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.enabled.into_into_dart().into_dart(),
+            self.keywords.into_into_dart().into_dart(),
+            self.top_n.into_into_dart().into_dart(),
+            self.page_start.into_into_dart().into_dart(),
+            self.page_end.into_into_dart().into_dart(),
+            self.filters.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::SavedSearchRuleInputView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::SavedSearchRuleInputView>
+    for crate::api::SavedSearchRuleInputView
+{
+    fn into_into_dart(self) -> crate::api::SavedSearchRuleInputView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::SavedSearchRuleView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.enabled.into_into_dart().into_dart(),
+            self.keywords.into_into_dart().into_dart(),
+            self.top_n.into_into_dart().into_dart(),
+            self.page_start.into_into_dart().into_dart(),
+            self.page_end.into_into_dart().into_dart(),
+            self.filters.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::SavedSearchRuleView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::SavedSearchRuleView>
+    for crate::api::SavedSearchRuleView
+{
+    fn into_into_dart(self) -> crate::api::SavedSearchRuleView {
         self
     }
 }
@@ -3190,6 +3849,8 @@ impl SseEncode for crate::api::AppSnapshot {
             self.automatic_sources,
             serializer,
         );
+        <Vec<crate::api::PlaylistSourceConfigView>>::sse_encode(self.playlist_sources, serializer);
+        <Vec<crate::api::SavedSearchRuleView>>::sse_encode(self.saved_search_rules, serializer);
     }
 }
 
@@ -3215,6 +3876,8 @@ impl SseEncode for crate::api::AutomaticCandidateView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::AutomaticSourceKind>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.source_key, serializer);
+        <String>::sse_encode(self.source_label, serializer);
         <i32>::sse_encode(self.source_rank, serializer);
         <String>::sse_encode(self.work_id, serializer);
         <String>::sse_encode(self.title, serializer);
@@ -3260,6 +3923,22 @@ impl SseEncode for crate::api::AutomaticSourceConfigView {
     }
 }
 
+impl SseEncode for crate::api::AutomaticSourceFilterView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.subtitle_only, serializer);
+        <Vec<String>>::sse_encode(self.age_categories, serializer);
+        <Option<String>>::sse_encode(self.release_from, serializer);
+        <Option<String>>::sse_encode(self.release_to, serializer);
+        <Vec<String>>::sse_encode(self.circles, serializer);
+        <Vec<String>>::sse_encode(self.voice_actors, serializer);
+        <Vec<String>>::sse_encode(self.tags, serializer);
+        <Option<f64>>::sse_encode(self.min_rating, serializer);
+        <Option<i64>>::sse_encode(self.min_sales, serializer);
+        <Vec<crate::api::ExclusionRuleInput>>::sse_encode(self.exclusion_rules, serializer);
+    }
+}
+
 impl SseEncode for crate::api::AutomaticSourceKind {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3267,6 +3946,8 @@ impl SseEncode for crate::api::AutomaticSourceKind {
             match self {
                 crate::api::AutomaticSourceKind::Popular => 0,
                 crate::api::AutomaticSourceKind::Recommended => 1,
+                crate::api::AutomaticSourceKind::Playlist => 2,
+                crate::api::AutomaticSourceKind::SavedSearch => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -3307,6 +3988,8 @@ impl SseEncode for crate::api::AutomaticSourceResultView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::AutomaticSourceKind>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.source_key, serializer);
+        <String>::sse_encode(self.source_label, serializer);
         <crate::api::AutomaticSourcePreviewState>::sse_encode(self.state, serializer);
         <Option<String>>::sse_encode(self.message, serializer);
         <i32>::sse_encode(self.candidate_count, serializer);
@@ -3621,6 +4304,26 @@ impl SseEncode for Vec<crate::api::ExclusionRuleView> {
     }
 }
 
+impl SseEncode for Vec<crate::api::PlaylistOptionView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PlaylistOptionView>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::PlaylistSourceConfigView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PlaylistSourceConfigView>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3637,6 +4340,16 @@ impl SseEncode for Vec<crate::api::RemoteFileEntry> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::RemoteFileEntry>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::SavedSearchRuleView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::SavedSearchRuleView>::sse_encode(item, serializer);
         }
     }
 }
@@ -3701,6 +4414,25 @@ impl SseEncode for Option<i64> {
     }
 }
 
+impl SseEncode for crate::api::PlaylistOptionView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.playlist_id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <bool>::sse_encode(self.is_system, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PlaylistSourceConfigView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.playlist_id, serializer);
+        <String>::sse_encode(self.name_snapshot, serializer);
+        <i32>::sse_encode(self.max_pages, serializer);
+        <crate::api::AutomaticSourceFilterView>::sse_encode(self.filters, serializer);
+    }
+}
+
 impl SseEncode for crate::api::RemoteFileEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3710,6 +4442,33 @@ impl SseEncode for crate::api::RemoteFileEntry {
         <bool>::sse_encode(self.is_directory, serializer);
         <i64>::sse_encode(self.size_bytes, serializer);
         <Option<String>>::sse_encode(self.download_url, serializer);
+    }
+}
+
+impl SseEncode for crate::api::SavedSearchRuleInputView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <bool>::sse_encode(self.enabled, serializer);
+        <Vec<String>>::sse_encode(self.keywords, serializer);
+        <i32>::sse_encode(self.top_n, serializer);
+        <i32>::sse_encode(self.page_start, serializer);
+        <i32>::sse_encode(self.page_end, serializer);
+        <crate::api::AutomaticSourceFilterView>::sse_encode(self.filters, serializer);
+    }
+}
+
+impl SseEncode for crate::api::SavedSearchRuleView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <bool>::sse_encode(self.enabled, serializer);
+        <Vec<String>>::sse_encode(self.keywords, serializer);
+        <i32>::sse_encode(self.top_n, serializer);
+        <i32>::sse_encode(self.page_start, serializer);
+        <i32>::sse_encode(self.page_end, serializer);
+        <crate::api::AutomaticSourceFilterView>::sse_encode(self.filters, serializer);
     }
 }
 
