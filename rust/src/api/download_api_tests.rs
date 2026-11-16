@@ -1652,7 +1652,9 @@ fn configured_work_and_per_work_file_parallelism_are_observable() {
     for path in ["/a1.bin", "/a2.bin", "/b1.bin", "/b2.bin"] {
         server.mock(|when, then| {
             when.method(GET).path(path);
-            then.status(200).delay(Duration::from_millis(450)).body("x");
+            then.status(200)
+                .delay(Duration::from_millis(2_000))
+                .body("x");
         });
     }
     let fixture = DownloadFixture::new();
