@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -6,9 +7,28 @@ import '../src/rust/api.dart' as bridge;
 import '../src/rust/frb_generated.dart';
 import 'app_controller.dart';
 
+abstract interface class DownloadGateway {
+  Future<Stream<DownloadTaskView>> events();
+
+  Future<DownloadTaskView> start(WorkDetailView work);
+
+  Future<DownloadTaskView> cancel(String taskId);
+}
+
 class RustAppController extends AppController {
-  AppState _state = const AppState();
+  RustAppController({
+    DownloadGateway? downloadGateway,
+    AppState initialState = const AppState(),
+  }) : this._(downloadGateway, initialState);
+
+  RustAppController._(this._downloadGateway, this._state);
+
+  AppState _state;
   bridge.ApplicationApi? _application;
+  DownloadGateway? _downloadGateway;
+  StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
+  bool _downloadEventsReady = false;
+  DownloadTaskView? _latestDownloadTask;
 
   @override
   AppState get state => _state;
@@ -26,12 +46,11 @@ class RustAppController extends AppController {
       );
       final snapshot = await application.snapshot();
       _application = application;
+      _downloadGateway ??= RustDownloadGateway(application);
       _setState(
-        _applySnapshot(snapshot).copyWith(
-          busy: false,
-          clearMessages: true,
-          clearDiscoveryError: true,
-        ),
+        _applySnapshot(
+          snapshot,
+        ).copyWith(busy: false, clearMessages: true, clearDiscoveryError: true),
       );
     } on bridge.AppError catch (error) {
       _setState(
@@ -148,17 +167,13 @@ class RustAppController extends AppController {
   Future<void> submitDiscovery() async {
     final application = _application;
     if (application == null) {
-      _setState(
-        _state.copyWith(discoveryError: '应用尚未成功初始化，无法查询作品。'),
-      );
+      _setState(_state.copyWith(discoveryError: '应用尚未成功初始化，无法查询作品。'));
       return;
     }
 
     final query = _state.discoveryQuery.trim();
     if (query.isEmpty) {
-      _setState(
-        _state.copyWith(discoveryError: '请输入作品 ID、ASMR.one 作品链接或标题。'),
-      );
+      _setState(_state.copyWith(discoveryError: '请输入作品 ID、ASMR.one 作品链接或标题。'));
       return;
     }
 
@@ -184,9 +199,7 @@ class RustAppController extends AppController {
   Future<void> openWorkResult(String workId) async {
     final application = _application;
     if (application == null) {
-      _setState(
-        _state.copyWith(discoveryError: '应用尚未成功初始化，无法查询作品。'),
-      );
+      _setState(_state.copyWith(discoveryError: '应用尚未成功初始化，无法查询作品。'));
       return;
     }
 
@@ -210,6 +223,133 @@ class RustAppController extends AppController {
         clearSelectedWork: true,
       ),
     );
+  }
+
+  @override
+  Future<void> startSelectedWorkDownload() async {
+    final work = _state.selectedWork;
+    if (work == null) {
+      _setState(_state.copyWith(downloadError: '请先选择并打开一个作品。'));
+      return;
+    }
+    if (_state.downloadStarting || (_state.downloadTask?.isActive ?? false)) {
+      return;
+    }
+    final gateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法下载作品。'));
+      return;
+    }
+
+    _latestDownloadTask = null;
+    _setState(
+      _state.copyWith(
+        downloadStarting: true,
+        clearDownloadTask: true,
+        clearDownloadError: true,
+      ),
+    );
+    try {
+      await _ensureDownloadEvents(gateway);
+      final started = await gateway.start(work);
+      final latest = _latestDownloadTask;
+      final current = latest?.taskId == started.taskId ? latest! : started;
+      _setState(
+        _state.copyWith(
+          downloadStarting: false,
+          downloadTask: current,
+          clearDownloadError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          downloadStarting: false,
+          downloadError: _downloadMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          downloadStarting: false,
+          downloadError: '启动下载失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> cancelActiveDownload() async {
+    final task = _state.downloadTask;
+    if (task == null || !task.isActive) {
+      return;
+    }
+    final gateway = _downloadGateway;
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法取消下载。'));
+      return;
+    }
+    try {
+      final updated = await gateway.cancel(task.taskId);
+      _setState(
+        _state.copyWith(downloadTask: updated, clearDownloadError: true),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(_state.copyWith(downloadError: _downloadMessageFor(error)));
+    } catch (error) {
+      _setState(_state.copyWith(downloadError: '取消下载失败：$error'));
+    }
+  }
+
+  Future<void> _ensureDownloadEvents(DownloadGateway gateway) async {
+    if (_downloadEventsReady) {
+      return;
+    }
+    final events = await gateway.events();
+    _downloadEventsSubscription = events.listen(
+      _onDownloadTask,
+      onError: (Object error) {
+        final message = error is bridge.AppError
+            ? _downloadMessageFor(error)
+            : '读取下载进度失败：$error';
+        _setState(
+          _state.copyWith(downloadStarting: false, downloadError: message),
+        );
+      },
+    );
+    _downloadEventsReady = true;
+  }
+
+  void _onDownloadTask(DownloadTaskView task) {
+    _latestDownloadTask = task;
+    final current = _state.downloadTask;
+    if (current != null && current.taskId != task.taskId) {
+      return;
+    }
+    final selectedWorkId = _state.selectedWork?.workId;
+    if (current == null &&
+        selectedWorkId != null &&
+        task.workId != selectedWorkId) {
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        downloadStarting: false,
+        downloadTask: task,
+        downloadError: task.state == DownloadTaskState.failed
+            ? _downloadFailureMessage(task.errorCode, task.errorMessage ?? '')
+            : null,
+        clearDownloadError: task.state != DownloadTaskState.failed,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _downloadEventsSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> _searchWorks(
@@ -329,6 +469,7 @@ class RustAppController extends AppController {
               depth: entry.depth,
               isDirectory: entry.isDirectory,
               sizeBytes: int.parse(entry.sizeBytes.toString()),
+              downloadUrl: entry.downloadUrl,
             ),
           )
           .toList(growable: false),
@@ -365,6 +506,36 @@ class RustAppController extends AppController {
     };
   }
 
+  String _downloadMessageFor(bridge.AppError error) {
+    return _downloadFailureMessage(error.code, error.message);
+  }
+
+  String _downloadFailureMessage(String? code, String rawMessage) {
+    return switch (code) {
+      'invalid_download_settings' => '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
+      'work_root_exists' => '目标 Work Root 已存在。首次下载不会覆盖现有目录，请检查媒体库。',
+      'invalid_remote_path' ||
+      'invalid_remote_tree' => '作品文件树包含不安全、重复或 Windows 不兼容的路径，下载已拒绝。',
+      'empty_download_selection' => '该作品没有可下载的文件。',
+      'download_in_progress' => '已有下载任务正在运行，请等待其结束。',
+      'download_network_error' => '下载网络连接失败，请检查网络后重试。',
+      'download_http_error' => 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
+      'size_mismatch' => '下载文件大小与作品目录不一致，已停止且未提交作品。',
+      'invalid_library_root' ||
+      'invalid_finalize_directory' ||
+      'different_volumes' => '媒体库根目录或网络盘最终目录无效，请重新保存设置。',
+      'staging_unavailable' ||
+      'staging_write_failed' => '无法写入应用临时目录，请检查程序目录权限和磁盘空间。',
+      'finalize_unavailable' ||
+      'finalize_failed' => '无法写入网络盘最终目录，请检查磁盘空间和目录权限。',
+      'work_root_commit_failed' => '无法原子提交 Work Root，请检查目标目录是否被占用。',
+      'download_worker_unavailable' ||
+      'internal_download_error' => '下载工作线程失败，请重启应用后重试。',
+      'download_cancelled' => '下载已取消，已完成的部分保留在应用暂存目录。',
+      _ => rawMessage,
+    };
+  }
+
   AccountStatus _accountStatus(bridge.AccountStatus status) {
     return switch (status) {
       bridge.AccountStatus.loggedOut => AccountStatus.loggedOut,
@@ -376,6 +547,83 @@ class RustAppController extends AppController {
   void _setState(AppState state) {
     _state = state;
     notifyListeners();
+  }
+}
+
+class RustDownloadGateway implements DownloadGateway {
+  RustDownloadGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<Stream<DownloadTaskView>> events() async {
+    final events = await _application.subscribeDownloadTasks();
+    return events.map(_downloadView);
+  }
+
+  @override
+  Future<DownloadTaskView> start(WorkDetailView work) async {
+    final task = await _application.startManualDownload(
+      work: _bridgeWork(work),
+    );
+    return _downloadView(task);
+  }
+
+  @override
+  Future<DownloadTaskView> cancel(String taskId) async {
+    final task = await _application.cancelDownload(taskId: taskId);
+    return _downloadView(task);
+  }
+
+  bridge.WorkDetail _bridgeWork(WorkDetailView work) {
+    return bridge.WorkDetail(
+      workId: work.workId,
+      title: work.title,
+      circle: work.circle,
+      coverUrl: work.coverUrl,
+      hasSubtitle: work.hasSubtitle,
+      fileCount: work.fileCount,
+      totalSizeBytes: work.totalSizeBytes,
+      tree: work.tree
+          .map(
+            (entry) => bridge.RemoteFileEntry(
+              path: entry.path,
+              name: entry.name,
+              depth: entry.depth,
+              isDirectory: entry.isDirectory,
+              sizeBytes: entry.sizeBytes,
+              downloadUrl: entry.downloadUrl,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  DownloadTaskView _downloadView(bridge.DownloadTaskView task) {
+    return DownloadTaskView(
+      taskId: task.taskId,
+      workId: task.workId,
+      state: switch (task.state) {
+        bridge.DownloadTaskState.queued => DownloadTaskState.queued,
+        bridge.DownloadTaskState.preparing => DownloadTaskState.preparing,
+        bridge.DownloadTaskState.downloading => DownloadTaskState.downloading,
+        bridge.DownloadTaskState.finalizing => DownloadTaskState.finalizing,
+        bridge.DownloadTaskState.completed => DownloadTaskState.completed,
+        bridge.DownloadTaskState.failed => DownloadTaskState.failed,
+        bridge.DownloadTaskState.cancelling => DownloadTaskState.cancelling,
+        bridge.DownloadTaskState.cancelled => DownloadTaskState.cancelled,
+      },
+      currentFilePath: task.currentFilePath,
+      completedFiles: task.completedFiles,
+      totalFiles: task.totalFiles,
+      transferredBytes: int.parse(task.transferredBytes.toString()),
+      totalBytes: int.parse(task.totalBytes.toString()),
+      currentFileBytes: int.parse(task.currentFileBytes.toString()),
+      currentFileSizeBytes: int.parse(task.currentFileSizeBytes.toString()),
+      stagingPath: task.stagingPath,
+      errorCode: task.errorCode,
+      errorMessage: task.errorMessage,
+    );
   }
 }
 

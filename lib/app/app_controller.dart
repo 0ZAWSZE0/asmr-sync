@@ -27,6 +27,7 @@ class RemoteFileView {
     required this.depth,
     required this.isDirectory,
     required this.sizeBytes,
+    this.downloadUrl,
   });
 
   final String path;
@@ -34,6 +35,7 @@ class RemoteFileView {
   final int depth;
   final bool isDirectory;
   final int sizeBytes;
+  final String? downloadUrl;
 }
 
 @immutable
@@ -59,6 +61,75 @@ class WorkDetailView {
   final List<RemoteFileView> tree;
 }
 
+enum DownloadTaskState {
+  queued,
+  preparing,
+  downloading,
+  finalizing,
+  completed,
+  failed,
+  cancelling,
+  cancelled,
+}
+
+@immutable
+class DownloadTaskView {
+  const DownloadTaskView({
+    required this.taskId,
+    required this.workId,
+    required this.state,
+    this.currentFilePath,
+    required this.completedFiles,
+    required this.totalFiles,
+    required this.transferredBytes,
+    required this.totalBytes,
+    required this.currentFileBytes,
+    required this.currentFileSizeBytes,
+    this.stagingPath,
+    this.errorCode,
+    this.errorMessage,
+  });
+
+  final String taskId;
+  final String workId;
+  final DownloadTaskState state;
+  final String? currentFilePath;
+  final int completedFiles;
+  final int totalFiles;
+  final int transferredBytes;
+  final int totalBytes;
+  final int currentFileBytes;
+  final int currentFileSizeBytes;
+  final String? stagingPath;
+  final String? errorCode;
+  final String? errorMessage;
+
+  bool get isActive => switch (state) {
+    DownloadTaskState.queued ||
+    DownloadTaskState.preparing ||
+    DownloadTaskState.downloading ||
+    DownloadTaskState.finalizing ||
+    DownloadTaskState.cancelling => true,
+    DownloadTaskState.completed ||
+    DownloadTaskState.failed ||
+    DownloadTaskState.cancelled => false,
+  };
+
+  double get overallProgress {
+    if (totalBytes <= 0) {
+      return state == DownloadTaskState.completed ? 1 : 0;
+    }
+    return (transferredBytes / totalBytes).clamp(0, 1);
+  }
+
+  double get currentFileProgress {
+    if (currentFileSizeBytes <= 0) {
+      return 0;
+    }
+    return (currentFileBytes / currentFileSizeBytes).clamp(0, 1);
+  }
+}
+
 @immutable
 class AppState {
   const AppState({
@@ -81,6 +152,9 @@ class AppState {
     this.discoverySearchPerformed = false,
     this.searchResults = const [],
     this.selectedWork,
+    this.downloadStarting = false,
+    this.downloadTask,
+    this.downloadError,
   });
 
   final bool initialized;
@@ -102,6 +176,9 @@ class AppState {
   final bool discoverySearchPerformed;
   final List<WorkSummaryView> searchResults;
   final WorkDetailView? selectedWork;
+  final bool downloadStarting;
+  final DownloadTaskView? downloadTask;
+  final String? downloadError;
 
   AppState copyWith({
     bool? initialized,
@@ -123,11 +200,16 @@ class AppState {
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
     WorkDetailView? selectedWork,
+    bool? downloadStarting,
+    DownloadTaskView? downloadTask,
+    String? downloadError,
     bool clearAccountUserName = false,
     bool clearAccountError = false,
     bool clearMessages = false,
     bool clearDiscoveryError = false,
     bool clearSelectedWork = false,
+    bool clearDownloadTask = false,
+    bool clearDownloadError = false,
   }) {
     return AppState(
       initialized: initialized ?? this.initialized,
@@ -158,6 +240,13 @@ class AppState {
       selectedWork: clearSelectedWork
           ? null
           : selectedWork ?? this.selectedWork,
+      downloadStarting: downloadStarting ?? this.downloadStarting,
+      downloadTask: clearDownloadTask
+          ? null
+          : downloadTask ?? this.downloadTask,
+      downloadError: clearDownloadError
+          ? null
+          : downloadError ?? this.downloadError,
     );
   }
 }
@@ -184,4 +273,8 @@ abstract class AppController extends ChangeNotifier {
   Future<void> openWorkResult(String workId);
 
   void closeWorkDetail();
+
+  Future<void> startSelectedWorkDownload();
+
+  Future<void> cancelActiveDownload();
 }

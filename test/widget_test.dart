@@ -77,6 +77,12 @@ class FakeAppController extends AppController {
 
   @override
   void closeWorkDetail() {}
+
+  @override
+  Future<void> startSelectedWorkDownload() async {}
+
+  @override
+  Future<void> cancelActiveDownload() async {}
 }
 
 void main() {

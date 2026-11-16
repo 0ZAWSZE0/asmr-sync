@@ -8,10 +8,14 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
+  Future<DownloadTaskView> cancelDownload({required String taskId});
+
+  Future<DownloadTaskView?> downloadTask({required String taskId});
+
   static Future<ApplicationApi> initialize({
     required String programDirectory,
   }) => RustLib.instance.api.crateApiApplicationApiInitialize(
@@ -32,6 +36,10 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   Future<List<WorkSummary>> searchWorks({required String query});
 
   Future<AppSnapshot> snapshot();
+
+  Future<DownloadTaskView> startManualDownload({required WorkDetail work});
+
+  Future<Stream<DownloadTaskView>> subscribeDownloadTasks();
 }
 
 enum AccountStatus { loggedOut, authenticated, loginExpired }
@@ -107,12 +115,91 @@ class AppSnapshot {
           account == other.account;
 }
 
+enum DownloadTaskState {
+  queued,
+  preparing,
+  downloading,
+  finalizing,
+  completed,
+  failed,
+  cancelling,
+  cancelled,
+}
+
+class DownloadTaskView {
+  final String taskId;
+  final String workId;
+  final DownloadTaskState state;
+  final String? currentFilePath;
+  final int completedFiles;
+  final int totalFiles;
+  final PlatformInt64 transferredBytes;
+  final PlatformInt64 totalBytes;
+  final PlatformInt64 currentFileBytes;
+  final PlatformInt64 currentFileSizeBytes;
+  final String? stagingPath;
+  final String? errorCode;
+  final String? errorMessage;
+
+  const DownloadTaskView({
+    required this.taskId,
+    required this.workId,
+    required this.state,
+    this.currentFilePath,
+    required this.completedFiles,
+    required this.totalFiles,
+    required this.transferredBytes,
+    required this.totalBytes,
+    required this.currentFileBytes,
+    required this.currentFileSizeBytes,
+    this.stagingPath,
+    this.errorCode,
+    this.errorMessage,
+  });
+
+  @override
+  int get hashCode =>
+      taskId.hashCode ^
+      workId.hashCode ^
+      state.hashCode ^
+      currentFilePath.hashCode ^
+      completedFiles.hashCode ^
+      totalFiles.hashCode ^
+      transferredBytes.hashCode ^
+      totalBytes.hashCode ^
+      currentFileBytes.hashCode ^
+      currentFileSizeBytes.hashCode ^
+      stagingPath.hashCode ^
+      errorCode.hashCode ^
+      errorMessage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadTaskView &&
+          runtimeType == other.runtimeType &&
+          taskId == other.taskId &&
+          workId == other.workId &&
+          state == other.state &&
+          currentFilePath == other.currentFilePath &&
+          completedFiles == other.completedFiles &&
+          totalFiles == other.totalFiles &&
+          transferredBytes == other.transferredBytes &&
+          totalBytes == other.totalBytes &&
+          currentFileBytes == other.currentFileBytes &&
+          currentFileSizeBytes == other.currentFileSizeBytes &&
+          stagingPath == other.stagingPath &&
+          errorCode == other.errorCode &&
+          errorMessage == other.errorMessage;
+}
+
 class RemoteFileEntry {
   final String path;
   final String name;
   final int depth;
   final bool isDirectory;
   final PlatformInt64 sizeBytes;
+  final String? downloadUrl;
 
   const RemoteFileEntry({
     required this.path,
@@ -120,6 +207,7 @@ class RemoteFileEntry {
     required this.depth,
     required this.isDirectory,
     required this.sizeBytes,
+    this.downloadUrl,
   });
 
   @override
@@ -128,7 +216,8 @@ class RemoteFileEntry {
       name.hashCode ^
       depth.hashCode ^
       isDirectory.hashCode ^
-      sizeBytes.hashCode;
+      sizeBytes.hashCode ^
+      downloadUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -139,7 +228,8 @@ class RemoteFileEntry {
           name == other.name &&
           depth == other.depth &&
           isDirectory == other.isDirectory &&
-          sizeBytes == other.sizeBytes;
+          sizeBytes == other.sizeBytes &&
+          downloadUrl == other.downloadUrl;
 }
 
 class SettingsView {

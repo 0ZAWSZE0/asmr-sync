@@ -11,6 +11,8 @@ class FakeDiscoveryController extends AppController {
   String? submittedQuery;
   String? openedWorkId;
   bool detailClosed = false;
+  bool downloadStarted = false;
+  bool downloadCancelled = false;
 
   @override
   AppState get state => _state;
@@ -77,6 +79,18 @@ class FakeDiscoveryController extends AppController {
     _state = _state.copyWith(selectedWork: null);
     notifyListeners();
   }
+
+  @override
+  Future<void> startSelectedWorkDownload() async {
+    downloadStarted = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> cancelActiveDownload() async {
+    downloadCancelled = true;
+    notifyListeners();
+  }
 }
 
 const summary = WorkSummaryView(
@@ -136,10 +150,7 @@ void main() {
     await tester.tap(find.text('发现'));
     await tester.pump();
 
-    await tester.enterText(
-      find.byKey(const Key('discoveryQueryField')),
-      '耳舐め',
-    );
+    await tester.enterText(find.byKey(const Key('discoveryQueryField')), '耳舐め');
     await tester.tap(find.byKey(const Key('discoverySubmitButton')));
     await tester.pump();
 
@@ -187,8 +198,8 @@ void main() {
 
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
       await tester.pump();
-    await tester.tap(find.text('发现'));
-    await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
 
       expect(find.text('こだわりが強すぎる耳舐め'), findsOneWidget);
       expect(find.text('HONEY NOIR'), findsOneWidget);
@@ -204,13 +215,107 @@ void main() {
           .getTopLeft(find.byKey(const Key('remoteTreeRow-01_本編')))
           .dx;
       final nestedFileX = tester
-          .getTopLeft(
-            find.byKey(const Key('remoteTreeRow-01_本編/01_耳舐め.mp3')),
-          )
+          .getTopLeft(find.byKey(const Key('remoteTreeRow-01_本編/01_耳舐め.mp3')))
           .dx;
       expect(nestedFileX, greaterThan(folderX));
     },
   );
+
+  testWidgets('work detail offers a whole-work download action', (
+    tester,
+  ) async {
+    final controller = FakeDiscoveryController(
+      const AppState(initialized: true, selectedWork: detail),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+    final downloadButton = find.byKey(const Key('downloadWorkButton'));
+    await tester.ensureVisible(downloadButton);
+    await tester.tap(downloadButton);
+    await tester.pump();
+
+    expect(controller.downloadStarted, isTrue);
+  });
+
+  testWidgets(
+    'download progress shows overall, file, current path, and bytes',
+    (tester) async {
+      const task = DownloadTaskView(
+        taskId: 'task-1',
+        workId: 'RJ01700554',
+        state: DownloadTaskState.downloading,
+        currentFilePath: '01_本編/01_耳舐め.mp3',
+        completedFiles: 1,
+        totalFiles: 3,
+        transferredBytes: 12,
+        totalBytes: 16,
+        currentFileBytes: 3,
+        currentFileSizeBytes: 5,
+      );
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          downloadTask: task,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.byKey(const Key('downloadOverallProgress')), findsOneWidget);
+      expect(find.byKey(const Key('downloadFileProgress')), findsOneWidget);
+      expect(find.text('已完成 1 / 3 个文件'), findsOneWidget);
+      expect(find.text('12 B / 16 B'), findsOneWidget);
+      expect(find.text('3 B / 5 B'), findsOneWidget);
+      expect(find.text('01_本編/01_耳舐め.mp3'), findsOneWidget);
+      expect(find.byKey(const Key('cancelDownloadButton')), findsOneWidget);
+    },
+  );
+
+  testWidgets('download failures show an actionable message and staging path', (
+    tester,
+  ) async {
+    const task = DownloadTaskView(
+      taskId: 'task-1',
+      workId: 'RJ01700554',
+      state: DownloadTaskState.failed,
+      currentFilePath: '01_本編/01_耳舐め.mp3',
+      completedFiles: 1,
+      totalFiles: 3,
+      transferredBytes: 12,
+      totalBytes: 16,
+      currentFileBytes: 3,
+      currentFileSizeBytes: 5,
+      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      errorCode: 'download_http_error',
+      errorMessage: 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
+    );
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        selectedWork: detail,
+        downloadTask: task,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('downloadError')), findsOneWidget);
+    expect(find.text('ASMR.one 拒绝或无法提供下载文件，请稍后重试。'), findsOneWidget);
+    expect(find.textContaining(r'可恢复暂存：D:\ASMR Sync\temp'), findsOneWidget);
+  });
 
   testWidgets('catalog errors are visible in the discovery page', (
     tester,
@@ -219,9 +324,7 @@ void main() {
       const AppState(initialized: true),
     );
     addTearDown(controller.dispose);
-    controller.setSearchOutcome(
-      error: '未找到该作品，请检查作品 ID 或链接。',
-    );
+    controller.setSearchOutcome(error: '未找到该作品，请检查作品 ID 或链接。');
     controller.setDiscoveryQueryDraft('');
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
