@@ -25,3 +25,4 @@
 - Candidate size is shown only when a read-only Remote File Tree fetch provides a reliable total; otherwise the UI explicitly reports unknown size.
 - Verified on Windows: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (74 passed), `flutter test` (40 passed), `flutter analyze`, and `flutter build windows --debug`.
 - Real-account personalized output remains unverified because no live account login was performed. The adapter tests cover the verified request contract and auth-failure isolation with local mocks only.
+- Final integration merge: `5663078`, with test-only concurrency stabilization `9fedc7f`; Windows verification passed with Rust 74 tests, Flutter 40 tests, analyze, and debug build.
