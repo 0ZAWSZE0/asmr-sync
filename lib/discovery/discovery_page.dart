@@ -126,6 +126,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     if (state.selectedWork != null) {
       return _WorkDetailPanel(
         controller: widget.controller,
+        state: state,
         work: state.selectedWork!,
       );
     }
@@ -189,11 +190,7 @@ class _DiscoveryEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.search_off,
-              size: 56,
-              color: theme.colorScheme.outline,
-            ),
+            Icon(Icons.search_off, size: 56, color: theme.colorScheme.outline),
             const SizedBox(height: 12),
             Text('没有找到匹配的作品', style: theme.textTheme.titleMedium),
             const SizedBox(height: 6),
@@ -273,9 +270,7 @@ class _SearchResults extends StatelessWidget {
                                     style: theme.textTheme.labelLarge,
                                   ),
                                   const SizedBox(width: 10),
-                                  _SubtitleBadge(
-                                    hasSubtitle: work.hasSubtitle,
-                                  ),
+                                  _SubtitleBadge(hasSubtitle: work.hasSubtitle),
                                 ],
                               ),
                             ],
@@ -296,9 +291,14 @@ class _SearchResults extends StatelessWidget {
 }
 
 class _WorkDetailPanel extends StatelessWidget {
-  const _WorkDetailPanel({required this.controller, required this.work});
+  const _WorkDetailPanel({
+    required this.controller,
+    required this.state,
+    required this.work,
+  });
 
   final AppController controller;
+  final AppState state;
   final WorkDetailView work;
 
   @override
@@ -346,9 +346,7 @@ class _WorkDetailPanel extends StatelessWidget {
                         _MetadataRow(label: '作品 ID', value: work.workId),
                         Padding(
                           padding: const EdgeInsets.only(top: 6, bottom: 8),
-                          child: _SubtitleBadge(
-                            hasSubtitle: work.hasSubtitle,
-                          ),
+                          child: _SubtitleBadge(hasSubtitle: work.hasSubtitle),
                         ),
                         _MetadataRow(
                           label: '文件数量',
@@ -358,6 +356,8 @@ class _WorkDetailPanel extends StatelessWidget {
                           label: '总大小',
                           value: _formatBytes(work.totalSizeBytes),
                         ),
+                        const SizedBox(height: 18),
+                        _DownloadPanel(controller: controller, state: state),
                       ],
                     ),
                   ),
@@ -378,10 +378,7 @@ class _WorkDetailPanel extends StatelessWidget {
                                 color: theme.colorScheme.primary,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                '远程文件树',
-                                style: theme.textTheme.titleMedium,
-                              ),
+                              Text('远程文件树', style: theme.textTheme.titleMedium),
                               const Spacer(),
                               Text(
                                 '${work.fileCount} 个文件 · '
@@ -411,6 +408,160 @@ class _WorkDetailPanel extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DownloadPanel extends StatelessWidget {
+  const _DownloadPanel({required this.controller, required this.state});
+
+  final AppController controller;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final task = state.downloadTask;
+    final active = task?.isActive ?? false;
+    final disabled = state.downloadStarting || active;
+    final statusColor = switch (task?.state) {
+      DownloadTaskState.completed => theme.colorScheme.primary,
+      DownloadTaskState.failed ||
+      DownloadTaskState.cancelled => theme.colorScheme.error,
+      _ => theme.colorScheme.onSurfaceVariant,
+    };
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.download_for_offline_outlined, color: statusColor),
+                const SizedBox(width: 8),
+                Text('下载', style: theme.textTheme.titleMedium),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '下载完整远程文件树。全部文件成功后会原子提交为 Work Root。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              key: const Key('downloadWorkButton'),
+              onPressed: disabled ? null : controller.startSelectedWorkDownload,
+              icon: state.downloadStarting
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download),
+              label: Text(active ? '正在下载' : '下载整个作品'),
+            ),
+            if (task != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                '已完成 ${task.completedFiles} / ${task.totalFiles} 个文件',
+                key: const Key('downloadFileCount'),
+                style: theme.textTheme.labelLarge,
+              ),
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
+                key: const Key('downloadOverallProgress'),
+                value: task.overallProgress,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_formatBytes(task.transferredBytes)} / '
+                '${_formatBytes(task.totalBytes)}',
+                key: const Key('downloadOverallBytes'),
+                style: theme.textTheme.bodySmall,
+              ),
+              if (task.currentFilePath != null) ...[
+                const SizedBox(height: 12),
+                Text('当前文件', style: theme.textTheme.labelSmall),
+                const SizedBox(height: 3),
+                Text(
+                  task.currentFilePath!,
+                  key: const Key('downloadCurrentFile'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  key: const Key('downloadFileProgress'),
+                  value: task.currentFileProgress,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${_formatBytes(task.currentFileBytes)} / '
+                  '${_formatBytes(task.currentFileSizeBytes)}',
+                  key: const Key('downloadCurrentFileBytes'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              if (task.state == DownloadTaskState.completed) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '下载完成，完整 Work Root 已提交到媒体库。',
+                  key: const Key('downloadCompleted'),
+                  style: TextStyle(color: theme.colorScheme.primary),
+                ),
+              ],
+              if (active && task.state != DownloadTaskState.cancelling) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  key: const Key('cancelDownloadButton'),
+                  onPressed: controller.cancelActiveDownload,
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('取消下载'),
+                ),
+              ],
+              if (task.state == DownloadTaskState.cancelling) ...[
+                const SizedBox(height: 10),
+                const Text('正在取消，已完成的暂存文件会保留。'),
+              ],
+            ],
+            if (state.downloadError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                state.downloadError!,
+                key: const Key('downloadError'),
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ] else if (task?.errorMessage != null &&
+                (task!.state == DownloadTaskState.failed ||
+                    task.state == DownloadTaskState.cancelled)) ...[
+              const SizedBox(height: 12),
+              Text(
+                task.errorMessage!,
+                key: const Key('downloadError'),
+                style: TextStyle(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+            if (task?.stagingPath != null &&
+                (task!.state == DownloadTaskState.failed ||
+                    task.state == DownloadTaskState.cancelled)) ...[
+              const SizedBox(height: 8),
+              SelectableText(
+                '可恢复暂存：${task.stagingPath}',
+                key: const Key('downloadStagingPath'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -485,10 +636,7 @@ class _MetadataRow extends StatelessWidget {
         children: [
           SizedBox(
             width: 76,
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            child: Text(label, style: Theme.of(context).textTheme.bodySmall),
           ),
           Expanded(child: SelectableText(value)),
         ],
@@ -539,10 +687,7 @@ class _CoverImage extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final placeholder = ColoredBox(
       color: colorScheme.surfaceContainerHighest,
-      child: Icon(
-        Icons.music_note_outlined,
-        color: colorScheme.outline,
-      ),
+      child: Icon(Icons.music_note_outlined, color: colorScheme.outline),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),

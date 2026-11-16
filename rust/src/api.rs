@@ -5,6 +5,7 @@ use flutter_rust_bridge::frb;
 use crate::application::{ApplicationCore, PlatformVolumeResolver};
 use crate::asmr_one::{AsmrOneApi, DEFAULT_ASMR_ONE_API_BASE_URL, HttpAsmrOneApi};
 use crate::credential_vault::{CredentialVault, PlatformCredentialVault};
+use crate::frb_generated::StreamSink;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppError {
@@ -79,6 +80,7 @@ pub struct RemoteFileEntry {
     pub depth: i32,
     pub is_directory: bool,
     pub size_bytes: i64,
+    pub download_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +93,35 @@ pub struct WorkDetail {
     pub file_count: i32,
     pub total_size_bytes: i64,
     pub tree: Vec<RemoteFileEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadTaskState {
+    Queued,
+    Preparing,
+    Downloading,
+    Finalizing,
+    Completed,
+    Failed,
+    Cancelling,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadTaskView {
+    pub task_id: String,
+    pub work_id: String,
+    pub state: DownloadTaskState,
+    pub current_file_path: Option<String>,
+    pub completed_files: i32,
+    pub total_files: i32,
+    pub transferred_bytes: i64,
+    pub total_bytes: i64,
+    pub current_file_bytes: i64,
+    pub current_file_size_bytes: i64,
+    pub staging_path: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,10 +210,33 @@ impl ApplicationApi {
     pub async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
         self.inner.search_works(query).await
     }
+
+    #[flutter_rust_bridge::frb(stream_dart_await)]
+    pub async fn subscribe_download_tasks(
+        &self,
+        sink: StreamSink<DownloadTaskView>,
+    ) -> Result<(), AppError> {
+        self.inner.subscribe_download_tasks(sink)
+    }
+
+    pub fn start_manual_download(&self, work: WorkDetail) -> Result<DownloadTaskView, AppError> {
+        self.inner.start_manual_download(work)
+    }
+
+    pub fn download_task(&self, task_id: String) -> Result<Option<DownloadTaskView>, AppError> {
+        Ok(self.inner.download_task(&task_id))
+    }
+
+    pub fn cancel_download(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
+        self.inner.cancel_download(&task_id)
+    }
 }
 
 #[cfg(test)]
 mod application_api_tests;
+
+#[cfg(test)]
+mod download_api_tests;
 
 #[cfg(test)]
 mod catalog_api_tests;

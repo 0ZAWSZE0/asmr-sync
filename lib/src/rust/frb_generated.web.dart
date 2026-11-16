@@ -28,6 +28,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi;
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
   ApplicationApi
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
     dynamic raw,
@@ -42,6 +45,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ApplicationApi
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<DownloadTaskView> dco_decode_StreamSink_download_task_view_Sse(
     dynamic raw,
   );
 
@@ -64,6 +72,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  DownloadTaskView dco_decode_box_autoadd_download_task_view(dynamic raw);
+
+  @protected
+  WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw);
+
+  @protected
+  DownloadTaskState dco_decode_download_task_state(dynamic raw);
+
+  @protected
+  DownloadTaskView dco_decode_download_task_view(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -80,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  DownloadTaskView? dco_decode_opt_box_autoadd_download_task_view(dynamic raw);
 
   @protected
   RemoteFileEntry dco_decode_remote_file_entry(dynamic raw);
@@ -103,6 +126,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WorkSummary dco_decode_work_summary(dynamic raw);
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
   ApplicationApi
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
     SseDeserializer deserializer,
@@ -117,6 +143,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ApplicationApi
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<DownloadTaskView> sse_decode_StreamSink_download_task_view_Sse(
     SseDeserializer deserializer,
   );
 
@@ -139,6 +170,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  DownloadTaskView sse_decode_box_autoadd_download_task_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer);
+
+  @protected
+  DownloadTaskState sse_decode_download_task_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DownloadTaskView sse_decode_download_task_view(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -157,6 +204,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  DownloadTaskView? sse_decode_opt_box_autoadd_download_task_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer);
@@ -180,6 +232,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WorkSummary sse_decode_work_summary(SseDeserializer deserializer);
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
     ApplicationApi self,
@@ -201,6 +259,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_download_task_view_Sse(
+    RustStreamSink<DownloadTaskView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -217,6 +281,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_download_task_view(
+    DownloadTaskView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_work_detail(
+    WorkDetail self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_download_task_state(
+    DownloadTaskState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_download_task_view(
+    DownloadTaskView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -244,6 +332,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_download_task_view(
+    DownloadTaskView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_remote_file_entry(

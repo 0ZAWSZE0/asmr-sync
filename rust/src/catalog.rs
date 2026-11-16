@@ -337,6 +337,8 @@ struct ApiTrack {
     #[serde(default)]
     children: Vec<ApiTrack>,
     size: Option<u64>,
+    #[serde(default, rename = "mediaDownloadUrl")]
+    media_download_url: Option<String>,
 }
 
 fn collect_tracks(
@@ -382,6 +384,11 @@ fn collect_tracks(
             depth,
             is_directory,
             size_bytes: size,
+            download_url: if is_directory {
+                None
+            } else {
+                track.media_download_url.clone()
+            },
         });
         if is_directory {
             collect_tracks(
@@ -570,6 +577,7 @@ mod tests {
                     depth: 0,
                     is_directory: true,
                     size_bytes: 0,
+                    download_url: None,
                 },
                 RemoteFileEntry {
                     path: "01_本編/01_体温まで感じる耳はむ_右.wav".to_owned(),
@@ -577,6 +585,7 @@ mod tests {
                     depth: 1,
                     is_directory: false,
                     size_bytes: 174_990_996,
+                    download_url: Some("https://raw.example.invalid/01.wav".to_owned()),
                 },
                 RemoteFileEntry {
                     path: "02_購入特典".to_owned(),
@@ -584,6 +593,7 @@ mod tests {
                     depth: 0,
                     is_directory: true,
                     size_bytes: 0,
+                    download_url: None,
                 },
                 RemoteFileEntry {
                     path: "02_購入特典/ジャケット.jpg".to_owned(),
@@ -591,6 +601,7 @@ mod tests {
                     depth: 1,
                     is_directory: false,
                     size_bytes: 245_760,
+                    download_url: Some("https://raw.example.invalid/jacket.jpg".to_owned()),
                 },
                 RemoteFileEntry {
                     path: "02_購入特典/台本".to_owned(),
@@ -598,6 +609,7 @@ mod tests {
                     depth: 1,
                     is_directory: true,
                     size_bytes: 0,
+                    download_url: None,
                 },
                 RemoteFileEntry {
                     path: "02_購入特典/台本/台本.txt".to_owned(),
@@ -605,6 +617,7 @@ mod tests {
                     depth: 2,
                     is_directory: false,
                     size_bytes: 1024,
+                    download_url: Some("https://raw.example.invalid/script.txt".to_owned()),
                 },
             ]
         );

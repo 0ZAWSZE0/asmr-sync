@@ -6,10 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
-use crate::api::{AccountView, AppError, AppSnapshot, SettingsView, WorkDetail, WorkSummary};
+use crate::api::{
+    AccountView, AppError, AppSnapshot, DownloadTaskView, SettingsView, WorkDetail, WorkSummary,
+};
 use crate::asmr_one::AsmrOneApi;
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
+use crate::download::DownloadManager;
+use crate::frb_generated::StreamSink;
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
 
@@ -33,6 +37,7 @@ pub(crate) struct ApplicationCore {
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
+    downloads: DownloadManager,
 }
 
 impl ApplicationCore {
@@ -93,6 +98,7 @@ impl ApplicationCore {
             account,
             volume_resolver,
             catalog,
+            downloads: DownloadManager::new(),
         })
     }
 
@@ -124,6 +130,65 @@ impl ApplicationCore {
 
     pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
         self.catalog.search_works(&query).await
+    }
+
+    pub(crate) fn subscribe_download_tasks(
+        &self,
+        sink: StreamSink<DownloadTaskView>,
+    ) -> Result<(), AppError> {
+        self.downloads.subscribe(sink)
+    }
+
+    pub(crate) fn start_manual_download(
+        &self,
+        work: WorkDetail,
+    ) -> Result<DownloadTaskView, AppError> {
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let library_root = settings.library_root.as_deref().ok_or_else(|| {
+            AppError::new(
+                "invalid_download_settings",
+                "Save a valid Library Root and finalize directory before downloading.",
+            )
+        })?;
+        let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
+            AppError::new(
+                "invalid_download_settings",
+                "Save a valid Library Root and finalize directory before downloading.",
+            )
+        })?;
+        let library_path = validate_existing_writable_directory(library_root, "Library Root")
+            .map_err(download_settings_error)?;
+        let finalize_path =
+            validate_existing_writable_directory(finalize_directory, "finalize directory")
+                .map_err(download_settings_error)?;
+        if finalize_path.starts_with(&library_path) {
+            return Err(AppError::new(
+                "invalid_finalize_directory",
+                "The finalize directory must be outside the Library Root.",
+            ));
+        }
+        let library_volume = self.volume_resolver.volume_key(&library_path)?;
+        let finalize_volume = self.volume_resolver.volume_key(&finalize_path)?;
+        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
+            return Err(AppError::new(
+                "different_volumes",
+                "The Library Root and finalize directory must be on the same volume.",
+            ));
+        }
+        self.downloads
+            .start(work, &self.temp_directory, &library_path, &finalize_path)
+    }
+
+    pub(crate) fn download_task(&self, task_id: &str) -> Option<DownloadTaskView> {
+        self.downloads.task(task_id)
+    }
+
+    pub(crate) fn cancel_download(&self, task_id: &str) -> Result<DownloadTaskView, AppError> {
+        self.downloads.cancel(task_id)
     }
 
     pub(crate) fn save_settings(
@@ -403,4 +468,43 @@ fn validate_configured_directory(path: &str, label: &str) -> Result<PathBuf, App
             format!("Cannot resolve {label} at {path}: {error}"),
         )
     })
+}
+
+fn validate_existing_writable_directory(path: &str, label: &str) -> Result<PathBuf, AppError> {
+    if path.trim().is_empty() {
+        return Err(AppError::new(
+            "invalid_settings",
+            format!("{label} cannot be empty."),
+        ));
+    }
+    let metadata = fs::metadata(path).map_err(|error| {
+        AppError::new(
+            "invalid_settings",
+            format!("Cannot access {label} at {path}: {error}"),
+        )
+    })?;
+    if !metadata.is_dir() {
+        return Err(AppError::new(
+            "invalid_settings",
+            format!("{label} at {path} is not a directory."),
+        ));
+    }
+    ensure_writable_directory(Path::new(path))?;
+    fs::canonicalize(path).map_err(|error| {
+        AppError::new(
+            "invalid_settings",
+            format!("Cannot resolve {label} at {path}: {error}"),
+        )
+    })
+}
+
+fn download_settings_error(error: AppError) -> AppError {
+    if error.code == "storage_unavailable" || error.code == "invalid_settings" {
+        AppError::new(
+            "invalid_download_settings",
+            format!("Download directory validation failed: {}", error.message),
+        )
+    } else {
+        error
+    }
 }

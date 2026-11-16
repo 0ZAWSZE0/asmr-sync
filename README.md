@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements tickets 01, 02, and 03:
+This branch implements tickets 01 through 04:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -19,10 +19,17 @@ This branch implements tickets 01, 02, and 03:
 - manual Work lookup by RJ/VJ/BJ Work ID, ASMR.one Work URL, or title search
 - Work metadata, subtitle state, file count, total size, and complete Remote File
   Tree preview in Simplified Chinese
+- first manual whole-Work download from the discovered Remote File Tree
+- application-local staging with content-length and expected-size verification
+- same-volume finalize staging and atomic Work Root rename into the Library Root
+- typed download task states plus streamed overall/file progress, current file,
+  byte counts, cancellation, and recoverable failures in the discovery UI
 
 Passwords are only sent in the login request and are never written to SQLite,
-settings, logs, or the Credential Manager. Download selection, queueing, and
-downloading remain outside this branch.
+settings, logs, or the Credential Manager. Manual file selection, Overlay
+Download, pause/resume, automatic sources, scheduling, and exclusion rules remain
+outside this branch. New downloads never write manifests or downloader state
+inside a Work Root.
 
 ## Runtime layout
 
@@ -109,6 +116,18 @@ Saving settings rejects:
 Validation write probes are removed immediately, so saving settings leaves the
 Library Root free of application files.
 
+Every first-download starts by revalidating saved directories, the same-volume
+requirement, and the absence of the exact Work ID directory. Remote file paths
+are normalized and rejected when they are absolute, traverse outside the Work
+Root, use Windows-forbidden or reserved names, duplicate another path
+case-insensitively, or conflict as both a file and a directory.
+
+Downloads write temporary per-file names under the application `temp/`
+directory. A completed Work is copied into a unique staging directory on the
+Library Root volume, then atomically renamed to `LibraryRoot/<WorkID>`. Any
+failure or cancellation leaves the recoverable application staging directory in
+place and does not expose the final Work Root.
+
 ## Tests
 
 - Rust behavior tests exercise `ApplicationApi` initialization, settings
@@ -120,6 +139,10 @@ Library Root free of application files.
   invalid credentials, startup session restoration, login expiry, and logout.
 - Catalog contract tests cover real ASMR.one response shapes, RJ/VJ/BJ lookup,
   title search, recursive Remote File Tree flattening, and failure states.
-- Flutter widget tests exercise settings, account states, discovery input and
-  results, empty and error states, and Remote File Tree presentation through
-  `AppController`.
+- Download API tests use a local HTTP server and temporary program, staging,
+  finalize, and library directories. They cover complete commit, no partial Work
+  Root, expected-size failures, unsafe and case-colliding paths, existing Work
+  Roots, invalid settings, cancellation, and only-file Work Root contents.
+- Flutter controller and widget tests exercise the whole-Work action, streamed
+  task progress, current file and byte counts, cancellation, actionable
+  failures, and recoverable staging paths through `AppController`.

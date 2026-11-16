@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -702612026;
+  int get rustContentHash => 311443917;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,6 +79,16 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
+    required ApplicationApi that,
+    required String taskId,
+  });
+
+  Future<DownloadTaskView?> crateApiApplicationApiDownloadTask({
+    required ApplicationApi that,
+    required String taskId,
+  });
+
   Future<ApplicationApi> crateApiApplicationApiInitialize({
     required String programDirectory,
   });
@@ -113,6 +123,14 @@ abstract class RustLibApi extends BaseApi {
     required ApplicationApi that,
   });
 
+  Future<DownloadTaskView> crateApiApplicationApiStartManualDownload({
+    required ApplicationApi that,
+    required WorkDetail work,
+  });
+
+  Future<Stream<DownloadTaskView>>
+  crateApiApplicationApiSubscribeDownloadTasks({required ApplicationApi that});
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_ApplicationApi;
 
@@ -132,6 +150,82 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<DownloadTaskView> crateApiApplicationApiCancelDownload({
+    required ApplicationApi that,
+    required String taskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(taskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_task_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiCancelDownloadConstMeta,
+        argValues: [that, taskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiCancelDownloadConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_cancel_download",
+        argNames: ["that", "taskId"],
+      );
+
+  @override
+  Future<DownloadTaskView?> crateApiApplicationApiDownloadTask({
+    required ApplicationApi that,
+    required String taskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_String(taskId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_download_task_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiDownloadTaskConstMeta,
+        argValues: [that, taskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiDownloadTaskConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_download_task",
+        argNames: ["that", "taskId"],
+      );
+
+  @override
   Future<ApplicationApi> crateApiApplicationApiInitialize({
     required String programDirectory,
   }) {
@@ -143,7 +237,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 3,
             port: port_,
           );
         },
@@ -184,7 +278,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 4,
             port: port_,
           );
         },
@@ -220,7 +314,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 5,
             port: port_,
           );
         },
@@ -258,7 +352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 6,
             port: port_,
           );
         },
@@ -298,7 +392,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 7,
             port: port_,
           );
         },
@@ -336,7 +430,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -372,7 +466,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -393,6 +487,84 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: ["that"],
       );
 
+  @override
+  Future<DownloadTaskView> crateApiApplicationApiStartManualDownload({
+    required ApplicationApi that,
+    required WorkDetail work,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_work_detail(work, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_task_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiStartManualDownloadConstMeta,
+        argValues: [that, work],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiStartManualDownloadConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_start_manual_download",
+        argNames: ["that", "work"],
+      );
+
+  @override
+  Future<Stream<DownloadTaskView>>
+  crateApiApplicationApiSubscribeDownloadTasks({
+    required ApplicationApi that,
+  }) async {
+    final sink = RustStreamSink<DownloadTaskView>();
+    await handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_StreamSink_download_task_view_Sse(sink, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiSubscribeDownloadTasksConstMeta,
+        argValues: [that, sink],
+        apiImpl: this,
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiSubscribeDownloadTasksConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_subscribe_download_tasks",
+        argNames: ["that", "sink"],
+      );
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_ApplicationApi => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi;
@@ -400,6 +572,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustArcDecrementStrongCountFnType
   get rust_arc_decrement_strong_count_ApplicationApi => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi;
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
 
   @protected
   ApplicationApi
@@ -426,6 +604,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ApplicationApiImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  RustStreamSink<DownloadTaskView> dco_decode_StreamSink_download_task_view_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
   }
 
   @protected
@@ -486,6 +672,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DownloadTaskView dco_decode_box_autoadd_download_task_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_download_task_view(raw);
+  }
+
+  @protected
+  WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_work_detail(raw);
+  }
+
+  @protected
+  DownloadTaskState dco_decode_download_task_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return DownloadTaskState.values[raw as int];
+  }
+
+  @protected
+  DownloadTaskView dco_decode_download_task_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    return DownloadTaskView(
+      taskId: dco_decode_String(arr[0]),
+      workId: dco_decode_String(arr[1]),
+      state: dco_decode_download_task_state(arr[2]),
+      currentFilePath: dco_decode_opt_String(arr[3]),
+      completedFiles: dco_decode_i_32(arr[4]),
+      totalFiles: dco_decode_i_32(arr[5]),
+      transferredBytes: dco_decode_i_64(arr[6]),
+      totalBytes: dco_decode_i_64(arr[7]),
+      currentFileBytes: dco_decode_i_64(arr[8]),
+      currentFileSizeBytes: dco_decode_i_64(arr[9]),
+      stagingPath: dco_decode_opt_String(arr[10]),
+      errorCode: dco_decode_opt_String(arr[11]),
+      errorMessage: dco_decode_opt_String(arr[12]),
+    );
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -522,17 +749,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DownloadTaskView? dco_decode_opt_box_autoadd_download_task_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_download_task_view(raw);
+  }
+
+  @protected
   RemoteFileEntry dco_decode_remote_file_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return RemoteFileEntry(
       path: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       depth: dco_decode_i_32(arr[2]),
       isDirectory: dco_decode_bool(arr[3]),
       sizeBytes: dco_decode_i_64(arr[4]),
+      downloadUrl: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -600,6 +834,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
   ApplicationApi
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
     SseDeserializer deserializer,
@@ -633,6 +874,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
+  }
+
+  @protected
+  RustStreamSink<DownloadTaskView> sse_decode_StreamSink_download_task_view_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
   }
 
   @protected
@@ -686,6 +935,62 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  DownloadTaskView sse_decode_box_autoadd_download_task_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_download_task_view(deserializer));
+  }
+
+  @protected
+  WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_work_detail(deserializer));
+  }
+
+  @protected
+  DownloadTaskState sse_decode_download_task_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return DownloadTaskState.values[inner];
+  }
+
+  @protected
+  DownloadTaskView sse_decode_download_task_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_taskId = sse_decode_String(deserializer);
+    var var_workId = sse_decode_String(deserializer);
+    var var_state = sse_decode_download_task_state(deserializer);
+    var var_currentFilePath = sse_decode_opt_String(deserializer);
+    var var_completedFiles = sse_decode_i_32(deserializer);
+    var var_totalFiles = sse_decode_i_32(deserializer);
+    var var_transferredBytes = sse_decode_i_64(deserializer);
+    var var_totalBytes = sse_decode_i_64(deserializer);
+    var var_currentFileBytes = sse_decode_i_64(deserializer);
+    var var_currentFileSizeBytes = sse_decode_i_64(deserializer);
+    var var_stagingPath = sse_decode_opt_String(deserializer);
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_errorMessage = sse_decode_opt_String(deserializer);
+    return DownloadTaskView(
+      taskId: var_taskId,
+      workId: var_workId,
+      state: var_state,
+      currentFilePath: var_currentFilePath,
+      completedFiles: var_completedFiles,
+      totalFiles: var_totalFiles,
+      transferredBytes: var_transferredBytes,
+      totalBytes: var_totalBytes,
+      currentFileBytes: var_currentFileBytes,
+      currentFileSizeBytes: var_currentFileSizeBytes,
+      stagingPath: var_stagingPath,
+      errorCode: var_errorCode,
+      errorMessage: var_errorMessage,
+    );
   }
 
   @protected
@@ -745,6 +1050,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  DownloadTaskView? sse_decode_opt_box_autoadd_download_task_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_download_task_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_path = sse_decode_String(deserializer);
@@ -752,12 +1070,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_depth = sse_decode_i_32(deserializer);
     var var_isDirectory = sse_decode_bool(deserializer);
     var var_sizeBytes = sse_decode_i_64(deserializer);
+    var var_downloadUrl = sse_decode_opt_String(deserializer);
     return RemoteFileEntry(
       path: var_path,
       name: var_name,
       depth: var_depth,
       isDirectory: var_isDirectory,
       sizeBytes: var_sizeBytes,
+      downloadUrl: var_downloadUrl,
     );
   }
 
@@ -830,6 +1150,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
   void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
     ApplicationApi self,
@@ -864,6 +1193,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as ApplicationApiImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_download_task_view_Sse(
+    RustStreamSink<DownloadTaskView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_task_view,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
       serializer,
     );
   }
@@ -908,6 +1254,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_download_task_view(
+    DownloadTaskView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_download_task_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_work_detail(
+    WorkDetail self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_work_detail(self, serializer);
+  }
+
+  @protected
+  void sse_encode_download_task_state(
+    DownloadTaskState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_download_task_view(
+    DownloadTaskView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.taskId, serializer);
+    sse_encode_String(self.workId, serializer);
+    sse_encode_download_task_state(self.state, serializer);
+    sse_encode_opt_String(self.currentFilePath, serializer);
+    sse_encode_i_32(self.completedFiles, serializer);
+    sse_encode_i_32(self.totalFiles, serializer);
+    sse_encode_i_64(self.transferredBytes, serializer);
+    sse_encode_i_64(self.totalBytes, serializer);
+    sse_encode_i_64(self.currentFileBytes, serializer);
+    sse_encode_i_64(self.currentFileSizeBytes, serializer);
+    sse_encode_opt_String(self.stagingPath, serializer);
+    sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_opt_String(self.errorMessage, serializer);
   }
 
   @protected
@@ -967,6 +1361,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_download_task_view(
+    DownloadTaskView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_download_task_view(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_remote_file_entry(
     RemoteFileEntry self,
     SseSerializer serializer,
@@ -977,6 +1384,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.depth, serializer);
     sse_encode_bool(self.isDirectory, serializer);
     sse_encode_i_64(self.sizeBytes, serializer);
+    sse_encode_opt_String(self.downloadUrl, serializer);
   }
 
   @protected
@@ -1046,6 +1454,16 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
         RustLib.instance.api.rust_arc_decrement_strong_count_ApplicationApiPtr,
   );
 
+  Future<DownloadTaskView> cancelDownload({required String taskId}) => RustLib
+      .instance
+      .api
+      .crateApiApplicationApiCancelDownload(that: this, taskId: taskId);
+
+  Future<DownloadTaskView?> downloadTask({required String taskId}) => RustLib
+      .instance
+      .api
+      .crateApiApplicationApiDownloadTask(that: this, taskId: taskId);
+
   Future<AccountView> login({required String name, required String password}) =>
       RustLib.instance.api.crateApiApplicationApiLogin(
         that: this,
@@ -1077,4 +1495,15 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
 
   Future<AppSnapshot> snapshot() =>
       RustLib.instance.api.crateApiApplicationApiSnapshot(that: this);
+
+  Future<DownloadTaskView> startManualDownload({required WorkDetail work}) =>
+      RustLib.instance.api.crateApiApplicationApiStartManualDownload(
+        that: this,
+        work: work,
+      );
+
+  Future<Stream<DownloadTaskView>> subscribeDownloadTasks() => RustLib
+      .instance
+      .api
+      .crateApiApplicationApiSubscribeDownloadTasks(that: this);
 }
