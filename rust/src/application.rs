@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::account_session::AccountSession;
@@ -27,12 +27,16 @@ use crate::automatic_source::{
 };
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
-use crate::download::{DownloadLifecycleObserver, DownloadManager};
+use crate::download::{DownloadLifecycleObserver, DownloadManager, TransferBudgetStatus};
 use crate::exclusion::{
     NormalizedExclusionRule, append_supplemental_rules, matching_rules, normalize_exclusion_rule,
     normalized_rule_from_view,
 };
 use crate::frb_generated::StreamSink;
+use crate::schedule::{
+    AutomaticScheduleRuntime, Clock, SystemClock, next_run_epoch_seconds, schedule_status,
+    shanghai_day_key, validate_schedule_config,
+};
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
 
@@ -86,6 +90,8 @@ impl VolumeResolver for PlatformVolumeResolver {
 
 struct AutomaticCandidateLifecycleObserver {
     database_path: PathBuf,
+    automatic_schedule: Arc<Mutex<crate::api::AutomaticScheduleConfigView>>,
+    clock: Arc<dyn Clock>,
 }
 
 impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
@@ -98,6 +104,37 @@ impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
             Some(task.task_id.clone()),
         )
         .map(|_| ())
+    }
+
+    fn transferred(
+        &self,
+        queue_id: i64,
+        task_id: &str,
+        network_transferred_bytes: u64,
+    ) -> Result<TransferBudgetStatus, AppError> {
+        let day = shanghai_day_key(self.clock.now_epoch_seconds());
+        let mut connection = open_database(&self.database_path)?;
+        record_automatic_network_usage(
+            &mut connection,
+            &day,
+            queue_id,
+            task_id,
+            network_transferred_bytes,
+        )?;
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let usage = load_budget_usage(&connection, &day)?;
+        if usage.downloaded_bytes > config.max_download_bytes_per_day {
+            Ok(TransferBudgetStatus::Exhausted(format!(
+                "自动同步已达到 {day} 的 {} 字节下载预算，任务已暂停并保留暂存文件。",
+                config.max_download_bytes_per_day
+            )))
+        } else {
+            Ok(TransferBudgetStatus::Continue)
+        }
     }
 
     fn observe(&self, queue_id: i64, task: &DownloadTaskView) {
@@ -142,6 +179,9 @@ pub(crate) struct ApplicationCore {
     playlist_sources: Mutex<Vec<PlaylistSourceConfigView>>,
     saved_search_rules: Mutex<Vec<SavedSearchRuleView>>,
     download_settings: Arc<Mutex<DownloadSettingsView>>,
+    automatic_schedule: Arc<Mutex<crate::api::AutomaticScheduleConfigView>>,
+    schedule_runtime: AutomaticScheduleRuntime,
+    clock: Arc<dyn Clock>,
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
@@ -196,6 +236,26 @@ impl ApplicationCore {
         catalog: Arc<dyn CatalogService>,
         automatic_source_service: Arc<dyn AutomaticSourceService>,
     ) -> Result<Self, AppError> {
+        Self::initialize_with_services_and_clock(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+            automatic_source_service,
+            Arc::new(SystemClock),
+        )
+    }
+
+    pub(crate) fn initialize_with_services_and_clock(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn CatalogService>,
+        automatic_source_service: Arc<dyn AutomaticSourceService>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
             return Err(AppError::new(
@@ -220,6 +280,10 @@ impl ApplicationCore {
         let connection = open_database(&database_path)?;
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
+        let automatic_schedule = load_automatic_schedule(&connection)?;
+        let schedule_runtime =
+            AutomaticScheduleRuntime::new(&automatic_schedule, clock.now_epoch_seconds());
+        let automatic_schedule = Arc::new(Mutex::new(automatic_schedule));
         let automatic_sources = load_automatic_sources(&connection)?;
         let playlist_sources = load_playlist_sources(&connection)?;
         let saved_search_rules = load_saved_search_rules(&connection)?;
@@ -227,6 +291,8 @@ impl ApplicationCore {
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
         let lifecycle_observer = Arc::new(AutomaticCandidateLifecycleObserver {
             database_path: database_path.clone(),
+            automatic_schedule: automatic_schedule.clone(),
+            clock: clock.clone(),
         });
 
         Ok(Self {
@@ -238,6 +304,9 @@ impl ApplicationCore {
             playlist_sources: Mutex::new(playlist_sources),
             saved_search_rules: Mutex::new(saved_search_rules),
             download_settings: download_settings.clone(),
+            automatic_schedule,
+            schedule_runtime,
+            clock,
             account,
             volume_resolver,
             catalog,
@@ -249,6 +318,28 @@ impl ApplicationCore {
                 Some(lifecycle_observer),
             )?,
         })
+    }
+
+    pub(crate) fn start_background_scheduler(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("asmr-schedule".to_owned())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(_) => return,
+                };
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let Some(core) = weak.upgrade() else {
+                        break;
+                    };
+                    let _ = runtime.block_on(core.run_scheduled_sync_if_due());
+                }
+            });
     }
 
     pub(crate) fn snapshot(&self) -> AppSnapshot {
@@ -277,6 +368,377 @@ impl ApplicationCore {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+        }
+    }
+
+    pub(crate) fn automatic_schedule_status(
+        &self,
+    ) -> Result<crate::api::AutomaticScheduleStatusView, AppError> {
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let next_run = *self
+            .schedule_runtime
+            .next_scheduled_run_epoch_seconds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let day = shanghai_day_key(self.clock.now_epoch_seconds());
+        let connection = open_database(&self.database_path)?;
+        let usage = load_budget_usage(&connection, &day)?;
+        let last_run = load_last_run_summary(&connection)?;
+        Ok(schedule_status(config, next_run, last_run, usage))
+    }
+
+    pub(crate) fn save_automatic_schedule(
+        &self,
+        config: crate::api::AutomaticScheduleConfigView,
+    ) -> Result<crate::api::AutomaticScheduleStatusView, AppError> {
+        let Some(_lease) = self.schedule_runtime.try_begin_sync() else {
+            return Err(AppError::new(
+                "automatic_sync_in_progress",
+                "The automatic schedule cannot be edited while synchronization is running.",
+            ));
+        };
+        validate_schedule_config(&config)?;
+        let connection = open_database(&self.database_path)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin saving automatic schedule settings: {error}"),
+            )
+        })?;
+        for (key, value) in automatic_schedule_setting_values(&config) {
+            transaction
+                .execute(
+                    "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [key, value.as_str()],
+                )
+                .map_err(|error| {
+                    AppError::new(
+                        "database_unavailable",
+                        format!("Cannot save automatic schedule settings: {error}"),
+                    )
+                })?;
+        }
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot commit automatic schedule settings: {error}"),
+            )
+        })?;
+        *self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = config.clone();
+        *self
+            .schedule_runtime
+            .next_scheduled_run_epoch_seconds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            next_run_epoch_seconds(&config, self.clock.now_epoch_seconds());
+        self.automatic_schedule_status()
+    }
+
+    pub(crate) async fn sync_now(
+        &self,
+    ) -> Result<crate::api::AutomaticScheduleStatusView, AppError> {
+        self.run_automatic_sync(crate::api::AutomaticSyncTrigger::SyncNow, false)
+            .await
+    }
+
+    pub(crate) async fn run_scheduled_sync_if_due(&self) -> Result<bool, AppError> {
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if !config.enabled {
+            *self
+                .schedule_runtime
+                .next_scheduled_run_epoch_seconds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            return Ok(false);
+        }
+        let now = self.clock.now_epoch_seconds();
+        let next_run = *self
+            .schedule_runtime
+            .next_scheduled_run_epoch_seconds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if next_run.is_none_or(|next_run| now < next_run) {
+            return Ok(false);
+        }
+        self.run_automatic_sync(crate::api::AutomaticSyncTrigger::Scheduled, true)
+            .await?;
+        Ok(true)
+    }
+
+    async fn run_automatic_sync(
+        &self,
+        trigger: crate::api::AutomaticSyncTrigger,
+        update_next_scheduled_run: bool,
+    ) -> Result<crate::api::AutomaticScheduleStatusView, AppError> {
+        let Some(_lease) = self.schedule_runtime.try_begin_sync() else {
+            return Err(AppError::new(
+                "automatic_sync_in_progress",
+                "An automatic synchronization is already running.",
+            ));
+        };
+        let started_at = self.clock.now_epoch_seconds();
+        let mut summary = crate::api::AutomaticSyncRunSummaryView {
+            trigger,
+            status: crate::api::AutomaticSyncRunStatus::Completed,
+            started_at_epoch_seconds: started_at,
+            finished_at_epoch_seconds: started_at,
+            resumed_tasks: 0,
+            started_new_works: 0,
+            skipped_candidates: 0,
+            message: String::new(),
+        };
+        let outcome = self.execute_automatic_sync_body(&mut summary).await;
+        summary.finished_at_epoch_seconds = self.clock.now_epoch_seconds();
+        if let Err(error) = &outcome {
+            summary.status = crate::api::AutomaticSyncRunStatus::Failed;
+            summary.message = format!("自动同步失败：{}", error.message);
+        }
+        let connection = open_database(&self.database_path)?;
+        save_last_run_summary(&connection, &summary)?;
+        if update_next_scheduled_run {
+            let config = self
+                .automatic_schedule
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            *self
+                .schedule_runtime
+                .next_scheduled_run_epoch_seconds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                next_run_epoch_seconds(&config, self.clock.now_epoch_seconds());
+        }
+        outcome?;
+        self.automatic_schedule_status()
+    }
+
+    async fn execute_automatic_sync_body(
+        &self,
+        summary: &mut crate::api::AutomaticSyncRunSummaryView,
+    ) -> Result<(), AppError> {
+        let paused = self.downloads.automatic_paused_tasks();
+        for (_queue_id, task) in paused {
+            let estimated_remaining = task
+                .total_bytes
+                .saturating_sub(task.transferred_bytes)
+                .max(0);
+            if let Some(reason) = self.automatic_byte_budget_stop(estimated_remaining)? {
+                self.downloads
+                    .mark_automatic_task_budget_paused(&task.task_id, &reason)?;
+                summary.status = crate::api::AutomaticSyncRunStatus::BudgetExhausted;
+                summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
+                summary.message = reason;
+                return Ok(());
+            }
+            let resumed = self.downloads.resume(&task.task_id)?;
+            summary.resumed_tasks = summary.resumed_tasks.saturating_add(1);
+            let finished = self.wait_for_download_terminal(&resumed.task_id).await?;
+            if finished.state == crate::api::DownloadTaskState::Paused {
+                let budget_pause =
+                    finished.error_code.as_deref() == Some("automatic_download_budget_exhausted");
+                summary.status = if budget_pause {
+                    crate::api::AutomaticSyncRunStatus::BudgetExhausted
+                } else {
+                    crate::api::AutomaticSyncRunStatus::Paused
+                };
+                summary.message = finished
+                    .error_message
+                    .clone()
+                    .unwrap_or_else(|| "自动任务已暂停，本次同步停止。".to_owned());
+                return Ok(());
+            }
+        }
+
+        let old_pending = {
+            let connection = open_database(&self.database_path)?;
+            load_pending_candidates(&connection)?
+        };
+        for candidate in old_pending {
+            match self.start_automatic_candidate(candidate.queue_id).await {
+                Ok(execution) => {
+                    if !self.finish_automatic_execution(summary, execution).await? {
+                        return Ok(());
+                    }
+                }
+                Err(error) if automatic_budget_error(&error) => {
+                    summary.status = crate::api::AutomaticSyncRunStatus::BudgetExhausted;
+                    summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
+                    summary.message = error.message;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
+        let existing_queue_ids = {
+            let connection = open_database(&self.database_path)?;
+            load_all_candidates(&connection)?
+                .into_iter()
+                .map(|candidate| candidate.queue_id)
+                .collect::<HashSet<_>>()
+        };
+        let refreshed = self.refresh_automatic_candidates().await?;
+        summary.skipped_candidates = summary
+            .skipped_candidates
+            .saturating_add(i32::try_from(refreshed.skipped.len()).unwrap_or(i32::MAX));
+        let new_pending = {
+            let connection = open_database(&self.database_path)?;
+            load_pending_candidates(&connection)?
+                .into_iter()
+                .filter(|candidate| !existing_queue_ids.contains(&candidate.queue_id))
+                .collect::<Vec<_>>()
+        };
+        for candidate in new_pending {
+            match self.start_automatic_candidate(candidate.queue_id).await {
+                Ok(execution) => {
+                    if !self.finish_automatic_execution(summary, execution).await? {
+                        return Ok(());
+                    }
+                }
+                Err(error) if automatic_budget_error(&error) => {
+                    summary.status = crate::api::AutomaticSyncRunStatus::BudgetExhausted;
+                    summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
+                    summary.message = error.message;
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+
+        if summary.status == crate::api::AutomaticSyncRunStatus::Completed {
+            summary.message = format!(
+                "自动同步完成：恢复 {} 个任务，启动 {} 个新自动作品。",
+                summary.resumed_tasks, summary.started_new_works
+            );
+        }
+        Ok(())
+    }
+
+    async fn finish_automatic_execution(
+        &self,
+        summary: &mut crate::api::AutomaticSyncRunSummaryView,
+        execution: crate::api::AutomaticCandidateExecutionView,
+    ) -> Result<bool, AppError> {
+        let Some(task) = execution.task else {
+            summary.skipped_candidates = summary.skipped_candidates.saturating_add(1);
+            return Ok(true);
+        };
+        summary.started_new_works = summary.started_new_works.saturating_add(1);
+        let finished = self.wait_for_download_terminal(&task.task_id).await?;
+        if finished.state == crate::api::DownloadTaskState::Paused {
+            let budget_pause =
+                finished.error_code.as_deref() == Some("automatic_download_budget_exhausted");
+            summary.status = if budget_pause {
+                crate::api::AutomaticSyncRunStatus::BudgetExhausted
+            } else {
+                crate::api::AutomaticSyncRunStatus::Paused
+            };
+            summary.message = finished
+                .error_message
+                .clone()
+                .unwrap_or_else(|| "自动任务已暂停，本次同步停止。".to_owned());
+            return Ok(false);
+        }
+        if matches!(
+            finished.state,
+            crate::api::DownloadTaskState::Failed | crate::api::DownloadTaskState::Cancelled
+        ) {
+            summary.status = crate::api::AutomaticSyncRunStatus::Failed;
+            summary.message = finished
+                .error_message
+                .clone()
+                .unwrap_or_else(|| "自动下载任务失败。".to_owned());
+            return Err(AppError::new(
+                "automatic_download_failed",
+                summary.message.clone(),
+            ));
+        }
+        Ok(true)
+    }
+
+    async fn wait_for_download_terminal(
+        &self,
+        task_id: &str,
+    ) -> Result<DownloadTaskView, AppError> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6 * 60 * 60);
+        loop {
+            let task = self.download_task(task_id).ok_or_else(|| {
+                AppError::new("download_task_not_found", "Download task not found.")
+            })?;
+            if matches!(
+                task.state,
+                crate::api::DownloadTaskState::Completed | crate::api::DownloadTaskState::Failed
+            ) {
+                let candidates = {
+                    let connection = open_database(&self.database_path)?;
+                    load_all_candidates(&connection)?
+                };
+                let candidate_state = candidates
+                    .into_iter()
+                    .find(|candidate| candidate.task_id.as_deref() == Some(task_id))
+                    .map(|candidate| candidate.status);
+                let state_visible = match task.state {
+                    crate::api::DownloadTaskState::Completed => {
+                        candidate_state
+                            == Some(crate::api::AutomaticCandidateQueueStatus::Completed)
+                    }
+                    crate::api::DownloadTaskState::Failed => {
+                        candidate_state == Some(crate::api::AutomaticCandidateQueueStatus::Failed)
+                    }
+                    _ => true,
+                };
+                if state_visible {
+                    return Ok(task);
+                }
+            } else if matches!(
+                task.state,
+                crate::api::DownloadTaskState::Paused | crate::api::DownloadTaskState::Cancelled
+            ) {
+                return Ok(task);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(AppError::new(
+                    "automatic_sync_timeout",
+                    "The automatic download did not reach a terminal state.",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn automatic_byte_budget_stop(
+        &self,
+        estimated_remaining_bytes: i64,
+    ) -> Result<Option<String>, AppError> {
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let day = shanghai_day_key(self.clock.now_epoch_seconds());
+        let connection = open_database(&self.database_path)?;
+        let usage = load_budget_usage(&connection, &day)?;
+        let remaining = config
+            .max_download_bytes_per_day
+            .saturating_sub(usage.downloaded_bytes);
+        if estimated_remaining_bytes > remaining {
+            Ok(Some(format!(
+                "自动同步达到 {day} 的字节预算限制：剩余 {remaining} 字节，但下一任务至少还需 {estimated_remaining_bytes} 字节；任务保持暂停或待处理。"
+            )))
+        } else {
+            Ok(None)
         }
     }
 
@@ -757,6 +1219,19 @@ impl ApplicationCore {
         let selected_work = crate::download::work_detail_for_selection(
             &work,
             &candidate.item.planned_selection.selected_paths,
+        )?;
+        let config = self
+            .automatic_schedule
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mut connection = open_database(&self.database_path)?;
+        consume_automatic_start_budget(
+            &mut connection,
+            queue_id,
+            &shanghai_day_key(self.clock.now_epoch_seconds()),
+            &config,
+            candidate.item.planned_selection.selected_size_bytes,
         )?;
         match self.downloads.start(
             selected_work,
@@ -1837,6 +2312,20 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  work_id TEXT NOT NULL UNIQUE,
                  payload_json TEXT NOT NULL,
                  created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS automatic_daily_usage (
+                 day TEXT PRIMARY KEY NOT NULL,
+                 new_works_started INTEGER NOT NULL DEFAULT 0,
+                 downloaded_bytes INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS automatic_new_work_slots (
+                 queue_id INTEGER PRIMARY KEY NOT NULL,
+                 day TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS automatic_task_network_usage (
+                 task_id TEXT PRIMARY KEY NOT NULL,
+                 queue_id INTEGER NOT NULL,
+                 transferred_bytes INTEGER NOT NULL DEFAULT 0
              );",
         )
         .map_err(|error| {
@@ -2671,6 +3160,351 @@ fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
         finalize_directory,
         download,
     })
+}
+
+fn consume_automatic_start_budget(
+    connection: &mut Connection,
+    queue_id: i64,
+    day: &str,
+    config: &crate::api::AutomaticScheduleConfigView,
+    estimated_bytes: i64,
+) -> Result<(), AppError> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin automatic budget accounting: {error}"),
+            )
+        })?;
+    let usage = load_budget_usage(&transaction, day)?;
+    if estimated_bytes
+        > config
+            .max_download_bytes_per_day
+            .saturating_sub(usage.downloaded_bytes)
+    {
+        return Err(AppError::new(
+            "automatic_download_budget_exhausted",
+            format!(
+                "候选预计需要 {estimated_bytes} 字节，但 {day} 仅剩余 {} 字节自动下载预算；候选保持待处理。",
+                config
+                    .max_download_bytes_per_day
+                    .saturating_sub(usage.downloaded_bytes)
+            ),
+        ));
+    }
+
+    let already_consumed = transaction
+        .query_row(
+            "SELECT 1 FROM automatic_new_work_slots WHERE queue_id = ?1",
+            [queue_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot inspect automatic new-Work slots: {error}"),
+            )
+        })?
+        .is_some();
+    if already_consumed {
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot finish automatic budget accounting: {error}"),
+            )
+        })?;
+        return Ok(());
+    }
+
+    let started_today: i64 = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM automatic_new_work_slots WHERE day = ?1",
+            [day],
+            |row| row.get(0),
+        )
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot count automatic new-Work slots: {error}"),
+            )
+        })?;
+    if started_today >= i64::from(config.max_new_works_per_day) {
+        return Err(AppError::new(
+            "automatic_new_work_budget_exhausted",
+            format!(
+                "The automatic new-Work limit of {} has been reached for {day}.",
+                config.max_new_works_per_day
+            ),
+        ));
+    }
+    transaction
+        .execute(
+            "INSERT INTO automatic_new_work_slots (queue_id, day) VALUES (?1, ?2)",
+            rusqlite::params![queue_id, day],
+        )
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot consume an automatic new-Work slot: {error}"),
+            )
+        })?;
+    transaction
+        .execute(
+            "INSERT INTO automatic_daily_usage (day, new_works_started, downloaded_bytes)
+             VALUES (?1, 1, 0)
+             ON CONFLICT(day) DO UPDATE SET
+                 new_works_started = new_works_started + 1",
+            [day],
+        )
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot update automatic new-Work usage: {error}"),
+            )
+        })?;
+    transaction.commit().map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot commit automatic budget accounting: {error}"),
+        )
+    })
+}
+
+fn record_automatic_network_usage(
+    connection: &mut Connection,
+    day: &str,
+    queue_id: i64,
+    task_id: &str,
+    network_transferred_bytes: u64,
+) -> Result<(), AppError> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin automatic transfer accounting: {error}"),
+            )
+        })?;
+    let previous = transaction
+        .query_row(
+            "SELECT transferred_bytes FROM automatic_task_network_usage WHERE task_id = ?1",
+            [task_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot load automatic transfer accounting: {error}"),
+            )
+        })?
+        .unwrap_or_default()
+        .max(0);
+    let current = i64::try_from(network_transferred_bytes).unwrap_or(i64::MAX);
+    let delta = current.saturating_sub(previous);
+    if delta > 0 {
+        transaction
+            .execute(
+                "INSERT INTO automatic_task_network_usage
+                    (task_id, queue_id, transferred_bytes)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(task_id) DO UPDATE SET
+                    queue_id = excluded.queue_id,
+                    transferred_bytes = MAX(transferred_bytes, excluded.transferred_bytes)",
+                rusqlite::params![task_id, queue_id, current],
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot update automatic transfer accounting: {error}"),
+                )
+            })?;
+        transaction
+            .execute(
+                "INSERT INTO automatic_daily_usage (day, new_works_started, downloaded_bytes)
+                 VALUES (?1, 0, ?2)
+                 ON CONFLICT(day) DO UPDATE SET
+                    downloaded_bytes = downloaded_bytes + excluded.downloaded_bytes",
+                rusqlite::params![day, delta],
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot update automatic download usage: {error}"),
+                )
+            })?;
+    }
+    transaction.commit().map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot commit automatic transfer accounting: {error}"),
+        )
+    })
+}
+
+fn load_budget_usage(
+    connection: &Connection,
+    day: &str,
+) -> Result<crate::api::AutomaticBudgetUsageView, AppError> {
+    connection
+        .query_row(
+            "SELECT new_works_started, downloaded_bytes
+             FROM automatic_daily_usage
+             WHERE day = ?1",
+            [day],
+            |row| {
+                Ok(crate::api::AutomaticBudgetUsageView {
+                    day: day.to_owned(),
+                    new_works_started: row.get(0)?,
+                    downloaded_bytes: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map(|usage| {
+            usage.unwrap_or(crate::api::AutomaticBudgetUsageView {
+                day: day.to_owned(),
+                new_works_started: 0,
+                downloaded_bytes: 0,
+            })
+        })
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot load automatic daily budget usage: {error}"),
+            )
+        })
+}
+
+fn automatic_schedule_setting_values(
+    config: &crate::api::AutomaticScheduleConfigView,
+) -> [(&'static str, String); 5] {
+    [
+        (
+            "automatic_schedule_enabled",
+            if config.enabled { "1" } else { "0" }.to_owned(),
+        ),
+        ("automatic_schedule_time_of_day", config.time_of_day.clone()),
+        ("automatic_schedule_timezone", config.timezone.clone()),
+        (
+            "automatic_schedule_max_new_works_per_day",
+            config.max_new_works_per_day.to_string(),
+        ),
+        (
+            "automatic_schedule_max_download_bytes_per_day",
+            config.max_download_bytes_per_day.to_string(),
+        ),
+    ]
+}
+
+fn load_automatic_schedule(
+    connection: &Connection,
+) -> Result<crate::api::AutomaticScheduleConfigView, AppError> {
+    let defaults = crate::api::AutomaticScheduleConfigView::default();
+    let config = crate::api::AutomaticScheduleConfigView {
+        enabled: read_bool_setting(connection, "automatic_schedule_enabled", defaults.enabled)?,
+        time_of_day: read_setting(connection, "automatic_schedule_time_of_day")?
+            .unwrap_or(defaults.time_of_day),
+        timezone: read_setting(connection, "automatic_schedule_timezone")?
+            .unwrap_or(defaults.timezone),
+        max_new_works_per_day: read_i32_setting(
+            connection,
+            "automatic_schedule_max_new_works_per_day",
+            defaults.max_new_works_per_day,
+        )?,
+        max_download_bytes_per_day: read_i64_setting(
+            connection,
+            "automatic_schedule_max_download_bytes_per_day",
+            defaults.max_download_bytes_per_day,
+        )?,
+    };
+    crate::schedule::validate_schedule_config(&config)?;
+    Ok(config)
+}
+
+fn save_last_run_summary(
+    connection: &Connection,
+    summary: &crate::api::AutomaticSyncRunSummaryView,
+) -> Result<(), AppError> {
+    let value = serde_json::to_string(summary).map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot serialize the automatic schedule run summary: {error}"),
+        )
+    })?;
+    connection
+        .execute(
+            "INSERT INTO app_settings (key, value)
+             VALUES ('automatic_schedule_last_run', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [value],
+        )
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot save the automatic schedule run summary: {error}"),
+            )
+        })?;
+    Ok(())
+}
+
+fn automatic_budget_error(error: &AppError) -> bool {
+    matches!(
+        error.code.as_str(),
+        "automatic_new_work_budget_exhausted" | "automatic_download_budget_exhausted"
+    )
+}
+
+fn load_last_run_summary(
+    connection: &Connection,
+) -> Result<Option<crate::api::AutomaticSyncRunSummaryView>, AppError> {
+    let Some(value) = read_setting(connection, "automatic_schedule_last_run")? else {
+        return Ok(None);
+    };
+    serde_json::from_str(&value).map(Some).map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Stored automatic schedule last-run summary is invalid: {error}"),
+        )
+    })
+}
+
+fn read_bool_setting(
+    connection: &Connection,
+    key: &str,
+    default_value: bool,
+) -> Result<bool, AppError> {
+    read_setting(connection, key)?
+        .map(|value| match value.as_str() {
+            "1" | "true" => Ok(true),
+            "0" | "false" => Ok(false),
+            _ => Err(AppError::new(
+                "database_unavailable",
+                format!("Stored setting {key} is invalid."),
+            )),
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(default_value))
+}
+
+fn read_i64_setting(
+    connection: &Connection,
+    key: &str,
+    default_value: i64,
+) -> Result<i64, AppError> {
+    read_setting(connection, key)?
+        .map(|value| {
+            value.parse::<i64>().map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored setting {key} is invalid: {error}"),
+                )
+            })
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(default_value))
 }
 
 fn read_i32_setting(

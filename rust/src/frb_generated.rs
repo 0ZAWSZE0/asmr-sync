@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -101458492;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1026670888;
 
 // Section: executor
 
@@ -143,6 +143,56 @@ fn wire__crate__api__ApplicationApi_automatic_candidate_queue_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
                         crate::api::ApplicationApi::automatic_candidate_queue(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_automatic_schedule_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_automatic_schedule_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::ApplicationApi::automatic_schedule_status(&*api_that_guard)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1326,6 +1376,60 @@ fn wire__crate__api__ApplicationApi_resume_download_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_save_automatic_schedule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_save_automatic_schedule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_config =
+                <crate::api::AutomaticScheduleConfigView>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::AppError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::ApplicationApi::save_automatic_schedule(
+                        &*api_that_guard,
+                        api_config,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__ApplicationApi_save_automatic_source_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1935,6 +2039,62 @@ fn wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_sync_now_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_sync_now",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::AppError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::ApplicationApi::sync_now(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__ApplicationApi_update_exclusion_rule_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2039,6 +2199,39 @@ fn wire__crate__api__ApplicationApi_update_saved_search_rule_impl(
                         api_id,
                         api_input,
                     )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__automatic_schedule_config_view_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "automatic_schedule_config_view_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::AutomaticScheduleConfigView::default())?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2228,6 +2421,20 @@ impl SseDecode for crate::api::AppSnapshot {
     }
 }
 
+impl SseDecode for crate::api::AutomaticBudgetUsageView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_day = <String>::sse_decode(deserializer);
+        let mut var_newWorksStarted = <i32>::sse_decode(deserializer);
+        let mut var_downloadedBytes = <i64>::sse_decode(deserializer);
+        return crate::api::AutomaticBudgetUsageView {
+            day: var_day,
+            new_works_started: var_newWorksStarted,
+            downloaded_bytes: var_downloadedBytes,
+        };
+    }
+}
+
 impl SseDecode for crate::api::AutomaticCandidateExecutionView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2403,6 +2610,41 @@ impl SseDecode for crate::api::AutomaticCandidateView {
     }
 }
 
+impl SseDecode for crate::api::AutomaticScheduleConfigView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_timeOfDay = <String>::sse_decode(deserializer);
+        let mut var_timezone = <String>::sse_decode(deserializer);
+        let mut var_maxNewWorksPerDay = <i32>::sse_decode(deserializer);
+        let mut var_maxDownloadBytesPerDay = <i64>::sse_decode(deserializer);
+        return crate::api::AutomaticScheduleConfigView {
+            enabled: var_enabled,
+            time_of_day: var_timeOfDay,
+            timezone: var_timezone,
+            max_new_works_per_day: var_maxNewWorksPerDay,
+            max_download_bytes_per_day: var_maxDownloadBytesPerDay,
+        };
+    }
+}
+
+impl SseDecode for crate::api::AutomaticScheduleStatusView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_config = <crate::api::AutomaticScheduleConfigView>::sse_decode(deserializer);
+        let mut var_nextRunAtEpochSeconds = <Option<i64>>::sse_decode(deserializer);
+        let mut var_lastRun =
+            <Option<crate::api::AutomaticSyncRunSummaryView>>::sse_decode(deserializer);
+        let mut var_usage = <crate::api::AutomaticBudgetUsageView>::sse_decode(deserializer);
+        return crate::api::AutomaticScheduleStatusView {
+            config: var_config,
+            next_run_at_epoch_seconds: var_nextRunAtEpochSeconds,
+            last_run: var_lastRun,
+            usage: var_usage,
+        };
+    }
+}
+
 impl SseDecode for crate::api::AutomaticSourceConfigView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2531,6 +2773,56 @@ impl SseDecode for crate::api::AutomaticSourceResultView {
             state: var_state,
             message: var_message,
             candidate_count: var_candidateCount,
+        };
+    }
+}
+
+impl SseDecode for crate::api::AutomaticSyncRunStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::AutomaticSyncRunStatus::Completed,
+            1 => crate::api::AutomaticSyncRunStatus::BudgetExhausted,
+            2 => crate::api::AutomaticSyncRunStatus::Paused,
+            3 => crate::api::AutomaticSyncRunStatus::Failed,
+            _ => unreachable!("Invalid variant for AutomaticSyncRunStatus: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::AutomaticSyncRunSummaryView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_trigger = <crate::api::AutomaticSyncTrigger>::sse_decode(deserializer);
+        let mut var_status = <crate::api::AutomaticSyncRunStatus>::sse_decode(deserializer);
+        let mut var_startedAtEpochSeconds = <i64>::sse_decode(deserializer);
+        let mut var_finishedAtEpochSeconds = <i64>::sse_decode(deserializer);
+        let mut var_resumedTasks = <i32>::sse_decode(deserializer);
+        let mut var_startedNewWorks = <i32>::sse_decode(deserializer);
+        let mut var_skippedCandidates = <i32>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::AutomaticSyncRunSummaryView {
+            trigger: var_trigger,
+            status: var_status,
+            started_at_epoch_seconds: var_startedAtEpochSeconds,
+            finished_at_epoch_seconds: var_finishedAtEpochSeconds,
+            resumed_tasks: var_resumedTasks,
+            started_new_works: var_startedNewWorks,
+            skipped_candidates: var_skippedCandidates,
+            message: var_message,
+        };
+    }
+}
+
+impl SseDecode for crate::api::AutomaticSyncTrigger {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::AutomaticSyncTrigger::Scheduled,
+            1 => crate::api::AutomaticSyncTrigger::SyncNow,
+            _ => unreachable!("Invalid variant for AutomaticSyncTrigger: {}", inner),
         };
     }
 }
@@ -3044,6 +3336,19 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<crate::api::AutomaticSyncRunSummaryView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::AutomaticSyncRunSummaryView>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::DownloadTaskView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3259,44 +3564,48 @@ fn pde_ffi_dispatcher_primary_impl(
     match func_id {
                         1 => wire__crate__api__ApplicationApi_add_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
 2 => wire__crate__api__ApplicationApi_automatic_candidate_queue_impl(port, ptr, rust_vec_len, data_len),
-3 => wire__crate__api__ApplicationApi_cancel_download_impl(port, ptr, rust_vec_len, data_len),
-4 => wire__crate__api__ApplicationApi_cleanup_download_staging_impl(port, ptr, rust_vec_len, data_len),
-5 => wire__crate__api__ApplicationApi_create_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
-6 => wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
-7 => wire__crate__api__ApplicationApi_delete_pending_candidate_impl(port, ptr, rust_vec_len, data_len),
-8 => wire__crate__api__ApplicationApi_delete_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
-9 => wire__crate__api__ApplicationApi_download_task_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__ApplicationApi_download_tasks_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__ApplicationApi_exclusion_rules_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__ApplicationApi_initialize_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__ApplicationApi_list_playlists_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__ApplicationApi_refresh_automatic_candidates_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__ApplicationApi_save_playlist_sources_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__ApplicationApi_start_automatic_candidate_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
-36 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__ApplicationApi_update_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
-39 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
-40 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
+3 => wire__crate__api__ApplicationApi_automatic_schedule_status_impl(port, ptr, rust_vec_len, data_len),
+4 => wire__crate__api__ApplicationApi_cancel_download_impl(port, ptr, rust_vec_len, data_len),
+5 => wire__crate__api__ApplicationApi_cleanup_download_staging_impl(port, ptr, rust_vec_len, data_len),
+6 => wire__crate__api__ApplicationApi_create_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+7 => wire__crate__api__ApplicationApi_delete_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
+8 => wire__crate__api__ApplicationApi_delete_pending_candidate_impl(port, ptr, rust_vec_len, data_len),
+9 => wire__crate__api__ApplicationApi_delete_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__crate__api__ApplicationApi_download_task_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__ApplicationApi_download_tasks_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__ApplicationApi_exclusion_rules_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__ApplicationApi_initialize_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__ApplicationApi_list_playlists_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__ApplicationApi_refresh_automatic_candidates_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__ApplicationApi_save_automatic_schedule_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__ApplicationApi_save_playlist_sources_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__ApplicationApi_start_automatic_candidate_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__ApplicationApi_sync_now_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__ApplicationApi_update_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__automatic_schedule_config_view_default_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -3398,6 +3707,28 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppSnapshot {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::AppSnapshot {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::AppSnapshot> for crate::api::AppSnapshot {
     fn into_into_dart(self) -> crate::api::AppSnapshot {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticBudgetUsageView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.day.into_into_dart().into_dart(),
+            self.new_works_started.into_into_dart().into_dart(),
+            self.downloaded_bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticBudgetUsageView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticBudgetUsageView>
+    for crate::api::AutomaticBudgetUsageView
+{
+    fn into_into_dart(self) -> crate::api::AutomaticBudgetUsageView {
         self
     }
 }
@@ -3610,6 +3941,53 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticCandidateView>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticScheduleConfigView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.enabled.into_into_dart().into_dart(),
+            self.time_of_day.into_into_dart().into_dart(),
+            self.timezone.into_into_dart().into_dart(),
+            self.max_new_works_per_day.into_into_dart().into_dart(),
+            self.max_download_bytes_per_day.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticScheduleConfigView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticScheduleConfigView>
+    for crate::api::AutomaticScheduleConfigView
+{
+    fn into_into_dart(self) -> crate::api::AutomaticScheduleConfigView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticScheduleStatusView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.config.into_into_dart().into_dart(),
+            self.next_run_at_epoch_seconds.into_into_dart().into_dart(),
+            self.last_run.into_into_dart().into_dart(),
+            self.usage.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticScheduleStatusView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticScheduleStatusView>
+    for crate::api::AutomaticScheduleStatusView
+{
+    fn into_into_dart(self) -> crate::api::AutomaticScheduleStatusView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceConfigView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3762,6 +4140,77 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSourceResultView>
     for crate::api::AutomaticSourceResultView
 {
     fn into_into_dart(self) -> crate::api::AutomaticSourceResultView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSyncRunStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Completed => 0.into_dart(),
+            Self::BudgetExhausted => 1.into_dart(),
+            Self::Paused => 2.into_dart(),
+            Self::Failed => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticSyncRunStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSyncRunStatus>
+    for crate::api::AutomaticSyncRunStatus
+{
+    fn into_into_dart(self) -> crate::api::AutomaticSyncRunStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSyncRunSummaryView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.trigger.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.started_at_epoch_seconds.into_into_dart().into_dart(),
+            self.finished_at_epoch_seconds.into_into_dart().into_dart(),
+            self.resumed_tasks.into_into_dart().into_dart(),
+            self.started_new_works.into_into_dart().into_dart(),
+            self.skipped_candidates.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticSyncRunSummaryView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSyncRunSummaryView>
+    for crate::api::AutomaticSyncRunSummaryView
+{
+    fn into_into_dart(self) -> crate::api::AutomaticSyncRunSummaryView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSyncTrigger {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Scheduled => 0.into_dart(),
+            Self::SyncNow => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::AutomaticSyncTrigger
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::AutomaticSyncTrigger>
+    for crate::api::AutomaticSyncTrigger
+{
+    fn into_into_dart(self) -> crate::api::AutomaticSyncTrigger {
         self
     }
 }
@@ -4352,6 +4801,15 @@ impl SseEncode for crate::api::AppSnapshot {
     }
 }
 
+impl SseEncode for crate::api::AutomaticBudgetUsageView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.day, serializer);
+        <i32>::sse_encode(self.new_works_started, serializer);
+        <i64>::sse_encode(self.downloaded_bytes, serializer);
+    }
+}
+
 impl SseEncode for crate::api::AutomaticCandidateExecutionView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4480,6 +4938,27 @@ impl SseEncode for crate::api::AutomaticCandidateView {
     }
 }
 
+impl SseEncode for crate::api::AutomaticScheduleConfigView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.enabled, serializer);
+        <String>::sse_encode(self.time_of_day, serializer);
+        <String>::sse_encode(self.timezone, serializer);
+        <i32>::sse_encode(self.max_new_works_per_day, serializer);
+        <i64>::sse_encode(self.max_download_bytes_per_day, serializer);
+    }
+}
+
+impl SseEncode for crate::api::AutomaticScheduleStatusView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::AutomaticScheduleConfigView>::sse_encode(self.config, serializer);
+        <Option<i64>>::sse_encode(self.next_run_at_epoch_seconds, serializer);
+        <Option<crate::api::AutomaticSyncRunSummaryView>>::sse_encode(self.last_run, serializer);
+        <crate::api::AutomaticBudgetUsageView>::sse_encode(self.usage, serializer);
+    }
+}
+
 impl SseEncode for crate::api::AutomaticSourceConfigView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4571,6 +5050,54 @@ impl SseEncode for crate::api::AutomaticSourceResultView {
         <crate::api::AutomaticSourcePreviewState>::sse_encode(self.state, serializer);
         <Option<String>>::sse_encode(self.message, serializer);
         <i32>::sse_encode(self.candidate_count, serializer);
+    }
+}
+
+impl SseEncode for crate::api::AutomaticSyncRunStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::AutomaticSyncRunStatus::Completed => 0,
+                crate::api::AutomaticSyncRunStatus::BudgetExhausted => 1,
+                crate::api::AutomaticSyncRunStatus::Paused => 2,
+                crate::api::AutomaticSyncRunStatus::Failed => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::AutomaticSyncRunSummaryView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::AutomaticSyncTrigger>::sse_encode(self.trigger, serializer);
+        <crate::api::AutomaticSyncRunStatus>::sse_encode(self.status, serializer);
+        <i64>::sse_encode(self.started_at_epoch_seconds, serializer);
+        <i64>::sse_encode(self.finished_at_epoch_seconds, serializer);
+        <i32>::sse_encode(self.resumed_tasks, serializer);
+        <i32>::sse_encode(self.started_new_works, serializer);
+        <i32>::sse_encode(self.skipped_candidates, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
+impl SseEncode for crate::api::AutomaticSyncTrigger {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::AutomaticSyncTrigger::Scheduled => 0,
+                crate::api::AutomaticSyncTrigger::SyncNow => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -4978,6 +5505,16 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::AutomaticSyncRunSummaryView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::AutomaticSyncRunSummaryView>::sse_encode(value, serializer);
         }
     }
 }

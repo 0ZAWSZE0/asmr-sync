@@ -86,6 +86,14 @@ abstract interface class ExclusionGateway {
   Future<ManualSelectionPlanView> planManualDefaults(WorkDetailView work);
 }
 
+abstract interface class AutomaticScheduleGateway {
+  Future<AutomaticScheduleStatus> status();
+
+  Future<AutomaticScheduleStatus> save(AutomaticScheduleConfig config);
+
+  Future<AutomaticScheduleStatus> syncNow();
+}
+
 class RustAppController extends AppController {
   RustAppController({
     DownloadGateway? downloadGateway,
@@ -93,6 +101,7 @@ class RustAppController extends AppController {
     AutomaticSourceGateway? automaticSourceGateway,
     PlaylistSavedSearchGateway? playlistSavedSearchGateway,
     CandidateQueueGateway? candidateQueueGateway,
+    AutomaticScheduleGateway? automaticScheduleGateway,
     AppState initialState = const AppState(),
   }) : this._(
          downloadGateway,
@@ -100,6 +109,7 @@ class RustAppController extends AppController {
          automaticSourceGateway,
          playlistSavedSearchGateway,
          candidateQueueGateway,
+         automaticScheduleGateway,
          initialState,
        );
 
@@ -109,6 +119,7 @@ class RustAppController extends AppController {
     this._automaticSourceGateway,
     this._playlistSavedSearchGateway,
     this._candidateQueueGateway,
+    this._automaticScheduleGateway,
     this._state,
   ) {
     final work = _state.selectedWork;
@@ -124,7 +135,10 @@ class RustAppController extends AppController {
   AutomaticSourceGateway? _automaticSourceGateway;
   PlaylistSavedSearchGateway? _playlistSavedSearchGateway;
   CandidateQueueGateway? _candidateQueueGateway;
+  AutomaticScheduleGateway? _automaticScheduleGateway;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
+  Timer? _automaticSchedulePoll;
+  bool _automaticScheduleStatusLoading = false;
   bool _downloadEventsReady = false;
   DownloadTaskView? _latestDownloadTask;
 
@@ -146,6 +160,7 @@ class RustAppController extends AppController {
       final tasks = await application.downloadTasks();
       final exclusionRules = await application.exclusionRules();
       final candidateQueue = await application.automaticCandidateQueue();
+      final automaticSchedule = await application.automaticScheduleStatus();
       _application = application;
       _downloadGateway ??= RustDownloadGateway(application);
       _exclusionGateway ??= RustExclusionGateway(application);
@@ -154,6 +169,7 @@ class RustAppController extends AppController {
         application,
       );
       _candidateQueueGateway ??= RustCandidateQueueGateway(application);
+      _automaticScheduleGateway ??= RustAutomaticScheduleGateway(application);
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -170,6 +186,9 @@ class RustAppController extends AppController {
           automaticCandidateQueue: candidateQueue
               .map(_mapAutomaticCandidateQueueItem)
               .toList(growable: false),
+          automaticScheduleStatus: _mapAutomaticScheduleStatus(
+            automaticSchedule,
+          ),
           clearMessages: true,
           clearDiscoveryError: true,
           downloadTask: restoredTask == null
@@ -178,6 +197,7 @@ class RustAppController extends AppController {
           clearDownloadTask: restoredTask == null,
         ),
       );
+      _startAutomaticSchedulePolling();
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
@@ -401,7 +421,7 @@ class RustAppController extends AppController {
       );
       return;
     }
-    if (_state.automaticCandidateBusy) {
+    if (_state.automaticCandidateBusy || _state.automaticSyncRunning) {
       return;
     }
     _setState(
@@ -481,7 +501,8 @@ class RustAppController extends AppController {
         .firstOrNull;
     if (target == null ||
         target.status != AutomaticCandidateQueueStatus.pending ||
-        _state.automaticCandidateBusy) {
+        _state.automaticCandidateBusy ||
+        _state.automaticSyncRunning) {
       return;
     }
     final gateway = _candidateQueueGateway ??= _application == null
@@ -907,6 +928,176 @@ class RustAppController extends AppController {
       _setState(_state.copyWith(busy: false, accountError: _messageFor(error)));
     } catch (error) {
       _setState(_state.copyWith(busy: false, accountError: '退出登录失败：$error'));
+    }
+  }
+
+  @override
+  void setAutomaticScheduleEnabledDraft(bool value) {
+    _updateAutomaticScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(enabled: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleTimeDraft(String value) {
+    _updateAutomaticScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(timeOfDay: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleTimezoneDraft(String value) {
+    _updateAutomaticScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(timezone: value),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleMaxWorksDraft(String value) {
+    final parsed = int.tryParse(value);
+    if (parsed == null) {
+      return;
+    }
+    _updateAutomaticScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(
+        maxNewWorksPerDay: parsed,
+      ),
+    );
+  }
+
+  @override
+  void setAutomaticScheduleMaxGigabytesDraft(String value) {
+    final parsed = double.tryParse(value.replaceAll(',', '.'));
+    if (parsed == null || parsed < 0) {
+      return;
+    }
+    final bytes = (parsed * 1024 * 1024 * 1024).round();
+    _updateAutomaticScheduleConfig(
+      _state.automaticScheduleStatus.config.copyWith(
+        maxDownloadBytesPerDay: bytes,
+      ),
+    );
+  }
+
+  void _updateAutomaticScheduleConfig(AutomaticScheduleConfig config) {
+    _setState(
+      _state.copyWith(
+        automaticScheduleStatus: AutomaticScheduleStatus(
+          config: config,
+          nextRunAtEpochSeconds:
+              _state.automaticScheduleStatus.nextRunAtEpochSeconds,
+          lastRun: _state.automaticScheduleStatus.lastRun,
+          usage: _state.automaticScheduleStatus.usage,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> saveAutomaticSchedule() async {
+    if (_state.automaticScheduleBusy || _state.automaticSyncRunning) {
+      return;
+    }
+    final gateway = _automaticScheduleGateway ??= _application == null
+        ? null
+        : RustAutomaticScheduleGateway(_application!);
+    if (gateway == null) {
+      _setState(
+        _state.copyWith(
+          automaticScheduleError: '应用尚未成功初始化，无法保存自动同步设置。',
+        ),
+      );
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticScheduleBusy: true,
+        clearAutomaticScheduleError: true,
+      ),
+    );
+    try {
+      final status = await gateway.save(
+        _state.automaticScheduleStatus.config,
+      );
+      _setState(
+        _state.copyWith(
+          automaticScheduleStatus: status,
+          automaticScheduleBusy: false,
+          notice: '自动同步设置已保存',
+          clearAutomaticScheduleError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticScheduleBusy: false,
+          automaticScheduleError: _automaticScheduleMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticScheduleBusy: false,
+          automaticScheduleError: '保存自动同步设置失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> syncNow() async {
+    if (_state.automaticScheduleBusy || _state.automaticSyncRunning) {
+      return;
+    }
+    final gateway = _automaticScheduleGateway ??= _application == null
+        ? null
+        : RustAutomaticScheduleGateway(_application!);
+    if (gateway == null) {
+      _setState(
+        _state.copyWith(automaticScheduleError: '应用尚未成功初始化，无法立即同步。'),
+      );
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticSyncRunning: true,
+        clearAutomaticScheduleError: true,
+      ),
+    );
+    try {
+      final status = await gateway.syncNow();
+      final queueGateway = _candidateQueueGateway;
+      List<AutomaticCandidateQueueItem>? queue;
+      if (queueGateway != null) {
+        try {
+          queue = await queueGateway.queue();
+        } catch (_) {
+          queue = null;
+        }
+      }
+      _setState(
+        _state.copyWith(
+          automaticScheduleStatus: status,
+          automaticSyncRunning: false,
+          automaticCandidateQueue:
+              queue ?? _state.automaticCandidateQueue,
+          clearAutomaticScheduleError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticSyncRunning: false,
+          automaticScheduleError: _automaticScheduleMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticSyncRunning: false,
+          automaticScheduleError: '立即同步失败：$error',
+        ),
+      );
     }
   }
 
@@ -1522,8 +1713,60 @@ class RustAppController extends AppController {
 
   @override
   void dispose() {
+    _automaticSchedulePoll?.cancel();
     _downloadEventsSubscription?.cancel();
     super.dispose();
+  }
+
+  void _startAutomaticSchedulePolling() {
+    _automaticSchedulePoll?.cancel();
+    _automaticSchedulePoll = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_refreshAutomaticScheduleStatus()),
+    );
+  }
+
+  Future<void> _refreshAutomaticScheduleStatus() async {
+    final gateway = _automaticScheduleGateway;
+    if (gateway == null ||
+        _automaticScheduleStatusLoading ||
+        _state.automaticSyncRunning) {
+      return;
+    }
+    _automaticScheduleStatusLoading = true;
+    try {
+      final status = await gateway.status();
+      final merged = AutomaticScheduleStatus(
+        config: _state.automaticScheduleStatus.config,
+        nextRunAtEpochSeconds: status.nextRunAtEpochSeconds,
+        lastRun: status.lastRun,
+        usage: status.usage,
+      );
+      if (_state.automaticSyncRunning ||
+          merged == _state.automaticScheduleStatus) {
+        return;
+      }
+      _setState(
+        _state.copyWith(
+          automaticScheduleStatus: merged,
+          clearAutomaticScheduleError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticScheduleError: _automaticScheduleMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticScheduleError: '刷新自动同步状态失败：$error',
+        ),
+      );
+    } finally {
+      _automaticScheduleStatusLoading = false;
+    }
   }
 
   Future<void> _searchWorks(
@@ -1717,6 +1960,23 @@ class RustAppController extends AppController {
       };
     }
     return '保存排除规则失败：$error';
+  }
+
+  String _automaticScheduleMessageFor(bridge.AppError error) {
+    return switch (error.code) {
+      'invalid_automatic_schedule' =>
+        '自动同步设置无效，请检查时间（HH:mm）、时区、每日作品数和下载上限。',
+      'automatic_sync_in_progress' => '自动同步正在运行，请等待本次执行结束。',
+      'automatic_new_work_budget_exhausted' =>
+        '今日新自动作品数量已达上限，剩余候选已保留。',
+      'automatic_download_budget_exhausted' =>
+        '今日自动下载字节预算不足，任务已暂停或候选保持待处理。',
+      'automatic_download_failed' => '自动下载失败：${error.message}',
+      'automatic_sync_timeout' => '自动同步等待下载超时，请检查下载任务状态。',
+      'database_unavailable' => '无法读写自动同步设置或预算账本。',
+      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
+      _ => error.message,
+    };
   }
 
   String _automaticSourceMessageFor(bridge.AppError error) {
@@ -2079,6 +2339,33 @@ class RustCandidateQueueGateway implements CandidateQueueGateway {
   }
 }
 
+class RustAutomaticScheduleGateway implements AutomaticScheduleGateway {
+  RustAutomaticScheduleGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<AutomaticScheduleStatus> status() async {
+    return _mapAutomaticScheduleStatus(
+      await _application.automaticScheduleStatus(),
+    );
+  }
+
+  @override
+  Future<AutomaticScheduleStatus> save(AutomaticScheduleConfig config) async {
+    return _mapAutomaticScheduleStatus(
+      await _application.saveAutomaticSchedule(
+        config: _bridgeAutomaticScheduleConfig(config),
+      ),
+    );
+  }
+
+  @override
+  Future<AutomaticScheduleStatus> syncNow() async {
+    return _mapAutomaticScheduleStatus(await _application.syncNow());
+  }
+}
+
 class RustExclusionGateway implements ExclusionGateway {
   RustExclusionGateway(this._application);
 
@@ -2163,6 +2450,72 @@ AccountStatus _mapAccountStatus(bridge.AccountStatus status) {
     bridge.AccountStatus.authenticated => AccountStatus.authenticated,
     bridge.AccountStatus.loginExpired => AccountStatus.loginExpired,
   };
+}
+
+AutomaticScheduleStatus _mapAutomaticScheduleStatus(
+  bridge.AutomaticScheduleStatusView status,
+) {
+  return AutomaticScheduleStatus(
+    config: AutomaticScheduleConfig(
+      enabled: status.config.enabled,
+      timeOfDay: status.config.timeOfDay,
+      timezone: status.config.timezone,
+      maxNewWorksPerDay: status.config.maxNewWorksPerDay,
+      maxDownloadBytesPerDay: int.parse(
+        status.config.maxDownloadBytesPerDay.toString(),
+      ),
+    ),
+    nextRunAtEpochSeconds: status.nextRunAtEpochSeconds == null
+        ? null
+        : int.parse(status.nextRunAtEpochSeconds.toString()),
+    lastRun: status.lastRun == null
+        ? null
+        : AutomaticSyncRunSummary(
+            trigger: switch (status.lastRun!.trigger) {
+              bridge.AutomaticSyncTrigger.scheduled =>
+                AutomaticSyncTrigger.scheduled,
+              bridge.AutomaticSyncTrigger.syncNow =>
+                AutomaticSyncTrigger.syncNow,
+            },
+            status: switch (status.lastRun!.status) {
+              bridge.AutomaticSyncRunStatus.completed =>
+                AutomaticSyncRunStatus.completed,
+              bridge.AutomaticSyncRunStatus.budgetExhausted =>
+                AutomaticSyncRunStatus.budgetExhausted,
+              bridge.AutomaticSyncRunStatus.paused =>
+                AutomaticSyncRunStatus.paused,
+              bridge.AutomaticSyncRunStatus.failed =>
+                AutomaticSyncRunStatus.failed,
+            },
+            startedAtEpochSeconds: int.parse(
+              status.lastRun!.startedAtEpochSeconds.toString(),
+            ),
+            finishedAtEpochSeconds: int.parse(
+              status.lastRun!.finishedAtEpochSeconds.toString(),
+            ),
+            resumedTasks: status.lastRun!.resumedTasks,
+            startedNewWorks: status.lastRun!.startedNewWorks,
+            skippedCandidates: status.lastRun!.skippedCandidates,
+            message: status.lastRun!.message,
+          ),
+    usage: AutomaticBudgetUsage(
+      day: status.usage.day,
+      newWorksStarted: status.usage.newWorksStarted,
+      downloadedBytes: int.parse(status.usage.downloadedBytes.toString()),
+    ),
+  );
+}
+
+bridge.AutomaticScheduleConfigView _bridgeAutomaticScheduleConfig(
+  AutomaticScheduleConfig config,
+) {
+  return bridge.AutomaticScheduleConfigView(
+    enabled: config.enabled,
+    timeOfDay: config.timeOfDay,
+    timezone: config.timezone,
+    maxNewWorksPerDay: config.maxNewWorksPerDay,
+    maxDownloadBytesPerDay: config.maxDownloadBytesPerDay,
+  );
 }
 
 AutomaticSourceConfig _mapAutomaticSourceConfig(

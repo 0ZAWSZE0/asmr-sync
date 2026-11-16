@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -17,6 +17,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   });
 
   Future<List<AutomaticCandidateQueueItemView>> automaticCandidateQueue();
+
+  Future<AutomaticScheduleStatusView> automaticScheduleStatus();
 
   Future<DownloadTaskView> cancelDownload({required String taskId});
 
@@ -87,6 +89,10 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<DownloadTaskView> resumeDownload({required String taskId});
 
+  Future<AutomaticScheduleStatusView> saveAutomaticSchedule({
+    required AutomaticScheduleConfigView config,
+  });
+
   Future<List<AutomaticSourceConfigView>> saveAutomaticSource({
     required AutomaticSourceConfigView config,
   });
@@ -125,6 +131,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   });
 
   Future<Stream<DownloadTaskView>> subscribeDownloadTasks();
+
+  Future<AutomaticScheduleStatusView> syncNow();
 
   Future<List<ExclusionRuleView>> updateExclusionRule({
     required PlatformInt64 id,
@@ -220,6 +228,31 @@ class AppSnapshot {
           automaticSources == other.automaticSources &&
           playlistSources == other.playlistSources &&
           savedSearchRules == other.savedSearchRules;
+}
+
+class AutomaticBudgetUsageView {
+  final String day;
+  final int newWorksStarted;
+  final PlatformInt64 downloadedBytes;
+
+  const AutomaticBudgetUsageView({
+    required this.day,
+    required this.newWorksStarted,
+    required this.downloadedBytes,
+  });
+
+  @override
+  int get hashCode =>
+      day.hashCode ^ newWorksStarted.hashCode ^ downloadedBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticBudgetUsageView &&
+          runtimeType == other.runtimeType &&
+          day == other.day &&
+          newWorksStarted == other.newWorksStarted &&
+          downloadedBytes == other.downloadedBytes;
 }
 
 class AutomaticCandidateExecutionView {
@@ -468,6 +501,75 @@ class AutomaticCandidateView {
           sizeBasis == other.sizeBasis;
 }
 
+class AutomaticScheduleConfigView {
+  final bool enabled;
+  final String timeOfDay;
+  final String timezone;
+  final int maxNewWorksPerDay;
+  final PlatformInt64 maxDownloadBytesPerDay;
+
+  const AutomaticScheduleConfigView({
+    required this.enabled,
+    required this.timeOfDay,
+    required this.timezone,
+    required this.maxNewWorksPerDay,
+    required this.maxDownloadBytesPerDay,
+  });
+
+  static Future<AutomaticScheduleConfigView> default_() =>
+      RustLib.instance.api.crateApiAutomaticScheduleConfigViewDefault();
+
+  @override
+  int get hashCode =>
+      enabled.hashCode ^
+      timeOfDay.hashCode ^
+      timezone.hashCode ^
+      maxNewWorksPerDay.hashCode ^
+      maxDownloadBytesPerDay.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticScheduleConfigView &&
+          runtimeType == other.runtimeType &&
+          enabled == other.enabled &&
+          timeOfDay == other.timeOfDay &&
+          timezone == other.timezone &&
+          maxNewWorksPerDay == other.maxNewWorksPerDay &&
+          maxDownloadBytesPerDay == other.maxDownloadBytesPerDay;
+}
+
+class AutomaticScheduleStatusView {
+  final AutomaticScheduleConfigView config;
+  final PlatformInt64? nextRunAtEpochSeconds;
+  final AutomaticSyncRunSummaryView? lastRun;
+  final AutomaticBudgetUsageView usage;
+
+  const AutomaticScheduleStatusView({
+    required this.config,
+    this.nextRunAtEpochSeconds,
+    this.lastRun,
+    required this.usage,
+  });
+
+  @override
+  int get hashCode =>
+      config.hashCode ^
+      nextRunAtEpochSeconds.hashCode ^
+      lastRun.hashCode ^
+      usage.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticScheduleStatusView &&
+          runtimeType == other.runtimeType &&
+          config == other.config &&
+          nextRunAtEpochSeconds == other.nextRunAtEpochSeconds &&
+          lastRun == other.lastRun &&
+          usage == other.usage;
+}
+
 class AutomaticSourceConfigView {
   final AutomaticSourceKind kind;
   final bool enabled;
@@ -667,6 +769,57 @@ class AutomaticSourceResultView {
           message == other.message &&
           candidateCount == other.candidateCount;
 }
+
+enum AutomaticSyncRunStatus { completed, budgetExhausted, paused, failed }
+
+class AutomaticSyncRunSummaryView {
+  final AutomaticSyncTrigger trigger;
+  final AutomaticSyncRunStatus status;
+  final PlatformInt64 startedAtEpochSeconds;
+  final PlatformInt64 finishedAtEpochSeconds;
+  final int resumedTasks;
+  final int startedNewWorks;
+  final int skippedCandidates;
+  final String message;
+
+  const AutomaticSyncRunSummaryView({
+    required this.trigger,
+    required this.status,
+    required this.startedAtEpochSeconds,
+    required this.finishedAtEpochSeconds,
+    required this.resumedTasks,
+    required this.startedNewWorks,
+    required this.skippedCandidates,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      trigger.hashCode ^
+      status.hashCode ^
+      startedAtEpochSeconds.hashCode ^
+      finishedAtEpochSeconds.hashCode ^
+      resumedTasks.hashCode ^
+      startedNewWorks.hashCode ^
+      skippedCandidates.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticSyncRunSummaryView &&
+          runtimeType == other.runtimeType &&
+          trigger == other.trigger &&
+          status == other.status &&
+          startedAtEpochSeconds == other.startedAtEpochSeconds &&
+          finishedAtEpochSeconds == other.finishedAtEpochSeconds &&
+          resumedTasks == other.resumedTasks &&
+          startedNewWorks == other.startedNewWorks &&
+          skippedCandidates == other.skippedCandidates &&
+          message == other.message;
+}
+
+enum AutomaticSyncTrigger { scheduled, syncNow }
 
 class CandidateExcludedFileView {
   final String path;

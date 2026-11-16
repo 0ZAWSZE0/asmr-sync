@@ -35,7 +35,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     Text('待处理候选', style: theme.textTheme.headlineSmall),
                     const SizedBox(height: 4),
                     Text(
-                      '刷新会生成持久化规划。每个按钮只下载一个候选；当前版本不会定时批量执行。',
+                      '自动同步按“暂停任务 → 旧 pending → 新发现候选”执行，并受每日作品和字节预算限制。',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -44,18 +44,45 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 16),
-              FilledButton.icon(
-                key: const Key('refreshAutomaticCandidatesButton'),
-                onPressed: state.automaticCandidateBusy
-                    ? null
-                    : controller.refreshAutomaticCandidates,
-                icon: state.automaticCandidateBusy
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-                label: Text(state.automaticCandidateBusy ? '正在刷新' : '刷新自动候选'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('syncNowFromQueueButton'),
+                    onPressed:
+                        state.automaticScheduleBusy ||
+                            state.automaticSyncRunning
+                        ? null
+                        : controller.syncNow,
+                    icon: state.automaticSyncRunning
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync),
+                    label: Text(
+                      state.automaticSyncRunning ? '正在同步' : '立即同步',
+                    ),
+                  ),
+                  FilledButton.icon(
+                    key: const Key('refreshAutomaticCandidatesButton'),
+                    onPressed:
+                        state.automaticCandidateBusy ||
+                            state.automaticSyncRunning
+                        ? null
+                        : controller.refreshAutomaticCandidates,
+                    icon: state.automaticCandidateBusy
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh),
+                    label: Text(
+                      state.automaticCandidateBusy ? '正在刷新' : '刷新自动候选',
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -71,6 +98,8 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     key: const Key('automaticCandidateError'),
                     message: state.automaticCandidateError!,
                   ),
+                _AutomaticScheduleSummary(state: state),
+                const SizedBox(height: 20),
                 if (state.automaticCandidateSources.isNotEmpty) ...[
                   _SourceStatusWrap(sources: state.automaticCandidateSources),
                   const SizedBox(height: 20),
@@ -88,6 +117,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     _PendingCandidateCard(
                       item: item,
                       downloadTask: state.downloadTask,
+                      actionsEnabled: !state.automaticSyncRunning,
                       onDownload: () => controller.downloadAutomaticCandidate(
                         '${item.queueId}',
                       ),
@@ -119,16 +149,71 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
   }
 }
 
+class _AutomaticScheduleSummary extends StatelessWidget {
+  const _AutomaticScheduleSummary({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final schedule = state.automaticScheduleStatus;
+    final config = schedule.config;
+    final lastRun = schedule.lastRun;
+    return Container(
+      key: const Key('automaticCandidateBudgetStatus'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '今日自动预算：启动 ${schedule.usage.newWorksStarted} / '
+            '${config.maxNewWorksPerDay} 个作品 · 实际下载 '
+            '${_formatBytes(schedule.usage.downloadedBytes)} / '
+            '${_formatBytes(config.maxDownloadBytesPerDay)}',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            lastRun == null
+                ? '上次自动同步：尚未运行'
+                : '上次结果：${lastRun.message}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (state.automaticScheduleError != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              state.automaticScheduleError!,
+              key: const Key('automaticCandidateScheduleError'),
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _PendingCandidateCard extends StatelessWidget {
   const _PendingCandidateCard({
     required this.item,
     required this.downloadTask,
+    required this.actionsEnabled,
     required this.onDownload,
     required this.onDelete,
   });
 
   final AutomaticCandidateQueueItem item;
   final DownloadTaskView? downloadTask;
+  final bool actionsEnabled;
   final VoidCallback onDownload;
   final VoidCallback onDelete;
 
@@ -206,14 +291,14 @@ class _PendingCandidateCard extends StatelessWidget {
                     if (pending)
                       FilledButton.icon(
                         key: Key('downloadAutomaticCandidate-${item.queueId}'),
-                        onPressed: onDownload,
+                        onPressed: actionsEnabled ? onDownload : null,
                         icon: const Icon(Icons.download),
                         label: const Text('下载此候选'),
                       ),
                     if (pending)
                       TextButton.icon(
                         key: Key('deletePendingCandidate-${item.queueId}'),
-                        onPressed: onDelete,
+                        onPressed: actionsEnabled ? onDelete : null,
                         icon: const Icon(Icons.delete_outline),
                         label: const Text('删除'),
                       ),

@@ -367,6 +367,68 @@ impl Default for DownloadSettingsView {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomaticScheduleConfigView {
+    pub enabled: bool,
+    pub time_of_day: String,
+    pub timezone: String,
+    pub max_new_works_per_day: i32,
+    pub max_download_bytes_per_day: i64,
+}
+
+impl Default for AutomaticScheduleConfigView {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            time_of_day: "03:00".to_owned(),
+            timezone: "Asia/Shanghai".to_owned(),
+            max_new_works_per_day: 5,
+            max_download_bytes_per_day: 20 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutomaticSyncTrigger {
+    Scheduled,
+    SyncNow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutomaticSyncRunStatus {
+    Completed,
+    BudgetExhausted,
+    Paused,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomaticSyncRunSummaryView {
+    pub trigger: AutomaticSyncTrigger,
+    pub status: AutomaticSyncRunStatus,
+    pub started_at_epoch_seconds: i64,
+    pub finished_at_epoch_seconds: i64,
+    pub resumed_tasks: i32,
+    pub started_new_works: i32,
+    pub skipped_candidates: i32,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomaticBudgetUsageView {
+    pub day: String,
+    pub new_works_started: i32,
+    pub downloaded_bytes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutomaticScheduleStatusView {
+    pub config: AutomaticScheduleConfigView,
+    pub next_run_at_epoch_seconds: Option<i64>,
+    pub last_run: Option<AutomaticSyncRunSummaryView>,
+    pub usage: AutomaticBudgetUsageView,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
     pub library_root: Option<String>,
@@ -454,7 +516,7 @@ pub struct AppSnapshot {
 
 #[frb(opaque)]
 pub struct ApplicationApi {
-    inner: ApplicationCore,
+    inner: Arc<ApplicationCore>,
 }
 
 impl ApplicationApi {
@@ -473,14 +535,14 @@ impl ApplicationApi {
         asmr_one_api: Arc<dyn AsmrOneApi>,
         credential_vault: Arc<dyn CredentialVault>,
     ) -> Result<Self, AppError> {
-        Ok(Self {
-            inner: ApplicationCore::initialize(
-                program_directory,
-                volume_resolver,
-                asmr_one_api,
-                credential_vault,
-            )?,
-        })
+        let inner = Arc::new(ApplicationCore::initialize(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+        )?);
+        inner.start_background_scheduler();
+        Ok(Self { inner })
     }
 
     #[cfg(test)]
@@ -492,13 +554,13 @@ impl ApplicationApi {
         catalog: Arc<dyn crate::catalog::CatalogService>,
     ) -> Result<Self, AppError> {
         Ok(Self {
-            inner: ApplicationCore::initialize_with_catalog(
+            inner: Arc::new(ApplicationCore::initialize_with_catalog(
                 program_directory,
                 volume_resolver,
                 asmr_one_api,
                 credential_vault,
                 catalog,
-            )?,
+            )?),
         })
     }
 
@@ -512,19 +574,66 @@ impl ApplicationApi {
         automatic_source_service: Arc<dyn crate::automatic_source::AutomaticSourceService>,
     ) -> Result<Self, AppError> {
         Ok(Self {
-            inner: ApplicationCore::initialize_with_services(
+            inner: Arc::new(ApplicationCore::initialize_with_services(
                 program_directory,
                 volume_resolver,
                 asmr_one_api,
                 credential_vault,
                 catalog,
                 automatic_source_service,
-            )?,
+            )?),
         })
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn initialize_with_dependencies_services_and_clock(
+        program_directory: String,
+        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn crate::catalog::CatalogService>,
+        automatic_source_service: Arc<dyn crate::automatic_source::AutomaticSourceService>,
+        clock: Arc<dyn crate::schedule::Clock>,
+        start_background_scheduler: bool,
+    ) -> Result<Self, AppError> {
+        let inner = Arc::new(ApplicationCore::initialize_with_services_and_clock(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+            automatic_source_service,
+            clock,
+        )?);
+        if start_background_scheduler {
+            inner.start_background_scheduler();
+        }
+        Ok(Self { inner })
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
         self.inner.snapshot()
+    }
+
+    pub fn automatic_schedule_status(&self) -> Result<AutomaticScheduleStatusView, AppError> {
+        self.inner.automatic_schedule_status()
+    }
+
+    pub fn save_automatic_schedule(
+        &self,
+        config: AutomaticScheduleConfigView,
+    ) -> Result<AutomaticScheduleStatusView, AppError> {
+        self.inner.save_automatic_schedule(config)
+    }
+
+    pub async fn sync_now(&self) -> Result<AutomaticScheduleStatusView, AppError> {
+        self.inner.sync_now().await
+    }
+
+    #[cfg(test)]
+    async fn run_scheduled_sync_if_due(&self) -> Result<bool, AppError> {
+        self.inner.run_scheduled_sync_if_due().await
     }
 
     pub fn save_automatic_source(
@@ -759,6 +868,9 @@ mod candidate_queue_api_tests;
 
 #[cfg(test)]
 mod automatic_execution_api_tests;
+
+#[cfg(test)]
+mod daily_schedule_api_tests;
 
 #[cfg(test)]
 mod tests {
