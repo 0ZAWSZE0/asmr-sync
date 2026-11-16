@@ -1,0 +1,145 @@
+use std::path::Path;
+
+use asmr_sync_core::api::ApplicationApi;
+use tempfile::TempDir;
+
+#[test]
+fn initializing_portable_app_creates_local_storage_and_database() {
+    let program_dir = TempDir::new().expect("program directory");
+
+    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should initialize");
+    let snapshot = api.snapshot();
+
+    assert!(program_dir.path().join("data").is_dir());
+    assert!(program_dir.path().join("temp").is_dir());
+    assert!(Path::new(&snapshot.database_path).starts_with(program_dir.path().join("data")));
+    assert!(Path::new(&snapshot.database_path).is_file());
+    assert_eq!(snapshot.settings.library_root, None);
+    assert_eq!(snapshot.settings.finalize_directory, None);
+}
+
+#[test]
+fn saving_valid_settings_persists_and_leaves_library_root_clean() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+
+    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should initialize");
+    let saved = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect("valid settings should be accepted");
+
+    assert_eq!(
+        saved.settings.library_root.as_deref(),
+        Some(library_root.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        saved.settings.finalize_directory.as_deref(),
+        Some(finalize_directory.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "saving settings must not create files inside the Library Root"
+    );
+    assert!(!Path::new(&saved.database_path).starts_with(&library_root));
+
+    let restarted = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should restart");
+    assert_eq!(restarted.snapshot().settings, saved.settings);
+}
+
+#[test]
+fn saving_settings_rejects_finalize_directory_inside_library_root() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = library_root.join("_finalize");
+
+    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should initialize");
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect_err("finalize directory inside the Library Root must be rejected");
+
+    assert_eq!(error.code, "invalid_finalize_directory");
+    let library_entry_count = std::fs::read_dir(&library_root)
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(
+        library_entry_count, 0,
+        "a rejected finalize directory must not be left inside the Library Root"
+    );
+}
+
+#[test]
+fn initialization_refuses_when_data_storage_is_not_a_directory() {
+    let program_dir = TempDir::new().expect("program directory");
+    std::fs::write(program_dir.path().join("data"), b"not a directory").expect("blocking file");
+
+    let error = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .err()
+        .expect("startup must fail when data storage is unavailable");
+
+    assert_eq!(error.code, "storage_unavailable");
+}
+
+#[test]
+fn initialization_refuses_when_temp_storage_is_not_a_directory() {
+    let program_dir = TempDir::new().expect("program directory");
+    std::fs::create_dir(program_dir.path().join("data")).expect("data directory");
+    std::fs::write(program_dir.path().join("temp"), b"not a directory").expect("blocking file");
+
+    let error = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .err()
+        .expect("startup must fail when temp storage is unavailable");
+
+    assert_eq!(error.code, "storage_unavailable");
+}
+
+#[test]
+fn saving_settings_rejects_library_root_that_contains_app_data() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should initialize");
+    let finalize_directory = program_dir.path().join("finalize");
+
+    let error = api
+        .save_settings(
+            program_dir.path().to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .err()
+        .expect("Library Root containing app data must be rejected");
+
+    assert_eq!(error.code, "invalid_library_root");
+}
+
+#[test]
+fn saving_settings_rejects_a_file_as_finalize_directory() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    std::fs::write(&finalize_directory, b"not a directory").expect("blocking file");
+    let api = ApplicationApi::initialize(program_dir.path().to_string_lossy().into_owned())
+        .expect("application should initialize");
+
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .err()
+        .expect("a file cannot be used as the finalize directory");
+
+    assert_eq!(error.code, "storage_unavailable");
+}
