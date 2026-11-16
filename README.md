@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements ticket 01 only:
+This branch implements tickets 01 and 02:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -11,9 +11,15 @@ This branch implements ticket 01 only:
 - fail-fast startup when application storage is unavailable
 - SQLite settings stored outside the Library Root
 - Library Root and finalize-directory validation in Simplified Chinese UI
+- ASMR.one login through `POST /api/auth/me`
+- startup session validation through `GET /api/auth/me` with the stored JWT
+- authenticated, logged-out, and login-expired account states
+- Windows Credential Manager storage for the JWT, with an injectable fake for tests
+- logout that removes the stored JWT
 
-ASMR.one login, discovery, queueing, and downloading are intentionally not part
-of this ticket.
+Passwords are only sent in the login request and are never written to SQLite,
+settings, logs, or the Credential Manager. Catalog discovery, queueing, and
+downloading remain outside this branch.
 
 ## Runtime layout
 
@@ -102,8 +108,13 @@ Library Root free of application files.
 
 ## Tests
 
-- Rust behavior tests exercise `ApplicationApi` initialization, restart
-  persistence, startup refusal, clean Library Root behavior, same-volume
+- Rust behavior tests exercise `ApplicationApi` initialization, settings
+  restart persistence, startup refusal, clean Library Root behavior, same-volume
   rejection, and invalid configured paths.
-- Flutter widget tests exercise the `AppController` settings seam and startup
-  error presentation with Chinese UI copy.
+- ASMR.one account tests use local HTTP fixtures rather than the live service.
+  They cover login request shape, absence of an Authorization header on login,
+  JWT persistence through a fake Credential Vault, password non-persistence,
+  invalid credentials, startup session restoration, login expiry, and logout.
+- Flutter widget tests exercise the `AppController` settings and account seams,
+  including login, authenticated/logged-out states, login expiry, and Chinese
+  error presentation.

@@ -3,6 +3,8 @@ use std::sync::Arc;
 use flutter_rust_bridge::frb;
 
 use crate::application::{ApplicationCore, PlatformVolumeResolver};
+use crate::asmr_one::{AsmrOneApi, DEFAULT_ASMR_ONE_API_BASE_URL, HttpAsmrOneApi};
+use crate::credential_vault::{CredentialVault, PlatformCredentialVault};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppError {
@@ -19,6 +21,42 @@ impl AppError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountStatus {
+    LoggedOut,
+    Authenticated,
+    LoginExpired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountView {
+    pub status: AccountStatus,
+    pub user_name: Option<String>,
+}
+
+impl AccountView {
+    pub(crate) fn logged_out() -> Self {
+        Self {
+            status: AccountStatus::LoggedOut,
+            user_name: None,
+        }
+    }
+
+    pub(crate) fn authenticated(user_name: String) -> Self {
+        Self {
+            status: AccountStatus::Authenticated,
+            user_name: Some(user_name),
+        }
+    }
+
+    pub(crate) fn login_expired() -> Self {
+        Self {
+            status: AccountStatus::LoginExpired,
+            user_name: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
     pub library_root: Option<String>,
@@ -31,6 +69,7 @@ pub struct AppSnapshot {
     pub temp_directory: String,
     pub database_path: String,
     pub settings: SettingsView,
+    pub account: AccountView,
 }
 
 #[frb(opaque)]
@@ -40,16 +79,40 @@ pub struct ApplicationApi {
 
 impl ApplicationApi {
     pub fn initialize(program_directory: String) -> Result<Self, AppError> {
+        Self::initialize_with_dependencies(
+            program_directory,
+            Arc::new(PlatformVolumeResolver),
+            Arc::new(HttpAsmrOneApi::new(DEFAULT_ASMR_ONE_API_BASE_URL)),
+            Arc::new(PlatformCredentialVault),
+        )
+    }
+
+    fn initialize_with_dependencies(
+        program_directory: String,
+        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+    ) -> Result<Self, AppError> {
         Ok(Self {
             inner: ApplicationCore::initialize(
                 program_directory,
-                Arc::new(PlatformVolumeResolver),
+                volume_resolver,
+                asmr_one_api,
+                credential_vault,
             )?,
         })
     }
 
     pub fn snapshot(&self) -> AppSnapshot {
         self.inner.snapshot()
+    }
+
+    pub fn login(&self, name: String, password: String) -> Result<AccountView, AppError> {
+        self.inner.login(name, password)
+    }
+
+    pub fn logout(&self) -> Result<AccountView, AppError> {
+        self.inner.logout()
     }
 
     pub fn save_settings(
@@ -62,14 +125,74 @@ impl ApplicationApi {
 }
 
 #[cfg(test)]
+mod application_api_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    use httpmock::prelude::*;
+    use serde_json::json;
+    use tempfile::TempDir;
 
     use crate::application::VolumeResolver;
+    use crate::asmr_one::{AsmrOneApi, HttpAsmrOneApi};
+    use crate::credential_vault::CredentialVault;
 
     use super::*;
 
+    #[derive(Default)]
+    struct FakeCredentialVault {
+        token: Mutex<Option<String>>,
+    }
+
+    impl CredentialVault for FakeCredentialVault {
+        fn read_token(&self) -> Result<Option<String>, AppError> {
+            Ok(self
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone())
+        }
+
+        fn write_token(&self, token: &str) -> Result<(), AppError> {
+            *self
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token.to_owned());
+            Ok(())
+        }
+
+        fn delete_token(&self) -> Result<(), AppError> {
+            *self
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            Ok(())
+        }
+    }
+
     struct FakeVolumeResolver;
+
+    struct NoopAsmrOneApi;
+
+    impl AsmrOneApi for NoopAsmrOneApi {
+        fn login(
+            &self,
+            _name: &str,
+            _password: &str,
+        ) -> Result<crate::asmr_one::LoginSession, crate::asmr_one::AsmrOneError> {
+            unreachable!("settings tests do not log in")
+        }
+
+        fn current_user(
+            &self,
+            _token: &str,
+        ) -> Result<Option<crate::asmr_one::UserState>, crate::asmr_one::AsmrOneError> {
+            unreachable!("settings tests do not restore an account")
+        }
+    }
 
     impl VolumeResolver for FakeVolumeResolver {
         fn volume_key(&self, path: &Path) -> Result<String, AppError> {
@@ -85,17 +208,269 @@ mod tests {
     }
 
     #[test]
+    fn login_stores_the_jwt_and_never_persists_the_password() {
+        let server = MockServer::start();
+        let login = server.mock(|when, then| {
+            when.method(POST)
+                .path("/api/auth/me")
+                .header("content-type", "application/json")
+                .header_missing("authorization")
+                .json_body(json!({
+                    "name": "alice",
+                    "password": "correct horse battery staple"
+                }));
+            then.status(200).json_body(json!({
+                "token": "jwt-alice",
+                "user": {
+                    "loggedIn": true,
+                    "name": "alice",
+                    "group": "user",
+                    "recommenderUuid": "recommender-alice"
+                }
+            }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        let program_dir = TempDir::new().expect("program directory");
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        let account = api
+            .login(
+                "alice".to_owned(),
+                "correct horse battery staple".to_owned(),
+            )
+            .expect("valid credentials should log in");
+
+        assert_eq!(account.status, AccountStatus::Authenticated);
+        assert_eq!(account.user_name.as_deref(), Some("alice"));
+        assert_eq!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_deref(),
+            Some("jwt-alice")
+        );
+        login.assert();
+        assert_program_directory_does_not_contain(
+            program_dir.path(),
+            "correct horse battery staple",
+        );
+    }
+
+    fn test_api(
+        program_dir: &Path,
+        server: &MockServer,
+        vault: Arc<FakeCredentialVault>,
+    ) -> ApplicationApi {
+        let base_url = format!("{}/api", server.base_url());
+        ApplicationApi::initialize_with_dependencies(
+            program_dir.to_string_lossy().into_owned(),
+            Arc::new(FakeVolumeResolver),
+            Arc::new(HttpAsmrOneApi::new(base_url)),
+            vault,
+        )
+        .expect("application should initialize")
+    }
+
+    fn assert_program_directory_does_not_contain(root: &Path, secret: &str) {
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                pending.extend(
+                    std::fs::read_dir(path)
+                        .expect("program directory entry")
+                        .map(|entry| entry.expect("directory entry").path()),
+                );
+            } else if path.is_file() {
+                let contents = std::fs::read(&path).expect("program file");
+                assert!(
+                    !contents
+                        .windows(secret.len())
+                        .any(|window| window == secret.as_bytes()),
+                    "password was persisted in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_credentials_return_a_clear_error_without_storing_a_token() {
+        let server = MockServer::start();
+        let login = server.mock(|when, then| {
+            when.method(POST).path("/api/auth/me");
+            then.status(401).json_body(json!({
+                "errors": [{ "msg": "用户名或密码错误" }]
+            }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        let program_dir = TempDir::new().expect("program directory");
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        let error = api
+            .login("alice".to_owned(), "wrong password".to_owned())
+            .expect_err("invalid credentials must be rejected");
+
+        assert_eq!(error.code, "invalid_credentials");
+        assert!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+        );
+        assert_eq!(api.snapshot().account.status, AccountStatus::LoggedOut);
+        login.assert();
+    }
+
+    #[test]
+    fn startup_restores_an_authenticated_session_from_the_credential_vault() {
+        let server = MockServer::start();
+        let current_user = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/auth/me")
+                .header("authorization", "Bearer saved-jwt");
+            then.status(200).json_body(json!({
+                "user": {
+                    "loggedIn": true,
+                    "name": "alice",
+                    "group": "user",
+                    "recommenderUuid": "recommender-alice"
+                },
+                "auth": true,
+                "reg": true
+            }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        *vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("saved-jwt".to_owned());
+        let program_dir = TempDir::new().expect("program directory");
+
+        let api = test_api(program_dir.path(), &server, vault);
+
+        let account = api.snapshot().account;
+        assert_eq!(account.status, AccountStatus::Authenticated);
+        assert_eq!(account.user_name.as_deref(), Some("alice"));
+        current_user.assert();
+    }
+
+    #[test]
+    fn rejected_startup_session_becomes_login_expired_and_clears_the_token() {
+        let server = MockServer::start();
+        let current_user = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/auth/me")
+                .header("authorization", "Bearer expired-jwt");
+            then.status(401)
+                .json_body(json!({ "message": "jwt expired" }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        *vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("expired-jwt".to_owned());
+        let program_dir = TempDir::new().expect("program directory");
+
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        assert_eq!(api.snapshot().account.status, AccountStatus::LoginExpired);
+        assert!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+        );
+        current_user.assert();
+    }
+
+    #[test]
+    fn logged_out_auth_me_response_expires_the_stored_session() {
+        let server = MockServer::start();
+        let current_user = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/auth/me")
+                .header("authorization", "Bearer expired-jwt");
+            then.status(200).json_body(json!({
+                "user": { "loggedIn": false },
+                "auth": true,
+                "reg": true
+            }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        *vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("expired-jwt".to_owned());
+        let program_dir = TempDir::new().expect("program directory");
+
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        assert_eq!(api.snapshot().account.status, AccountStatus::LoginExpired);
+        assert!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+        );
+        current_user.assert();
+    }
+
+    #[test]
+    fn logout_clears_the_stored_token_and_returns_to_logged_out() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/auth/me")
+                .header("authorization", "Bearer saved-jwt");
+            then.status(200).json_body(json!({
+                "user": {
+                    "loggedIn": true,
+                    "name": "alice",
+                    "group": "user",
+                    "recommenderUuid": "recommender-alice"
+                },
+                "auth": true,
+                "reg": true
+            }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        *vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("saved-jwt".to_owned());
+        let program_dir = TempDir::new().expect("program directory");
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        let account = api.logout().expect("logout should succeed");
+
+        assert_eq!(account.status, AccountStatus::LoggedOut);
+        assert_eq!(account.user_name, None);
+        assert!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+        );
+        assert_eq!(api.snapshot().account.status, AccountStatus::LoggedOut);
+    }
+
+    #[test]
     fn saving_settings_rejects_paths_on_different_volumes() {
         let program_dir = tempfile::TempDir::new().expect("program directory");
         let library_root = program_dir.path().join("library");
         let finalize_directory = program_dir.path().join("finalize");
-        let api = ApplicationApi {
-            inner: ApplicationCore::initialize(
-                program_dir.path().to_string_lossy().into_owned(),
-                Arc::new(FakeVolumeResolver),
-            )
-            .expect("application should initialize"),
-        };
+        let api = ApplicationApi::initialize_with_dependencies(
+            program_dir.path().to_string_lossy().into_owned(),
+            Arc::new(FakeVolumeResolver),
+            Arc::new(NoopAsmrOneApi),
+            Arc::new(FakeCredentialVault::default()),
+        )
+        .expect("application should initialize");
 
         let error = api
             .save_settings(

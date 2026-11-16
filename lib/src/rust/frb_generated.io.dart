@@ -47,10 +47,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountStatus dco_decode_account_status(dynamic raw);
+
+  @protected
+  AccountView dco_decode_account_view(dynamic raw);
+
+  @protected
   AppError dco_decode_app_error(dynamic raw);
 
   @protected
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -92,10 +101,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccountStatus sse_decode_account_status(SseDeserializer deserializer);
+
+  @protected
+  AccountView sse_decode_account_view(SseDeserializer deserializer);
+
+  @protected
   AppError sse_decode_app_error(SseDeserializer deserializer);
 
   @protected
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -114,9 +132,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
-
-  @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -146,10 +161,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_status(AccountStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_view(AccountView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_error(AppError self, SseSerializer serializer);
 
   @protected
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -171,9 +195,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
