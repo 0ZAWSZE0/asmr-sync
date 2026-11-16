@@ -4,7 +4,7 @@
 
 **Blocked by:** 09 (Popular and Recommended Automatic Sources)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The user can select one or more playlists or favorite lists and synchronize them up to a configurable page limit.
 - [ ] The user can create, edit, enable, disable, and remove Saved Search Rules.
@@ -12,3 +12,9 @@
 - [ ] Source results are previewable and apply the shared filters and Exclusion Rules.
 - [ ] Authentication failure affects only account-backed sources and produces a login-required state.
 - [ ] Playlist and search behavior is covered with adapter fixtures and the Rust Application API seam; source editing is covered at the App Controller seam.
+
+## Comments
+
+- Merged `ticket/10-playlist-saved-search` in `4fc1c43` (implementation `ae96f33`) on `feature/asmr-sync`.
+- Verified on Windows: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (86 passed), `flutter test` (46 passed), `flutter analyze`, and `flutter build windows --debug`.
+- Playlist success responses remain fixture-backed until a real-account acceptance run; system playlist names are never used as IDs.
