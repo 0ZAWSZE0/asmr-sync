@@ -426,6 +426,7 @@ class _DownloadPanel extends StatelessWidget {
     final disabled = state.downloadStarting || active;
     final statusColor = switch (task?.state) {
       DownloadTaskState.completed => theme.colorScheme.primary,
+      DownloadTaskState.paused => theme.colorScheme.tertiary,
       DownloadTaskState.failed ||
       DownloadTaskState.cancelled => theme.colorScheme.error,
       _ => theme.colorScheme.onSurfaceVariant,
@@ -469,6 +470,22 @@ class _DownloadPanel extends StatelessWidget {
                 key: const Key('downloadFileCount'),
                 style: theme.textTheme.labelLarge,
               ),
+              if (task.activeFiles > 0) ...[
+                const SizedBox(height: 3),
+                Text(
+                  '正在并行下载 ${task.activeFiles} 个文件',
+                  key: const Key('downloadActiveFiles'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              if (task.retryAttempt > 0) ...[
+                const SizedBox(height: 3),
+                Text(
+                  '已重试 ${task.retryAttempt} / ${task.maxRetries} 次',
+                  key: const Key('downloadRetryCount'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
               const SizedBox(height: 6),
               LinearProgressIndicator(
                 key: const Key('downloadOverallProgress'),
@@ -514,16 +531,79 @@ class _DownloadPanel extends StatelessWidget {
               ],
               if (active && task.state != DownloadTaskState.cancelling) ...[
                 const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  key: const Key('cancelDownloadButton'),
-                  onPressed: controller.cancelActiveDownload,
-                  icon: const Icon(Icons.cancel_outlined),
-                  label: const Text('取消下载'),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('pauseDownloadButton'),
+                      onPressed: controller.pauseActiveDownload,
+                      icon: const Icon(Icons.pause_circle_outline),
+                      label: const Text('暂停下载'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('cancelDownloadButton'),
+                      onPressed: controller.cancelActiveDownload,
+                      icon: const Icon(Icons.cancel_outlined),
+                      label: const Text('取消下载'),
+                    ),
+                  ],
                 ),
               ],
               if (task.state == DownloadTaskState.cancelling) ...[
                 const SizedBox(height: 10),
                 const Text('正在取消，已完成的暂存文件会保留。'),
+              ],
+              if (task.state == DownloadTaskState.paused) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '下载已暂停，可从暂存文件继续。',
+                  key: const Key('downloadPausedMessage'),
+                  style: TextStyle(color: theme.colorScheme.tertiary),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('resumeDownloadButton'),
+                      onPressed: controller.resumeActiveDownload,
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('继续下载'),
+                    ),
+                    if (task.stagingPath != null)
+                      OutlinedButton.icon(
+                        key: const Key('cleanupDownloadStagingButton'),
+                        onPressed: controller.cleanupActiveDownloadStaging,
+                        icon: const Icon(Icons.cleaning_services_outlined),
+                        label: const Text('清理暂存'),
+                      ),
+                  ],
+                ),
+              ],
+              if (task.state == DownloadTaskState.failed ||
+                  task.state == DownloadTaskState.cancelled) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('restartDownloadButton'),
+                      onPressed: controller.restartActiveDownload,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('重试下载'),
+                    ),
+                    if (task.stagingPath != null)
+                      OutlinedButton.icon(
+                        key: const Key('cleanupDownloadStagingButton'),
+                        onPressed: controller.cleanupActiveDownloadStaging,
+                        icon: const Icon(Icons.cleaning_services_outlined),
+                        label: const Text('清理暂存'),
+                      ),
+                  ],
+                ),
               ],
             ],
             if (state.downloadError != null) ...[

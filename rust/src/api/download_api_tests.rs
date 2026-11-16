@@ -96,6 +96,10 @@ fn entry(
 }
 
 fn work(entries: Vec<RemoteFileEntry>) -> WorkDetail {
+    work_with_id("RJ01700554", entries)
+}
+
+fn work_with_id(work_id: &str, entries: Vec<RemoteFileEntry>) -> WorkDetail {
     let file_count = entries.iter().filter(|entry| !entry.is_directory).count();
     let total_size_bytes = entries
         .iter()
@@ -103,7 +107,7 @@ fn work(entries: Vec<RemoteFileEntry>) -> WorkDetail {
         .map(|entry| entry.size_bytes)
         .sum();
     WorkDetail {
-        work_id: "RJ01700554".to_owned(),
+        work_id: work_id.to_owned(),
         title: "Download fixture".to_owned(),
         circle: "Fixture circle".to_owned(),
         cover_url: String::new(),
@@ -179,6 +183,16 @@ fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() 
             .body("notes");
     });
     let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
     std::fs::write(fixture.finalize_directory.join("unrelated.txt"), b"keep")
         .expect("unrelated finalize file");
     let work = work(vec![
@@ -208,7 +222,9 @@ fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() 
     let target = fixture.work_root("RJ01700554");
 
     let while_second_downloads = wait_for_task(&fixture.api, &started.task_id, |task| {
-        task.state == DownloadTaskState::Downloading && task.completed_files == 1
+        task.state == DownloadTaskState::Downloading
+            && task.completed_files == 1
+            && task.current_file_path.as_deref() == Some("notes.txt")
     });
     assert!(
         !target.exists(),
@@ -537,4 +553,692 @@ fn cancellation_leaves_no_final_work_root_and_keeps_staging() {
     assert_eq!(cancelled.state, DownloadTaskState::Cancelled);
     assert!(!fixture.work_root("RJ01700554").exists());
     assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
+}
+
+#[test]
+fn pause_and_resume_preserve_completed_files_and_range_download_the_partial_file() {
+    let server = MockServer::start();
+    let completed_file = server.mock(|when, then| {
+        when.method(GET).path("/done.bin").header_missing("range");
+        then.status(200).body("done!");
+    });
+    let initial_partial_request = server.mock(|when, then| {
+        when.method(GET).path("/resume.bin").header_missing("range");
+        then.status(200)
+            .delay(Duration::from_millis(1_000))
+            .body("0123456789");
+    });
+    let ranged_request = server.mock(|when, then| {
+        when.method(GET)
+            .path("/resume.bin")
+            .header("range", "bytes=4-");
+        then.status(206)
+            .header("content-range", "bytes 4-9/10")
+            .header("content-length", "6")
+            .body("456789");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let work = work(vec![
+        entry(
+            "done.bin",
+            "done.bin",
+            0,
+            false,
+            5,
+            Some(format!("{}/done.bin", server.base_url())),
+        ),
+        entry(
+            "resume.bin",
+            "resume.bin",
+            0,
+            false,
+            10,
+            Some(format!("{}/resume.bin", server.base_url())),
+        ),
+    ]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+            && task.completed_files == 1
+            && task.current_file_path.as_deref() == Some("resume.bin")
+    });
+    fixture
+        .api
+        .pause_download(started.task_id.clone())
+        .expect("running task should pause");
+    let paused = wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Paused && task.active_files == 0
+    });
+    assert_eq!(paused.completed_files, 1);
+    assert!(!fixture.work_root("RJ01700554").exists());
+
+    let staging = PathBuf::from(paused.staging_path.as_deref().expect("staging path"));
+    assert_eq!(
+        std::fs::read(staging.join("done.bin")).expect("completed staged file"),
+        b"done!"
+    );
+    std::fs::write(staging.join(".resume.bin.asmr-sync.part"), b"0123")
+        .expect("seed interrupted partial file");
+
+    let resumed = fixture
+        .api
+        .pause_download(started.task_id.clone())
+        .expect_err("pausing an already paused task should not start work");
+    assert_eq!(resumed.code, "download_not_running");
+
+    fixture
+        .api
+        .resume_download(started.task_id.clone())
+        .expect("paused task should resume");
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(completed.transferred_bytes, 15);
+    assert_eq!(
+        std::fs::read(fixture.work_root("RJ01700554").join("resume.bin")).expect("resumed file"),
+        b"0123456789"
+    );
+    assert_eq!(
+        std::fs::read(fixture.work_root("RJ01700554").join("done.bin"))
+            .expect("already completed file"),
+        b"done!"
+    );
+    completed_file.assert_calls(1);
+    assert!(initial_partial_request.calls() <= 1);
+    ranged_request.assert_calls(1);
+}
+
+#[test]
+fn cancellation_preserves_staging_until_explicit_cleanup_is_requested() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/cleanup.mp3");
+        then.status(200)
+            .delay(Duration::from_millis(500))
+            .body("cleanup");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "cleanup.mp3",
+        "cleanup.mp3",
+        0,
+        false,
+        7,
+        Some(format!("{}/cleanup.mp3", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+    fixture
+        .api
+        .cancel_download(started.task_id.clone())
+        .expect("running task should cancel");
+    let cancelled = wait_for_terminal(&fixture.api, &started.task_id);
+    let staging_root = PathBuf::from(cancelled.staging_path.as_deref().expect("staging path"));
+    let task_temp = staging_root.parent().expect("task temp").to_owned();
+    assert!(task_temp.is_dir(), "cancellation must preserve staging");
+
+    let cleaned = fixture
+        .api
+        .cleanup_download_staging(started.task_id.clone())
+        .expect("cancelled staging should be explicitly cleanable");
+
+    assert_eq!(cleaned.state, DownloadTaskState::Cancelled);
+    assert_eq!(cleaned.staging_path, None);
+    assert!(
+        !task_temp.exists(),
+        "cleanup must remove the task temp directory"
+    );
+    assert!(!fixture.work_root("RJ01700554").exists());
+    assert_eq!(
+        std::fs::read_dir(&fixture.library_root)
+            .expect("library root")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn retryable_http_failures_use_exponential_backoff_and_exhaust_the_configured_retries() {
+    let server = MockServer::start();
+    let failed_request = server.mock(|when, then| {
+        when.method(GET).path("/transient.mp3");
+        then.status(503).body("temporarily unavailable");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 2,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 3,
+        })
+        .expect("download settings should save");
+    let work = work(vec![entry(
+        "transient.mp3",
+        "transient.mp3",
+        0,
+        false,
+        4,
+        Some(format!("{}/transient.mp3", server.base_url())),
+    )]);
+
+    let started_at = Instant::now();
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+    let elapsed = started_at.elapsed();
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert_eq!(failed.error_code.as_deref(), Some("download_http_error"));
+    assert_eq!(failed.retry_attempt, 3);
+    assert_eq!(failed.max_retries, 3);
+    assert!(
+        failed
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains("3")),
+        "retry exhaustion should explain how many retries were used: {failed:?}"
+    );
+    failed_request.assert_calls(4);
+    assert!(
+        elapsed >= Duration::from_millis(600),
+        "three exponential backoff delays should exceed a linear one-delay-per-retry pattern: {elapsed:?}"
+    );
+    assert!(!fixture.work_root("RJ01700554").exists());
+}
+
+#[test]
+fn permanent_http_failures_stop_without_retrying() {
+    let server = MockServer::start();
+    let rejected_request = server.mock(|when, then| {
+        when.method(GET).path("/permanent.mp3");
+        then.status(403).body("forbidden");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "permanent.mp3",
+        "permanent.mp3",
+        0,
+        false,
+        4,
+        Some(format!("{}/permanent.mp3", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert_eq!(failed.error_code.as_deref(), Some("download_http_error"));
+    assert_eq!(failed.retry_attempt, 0);
+    assert!(
+        failed
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains("403")),
+        "permanent failure should preserve the HTTP reason: {failed:?}"
+    );
+    rejected_request.assert_calls(1);
+    assert!(!fixture.work_root("RJ01700554").exists());
+}
+
+#[test]
+fn configured_work_and_per_work_file_parallelism_are_observable() {
+    let server = MockServer::start();
+    for path in ["/a1.bin", "/a2.bin", "/b1.bin", "/b2.bin"] {
+        server.mock(|when, then| {
+            when.method(GET).path(path);
+            then.status(200).delay(Duration::from_millis(450)).body("x");
+        });
+    }
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 2,
+            files_per_work: 2,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let first_work = work_with_id(
+        "RJ00000001",
+        vec![
+            entry(
+                "a1.bin",
+                "a1.bin",
+                0,
+                false,
+                1,
+                Some(format!("{}/a1.bin", server.base_url())),
+            ),
+            entry(
+                "a2.bin",
+                "a2.bin",
+                0,
+                false,
+                1,
+                Some(format!("{}/a2.bin", server.base_url())),
+            ),
+        ],
+    );
+    let second_work = work_with_id(
+        "RJ00000002",
+        vec![
+            entry(
+                "b1.bin",
+                "b1.bin",
+                0,
+                false,
+                1,
+                Some(format!("{}/b1.bin", server.base_url())),
+            ),
+            entry(
+                "b2.bin",
+                "b2.bin",
+                0,
+                false,
+                1,
+                Some(format!("{}/b2.bin", server.base_url())),
+            ),
+        ],
+    );
+
+    let first = fixture
+        .api
+        .start_manual_download(first_work)
+        .expect("first Work should start");
+    let second = fixture
+        .api
+        .start_manual_download(second_work)
+        .expect("second Work should enter the configured concurrency slot");
+    assert_eq!(second.state, DownloadTaskState::Queued);
+
+    let first_parallel = wait_for_task(&fixture.api, &first.task_id, |task| {
+        task.state == DownloadTaskState::Downloading && task.active_files == 2
+    });
+    let second_parallel = wait_for_task(&fixture.api, &second.task_id, |task| {
+        task.state == DownloadTaskState::Downloading && task.active_files == 2
+    });
+    assert_eq!(first_parallel.active_files, 2);
+    assert_eq!(second_parallel.active_files, 2);
+    assert!(!fixture.library_root.join("RJ00000001").exists());
+    assert!(!fixture.library_root.join("RJ00000002").exists());
+
+    let first_terminal = wait_for_terminal(&fixture.api, &first.task_id);
+    let second_terminal = wait_for_terminal(&fixture.api, &second.task_id);
+    assert_eq!(
+        first_terminal.state,
+        DownloadTaskState::Completed,
+        "{first_terminal:?}"
+    );
+    assert_eq!(
+        second_terminal.state,
+        DownloadTaskState::Completed,
+        "{second_terminal:?}"
+    );
+    assert!(fixture.library_root.join("RJ00000001").is_dir());
+    assert!(fixture.library_root.join("RJ00000002").is_dir());
+}
+
+#[test]
+fn insufficient_free_space_fails_before_task_creation_or_network_access() {
+    let server = MockServer::start();
+    let file_request = server.mock(|when, then| {
+        when.method(GET).path("/too-large.bin");
+        then.status(200).body("never requested");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "too-large.bin",
+        "too-large.bin",
+        0,
+        false,
+        i64::MAX,
+        Some(format!("{}/too-large.bin", server.base_url())),
+    )]);
+
+    let error = fixture
+        .api
+        .start_manual_download(work)
+        .expect_err("a task larger than available disk space must be rejected");
+
+    assert_eq!(error.code, "insufficient_disk_space");
+    assert!(
+        error.message.contains("space") || error.message.contains("磁盘"),
+        "insufficient-space failure must be clear: {error:?}"
+    );
+    file_request.assert_calls(0);
+    assert_eq!(
+        std::fs::read_dir(&fixture.library_root)
+            .expect("library root")
+            .count(),
+        0
+    );
+    let downloads = fixture._program_dir.path().join("temp/downloads");
+    assert!(
+        !downloads.exists()
+            || std::fs::read_dir(downloads)
+                .expect("downloads directory")
+                .next()
+                .is_none(),
+        "preflight rejection must not leave a task staging directory"
+    );
+}
+
+#[test]
+fn paused_task_metadata_and_range_progress_survive_application_restart() {
+    let server = MockServer::start();
+    let initial_request = server.mock(|when, then| {
+        when.method(GET)
+            .path("/restart.bin")
+            .header_missing("range");
+        then.status(200)
+            .delay(Duration::from_millis(350))
+            .body("abcdefghij");
+    });
+    let ranged_request = server.mock(|when, then| {
+        when.method(GET)
+            .path("/restart.bin")
+            .header("range", "bytes=4-");
+        then.status(206)
+            .header("content-range", "bytes 4-9/10")
+            .header("content-length", "6")
+            .body("efghij");
+    });
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let initialize = || {
+        ApplicationApi::initialize_with_dependencies(
+            program_dir.path().to_string_lossy().into_owned(),
+            Arc::new(PlatformVolumeResolver),
+            Arc::new(OfflineAsmrOneApi),
+            Arc::new(EmptyCredentialVault),
+        )
+        .expect("application should initialize")
+    };
+    let api = initialize();
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    let work = work(vec![entry(
+        "restart.bin",
+        "restart.bin",
+        0,
+        false,
+        10,
+        Some(format!("{}/restart.bin", server.base_url())),
+    )]);
+    let started = api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    wait_for_task(&api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+    api.pause_download(started.task_id.clone())
+        .expect("download should pause");
+    let paused = wait_for_task(&api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Paused && task.active_files == 0
+    });
+    let staging = PathBuf::from(paused.staging_path.as_deref().expect("staging path"));
+    std::fs::write(staging.join(".restart.bin.asmr-sync.part"), b"abcd")
+        .expect("seed persisted partial file");
+    drop(api);
+
+    let restarted = initialize();
+    let restored = restarted
+        .download_tasks()
+        .into_iter()
+        .find(|task| task.task_id == started.task_id)
+        .expect("paused task should be restored from SQLite");
+    assert_eq!(restored.state, DownloadTaskState::Paused);
+    assert_eq!(
+        restored.staging_path.as_deref(),
+        Some(staging.to_string_lossy().as_ref())
+    );
+    assert!(!library_root.join("RJ01700554").exists());
+
+    restarted
+        .resume_download(started.task_id.clone())
+        .expect("restored task should resume");
+    let completed = wait_for_terminal(&restarted, &started.task_id);
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        std::fs::read(library_root.join("RJ01700554/restart.bin"))
+            .expect("resumed file after restart"),
+        b"abcdefghij"
+    );
+    assert!(initial_request.calls() <= 1);
+    ranged_request.assert_calls(1);
+}
+
+#[test]
+fn failed_task_can_restart_from_preserved_staging_without_a_partial_work_root() {
+    let server = MockServer::start();
+    let mut rejected = server.mock(|when, then| {
+        when.method(GET).path("/restart-after-failure.bin");
+        then.status(403).body("temporary fixture rejection");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "restart-after-failure.bin",
+        "restart-after-failure.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/restart-after-failure.bin", server.base_url())),
+    )]);
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert!(Path::new(failed.staging_path.as_deref().expect("staging path")).is_dir());
+    assert!(!fixture.work_root("RJ01700554").exists());
+    rejected.delete();
+
+    let accepted = server.mock(|when, then| {
+        when.method(GET).path("/restart-after-failure.bin");
+        then.status(200).body("done");
+    });
+    let restarted = fixture
+        .api
+        .restart_download(started.task_id.clone())
+        .expect("failed task should restart");
+    assert!(
+        matches!(
+            restarted.state,
+            DownloadTaskState::Queued
+                | DownloadTaskState::Preparing
+                | DownloadTaskState::Downloading
+        ),
+        "restart should requeue the task: {restarted:?}"
+    );
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    accepted.assert_calls(1);
+    assert_eq!(
+        std::fs::read(
+            fixture
+                .work_root("RJ01700554")
+                .join("restart-after-failure.bin")
+        )
+        .expect("restarted file"),
+        b"done"
+    );
+}
+
+#[test]
+fn configured_speed_limit_is_applied_to_downloaded_bytes() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/limited.bin");
+        then.status(200).body("x".repeat(2_000));
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 1_000,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let work = work(vec![entry(
+        "limited.bin",
+        "limited.bin",
+        0,
+        false,
+        2_000,
+        Some(format!("{}/limited.bin", server.base_url())),
+    )]);
+
+    let started_at = Instant::now();
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert!(
+        started_at.elapsed() >= Duration::from_millis(1_700),
+        "a 2 KB file at 1 KB/s should take roughly two seconds: {:?}",
+        started_at.elapsed()
+    );
+    assert_eq!(
+        std::fs::metadata(fixture.work_root("RJ01700554").join("limited.bin"))
+            .expect("limited file")
+            .len(),
+        2_000
+    );
+}
+
+#[test]
+fn configured_timeout_stops_a_stalled_download() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/timeout.bin");
+        then.status(200)
+            .delay(Duration::from_millis(1_500))
+            .body("late");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 1,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let work = work(vec![entry(
+        "timeout.bin",
+        "timeout.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/timeout.bin", server.base_url())),
+    )]);
+
+    let started_at = Instant::now();
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+    let elapsed = started_at.elapsed();
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert!(
+        matches!(
+            failed.error_code.as_deref(),
+            Some("download_network_error" | "download_read_error")
+        ),
+        "timeout should surface as a network failure: {failed:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(1_400),
+        "configured one-second timeout should stop before the delayed response: {elapsed:?}"
+    );
+    assert!(!fixture.work_root("RJ01700554").exists());
+}
+
+#[test]
+fn cancelling_a_paused_but_still_stopping_task_wins_over_the_pause_outcome() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/pause-then-cancel.bin");
+        then.status(200)
+            .delay(Duration::from_millis(500))
+            .body("slow");
+    });
+    let fixture = DownloadFixture::new();
+    let work = work(vec![entry(
+        "pause-then-cancel.bin",
+        "pause-then-cancel.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/pause-then-cancel.bin", server.base_url())),
+    )]);
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("valid Work should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+    fixture
+        .api
+        .pause_download(started.task_id.clone())
+        .expect("task should pause");
+    fixture
+        .api
+        .cancel_download(started.task_id.clone())
+        .expect("paused task that is still stopping should be cancellable");
+    let terminal = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(terminal.state, DownloadTaskState::Cancelled);
+    assert!(!fixture.work_root("RJ01700554").exists());
+    assert!(
+        Path::new(terminal.staging_path.as_deref().expect("staging path")).is_dir(),
+        "cancellation must still preserve staging"
+    );
 }

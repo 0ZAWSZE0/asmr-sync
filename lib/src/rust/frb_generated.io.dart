@@ -70,10 +70,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  DownloadSettingsView dco_decode_box_autoadd_download_settings_view(
+    dynamic raw,
+  );
+
+  @protected
   DownloadTaskView dco_decode_box_autoadd_download_task_view(dynamic raw);
 
   @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw);
+
+  @protected
+  DownloadSettingsView dco_decode_download_settings_view(dynamic raw);
 
   @protected
   DownloadTaskState dco_decode_download_task_state(dynamic raw);
@@ -86,6 +94,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  List<DownloadTaskView> dco_decode_list_download_task_view(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -168,12 +179,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  DownloadSettingsView sse_decode_box_autoadd_download_settings_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DownloadTaskView sse_decode_box_autoadd_download_task_view(
     SseDeserializer deserializer,
   );
 
   @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer);
+
+  @protected
+  DownloadSettingsView sse_decode_download_settings_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DownloadTaskState sse_decode_download_task_state(
@@ -188,6 +209,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  List<DownloadTaskView> sse_decode_list_download_task_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -281,6 +307,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_download_settings_view(
+    DownloadSettingsView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_download_task_view(
     DownloadTaskView self,
     SseSerializer serializer,
@@ -289,6 +321,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_work_detail(
     WorkDetail self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_download_settings_view(
+    DownloadSettingsView self,
     SseSerializer serializer,
   );
 
@@ -309,6 +347,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_download_task_view(
+    List<DownloadTaskView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(

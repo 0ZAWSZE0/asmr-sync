@@ -8,13 +8,17 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
   Future<DownloadTaskView> cancelDownload({required String taskId});
 
+  Future<DownloadTaskView> cleanupDownloadStaging({required String taskId});
+
   Future<DownloadTaskView?> downloadTask({required String taskId});
+
+  Future<List<DownloadTaskView>> downloadTasks();
 
   static Future<ApplicationApi> initialize({
     required String programDirectory,
@@ -26,7 +30,17 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<AccountView> logout();
 
+  Future<DownloadTaskView> pauseDownload({required String taskId});
+
   Future<WorkDetail> resolveWork({required String input});
+
+  Future<DownloadTaskView> restartDownload({required String taskId});
+
+  Future<DownloadTaskView> resumeDownload({required String taskId});
+
+  Future<AppSnapshot> saveDownloadSettings({
+    required DownloadSettingsView settings,
+  });
 
   Future<AppSnapshot> saveSettings({
     required String libraryRoot,
@@ -115,10 +129,49 @@ class AppSnapshot {
           account == other.account;
 }
 
+class DownloadSettingsView {
+  final int maxConcurrentWorks;
+  final int filesPerWork;
+  final int timeoutSeconds;
+  final int speedLimitBytesPerSecond;
+  final int maxRetries;
+
+  const DownloadSettingsView({
+    required this.maxConcurrentWorks,
+    required this.filesPerWork,
+    required this.timeoutSeconds,
+    required this.speedLimitBytesPerSecond,
+    required this.maxRetries,
+  });
+
+  static Future<DownloadSettingsView> default_() =>
+      RustLib.instance.api.crateApiDownloadSettingsViewDefault();
+
+  @override
+  int get hashCode =>
+      maxConcurrentWorks.hashCode ^
+      filesPerWork.hashCode ^
+      timeoutSeconds.hashCode ^
+      speedLimitBytesPerSecond.hashCode ^
+      maxRetries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DownloadSettingsView &&
+          runtimeType == other.runtimeType &&
+          maxConcurrentWorks == other.maxConcurrentWorks &&
+          filesPerWork == other.filesPerWork &&
+          timeoutSeconds == other.timeoutSeconds &&
+          speedLimitBytesPerSecond == other.speedLimitBytesPerSecond &&
+          maxRetries == other.maxRetries;
+}
+
 enum DownloadTaskState {
   queued,
   preparing,
   downloading,
+  paused,
   finalizing,
   completed,
   failed,
@@ -137,6 +190,9 @@ class DownloadTaskView {
   final PlatformInt64 totalBytes;
   final PlatformInt64 currentFileBytes;
   final PlatformInt64 currentFileSizeBytes;
+  final int activeFiles;
+  final int retryAttempt;
+  final int maxRetries;
   final String? stagingPath;
   final String? errorCode;
   final String? errorMessage;
@@ -152,6 +208,9 @@ class DownloadTaskView {
     required this.totalBytes,
     required this.currentFileBytes,
     required this.currentFileSizeBytes,
+    required this.activeFiles,
+    required this.retryAttempt,
+    required this.maxRetries,
     this.stagingPath,
     this.errorCode,
     this.errorMessage,
@@ -169,6 +228,9 @@ class DownloadTaskView {
       totalBytes.hashCode ^
       currentFileBytes.hashCode ^
       currentFileSizeBytes.hashCode ^
+      activeFiles.hashCode ^
+      retryAttempt.hashCode ^
+      maxRetries.hashCode ^
       stagingPath.hashCode ^
       errorCode.hashCode ^
       errorMessage.hashCode;
@@ -188,6 +250,9 @@ class DownloadTaskView {
           totalBytes == other.totalBytes &&
           currentFileBytes == other.currentFileBytes &&
           currentFileSizeBytes == other.currentFileSizeBytes &&
+          activeFiles == other.activeFiles &&
+          retryAttempt == other.retryAttempt &&
+          maxRetries == other.maxRetries &&
           stagingPath == other.stagingPath &&
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage;
@@ -235,11 +300,17 @@ class RemoteFileEntry {
 class SettingsView {
   final String? libraryRoot;
   final String? finalizeDirectory;
+  final DownloadSettingsView download;
 
-  const SettingsView({this.libraryRoot, this.finalizeDirectory});
+  const SettingsView({
+    this.libraryRoot,
+    this.finalizeDirectory,
+    required this.download,
+  });
 
   @override
-  int get hashCode => libraryRoot.hashCode ^ finalizeDirectory.hashCode;
+  int get hashCode =>
+      libraryRoot.hashCode ^ finalizeDirectory.hashCode ^ download.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -247,7 +318,8 @@ class SettingsView {
       other is SettingsView &&
           runtimeType == other.runtimeType &&
           libraryRoot == other.libraryRoot &&
-          finalizeDirectory == other.finalizeDirectory;
+          finalizeDirectory == other.finalizeDirectory &&
+          download == other.download;
 }
 
 class WorkDetail {

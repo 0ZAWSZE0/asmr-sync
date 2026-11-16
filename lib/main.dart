@@ -140,10 +140,7 @@ class _AppHomeState extends State<_AppHome> {
           const VerticalDivider(width: 1),
           Expanded(
             child: switch (_selectedIndex) {
-              1 => DiscoveryPage(
-                controller: widget.controller,
-                state: state,
-              ),
+              1 => DiscoveryPage(controller: widget.controller, state: state),
               4 => _SettingsPage(controller: widget.controller, state: state),
               _ => const _PlannedPage(),
             },
@@ -214,6 +211,11 @@ class _SettingsPageState extends State<_SettingsPage> {
   late final TextEditingController _accountPasswordController;
   late final TextEditingController _libraryRootController;
   late final TextEditingController _finalizeDirectoryController;
+  late final TextEditingController _maxConcurrentWorksController;
+  late final TextEditingController _filesPerWorkController;
+  late final TextEditingController _timeoutSecondsController;
+  late final TextEditingController _speedLimitController;
+  late final TextEditingController _maxRetriesController;
 
   @override
   void initState() {
@@ -226,6 +228,21 @@ class _SettingsPageState extends State<_SettingsPage> {
     _finalizeDirectoryController = TextEditingController(
       text: widget.state.finalizeDirectory,
     );
+    _maxConcurrentWorksController = TextEditingController(
+      text: widget.state.maxConcurrentWorks.toString(),
+    );
+    _filesPerWorkController = TextEditingController(
+      text: widget.state.filesPerWork.toString(),
+    );
+    _timeoutSecondsController = TextEditingController(
+      text: widget.state.timeoutSeconds.toString(),
+    );
+    _speedLimitController = TextEditingController(
+      text: widget.state.speedLimitBytesPerSecond.toString(),
+    );
+    _maxRetriesController = TextEditingController(
+      text: widget.state.maxRetries.toString(),
+    );
   }
 
   @override
@@ -237,6 +254,20 @@ class _SettingsPageState extends State<_SettingsPage> {
     }
     _syncText(_libraryRootController, widget.state.libraryRoot);
     _syncText(_finalizeDirectoryController, widget.state.finalizeDirectory);
+    _syncText(
+      _maxConcurrentWorksController,
+      widget.state.maxConcurrentWorks.toString(),
+    );
+    _syncText(_filesPerWorkController, widget.state.filesPerWork.toString());
+    _syncText(
+      _timeoutSecondsController,
+      widget.state.timeoutSeconds.toString(),
+    );
+    _syncText(
+      _speedLimitController,
+      widget.state.speedLimitBytesPerSecond.toString(),
+    );
+    _syncText(_maxRetriesController, widget.state.maxRetries.toString());
   }
 
   void _syncText(TextEditingController controller, String value) {
@@ -254,6 +285,11 @@ class _SettingsPageState extends State<_SettingsPage> {
     _accountPasswordController.dispose();
     _libraryRootController.dispose();
     _finalizeDirectoryController.dispose();
+    _maxConcurrentWorksController.dispose();
+    _filesPerWorkController.dispose();
+    _timeoutSecondsController.dispose();
+    _speedLimitController.dispose();
+    _maxRetriesController.dispose();
     super.dispose();
   }
 
@@ -330,12 +366,108 @@ class _SettingsPageState extends State<_SettingsPage> {
                               widget.controller.setFinalizeDirectoryDraft,
                         ),
                         const SizedBox(height: 24),
+                        Text('下载资源限制', style: theme.textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        Text(
+                          '每个文件固定使用单连接。默认同时下载 1 个 Work、每个 Work 并行 2 个文件、重试 3 次且不限速。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 16,
+                          runSpacing: 16,
+                          children: [
+                            SizedBox(
+                              width: 220,
+                              child: TextField(
+                                key: const Key('maxConcurrentWorksField'),
+                                controller: _maxConcurrentWorksController,
+                                enabled: !state.busy,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: '同时下载的 Work 数',
+                                  helperText: '1 到 8',
+                                ),
+                                onChanged: widget
+                                    .controller
+                                    .setMaxConcurrentWorksDraft,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 220,
+                              child: TextField(
+                                key: const Key('filesPerWorkField'),
+                                controller: _filesPerWorkController,
+                                enabled: !state.busy,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: '每个 Work 并行文件数',
+                                  helperText: '1 到 16',
+                                ),
+                                onChanged:
+                                    widget.controller.setFilesPerWorkDraft,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 220,
+                              child: TextField(
+                                key: const Key('downloadTimeoutField'),
+                                controller: _timeoutSecondsController,
+                                enabled: !state.busy,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: '网络超时（秒）',
+                                  helperText: '1 到 3600',
+                                ),
+                                onChanged:
+                                    widget.controller.setTimeoutSecondsDraft,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 220,
+                              child: TextField(
+                                key: const Key('speedLimitField'),
+                                controller: _speedLimitController,
+                                enabled: !state.busy,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: '限速（字节/秒）',
+                                  helperText: '0 表示不限速',
+                                ),
+                                onChanged: widget
+                                    .controller
+                                    .setSpeedLimitBytesPerSecondDraft,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 220,
+                              child: TextField(
+                                key: const Key('maxRetriesField'),
+                                controller: _maxRetriesController,
+                                enabled: !state.busy,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  border: OutlineInputBorder(),
+                                  labelText: '最大重试次数',
+                                  helperText: '0 到 10',
+                                ),
+                                onChanged: widget.controller.setMaxRetriesDraft,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
                         Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           spacing: 16,
                           runSpacing: 8,
                           children: [
                             FilledButton.icon(
+                              key: const Key('saveSettingsButton'),
                               onPressed: state.busy
                                   ? null
                                   : widget.controller.saveSettings,

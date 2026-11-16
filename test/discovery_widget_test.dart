@@ -12,7 +12,11 @@ class FakeDiscoveryController extends AppController {
   String? openedWorkId;
   bool detailClosed = false;
   bool downloadStarted = false;
+  bool downloadPaused = false;
+  bool downloadResumed = false;
+  bool downloadRestarted = false;
   bool downloadCancelled = false;
+  bool stagingCleaned = false;
 
   @override
   AppState get state => _state;
@@ -87,8 +91,32 @@ class FakeDiscoveryController extends AppController {
   }
 
   @override
+  Future<void> pauseActiveDownload() async {
+    downloadPaused = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> resumeActiveDownload() async {
+    downloadResumed = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> restartActiveDownload() async {
+    downloadRestarted = true;
+    notifyListeners();
+  }
+
+  @override
   Future<void> cancelActiveDownload() async {
     downloadCancelled = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> cleanupActiveDownloadStaging() async {
+    stagingCleaned = true;
     notifyListeners();
   }
 }
@@ -255,6 +283,9 @@ void main() {
         totalBytes: 16,
         currentFileBytes: 3,
         currentFileSizeBytes: 5,
+        activeFiles: 1,
+        retryAttempt: 0,
+        maxRetries: 3,
       );
       final controller = FakeDiscoveryController(
         const AppState(
@@ -294,6 +325,9 @@ void main() {
       totalBytes: 16,
       currentFileBytes: 3,
       currentFileSizeBytes: 5,
+      activeFiles: 0,
+      retryAttempt: 3,
+      maxRetries: 3,
       stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
       errorCode: 'download_http_error',
       errorMessage: 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
@@ -315,6 +349,117 @@ void main() {
     expect(find.byKey(const Key('downloadError')), findsOneWidget);
     expect(find.text('ASMR.one 拒绝或无法提供下载文件，请稍后重试。'), findsOneWidget);
     expect(find.textContaining(r'可恢复暂存：D:\ASMR Sync\temp'), findsOneWidget);
+  });
+
+  testWidgets('paused download offers resume and explicit staging cleanup', (
+    tester,
+  ) async {
+    const task = DownloadTaskView(
+      taskId: 'task-1',
+      workId: 'RJ01700554',
+      state: DownloadTaskState.paused,
+      completedFiles: 1,
+      totalFiles: 3,
+      transferredBytes: 12,
+      totalBytes: 16,
+      currentFileBytes: 0,
+      currentFileSizeBytes: 0,
+      activeFiles: 0,
+      retryAttempt: 0,
+      maxRetries: 3,
+      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      errorCode: 'download_paused',
+      errorMessage: '下载已暂停，可从暂存文件继续。',
+    );
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        selectedWork: detail,
+        downloadTask: task,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('pauseDownloadButton')), findsNothing);
+    expect(find.byKey(const Key('resumeDownloadButton')), findsOneWidget);
+    expect(
+      find.byKey(const Key('cleanupDownloadStagingButton')),
+      findsOneWidget,
+    );
+    expect(find.text('下载已暂停，可从暂存文件继续。'), findsOneWidget);
+
+    final resumeButton = find.byKey(const Key('resumeDownloadButton'));
+    await tester.ensureVisible(resumeButton);
+    await tester.pump();
+    await tester.tap(resumeButton);
+    await tester.pump();
+    final pauseCleanup = find.byKey(const Key('cleanupDownloadStagingButton'));
+    await tester.ensureVisible(pauseCleanup);
+    await tester.pump();
+    await tester.tap(pauseCleanup);
+    await tester.pump();
+    expect(controller.downloadResumed, isTrue);
+    expect(controller.stagingCleaned, isTrue);
+  });
+
+  testWidgets('failed download offers restart and staging cleanup', (
+    tester,
+  ) async {
+    const task = DownloadTaskView(
+      taskId: 'task-1',
+      workId: 'RJ01700554',
+      state: DownloadTaskState.failed,
+      completedFiles: 1,
+      totalFiles: 3,
+      transferredBytes: 12,
+      totalBytes: 16,
+      currentFileBytes: 0,
+      currentFileSizeBytes: 0,
+      activeFiles: 0,
+      retryAttempt: 3,
+      maxRetries: 3,
+      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      errorCode: 'download_http_error',
+      errorMessage: 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
+    );
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        selectedWork: detail,
+        downloadTask: task,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('restartDownloadButton')), findsOneWidget);
+    expect(
+      find.byKey(const Key('cleanupDownloadStagingButton')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('downloadRetryCount')), findsOneWidget);
+
+    final restartButton = find.byKey(const Key('restartDownloadButton'));
+    await tester.ensureVisible(restartButton);
+    await tester.pump();
+    await tester.tap(restartButton);
+    await tester.pump();
+    final failedCleanup = find.byKey(const Key('cleanupDownloadStagingButton'));
+    await tester.ensureVisible(failedCleanup);
+    await tester.pump();
+    await tester.tap(failedCleanup);
+    await tester.pump();
+    expect(controller.downloadRestarted, isTrue);
+    expect(controller.stagingCleaned, isTrue);
   });
 
   testWidgets('catalog errors are visible in the discovery page', (

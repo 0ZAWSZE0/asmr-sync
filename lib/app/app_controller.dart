@@ -65,6 +65,7 @@ enum DownloadTaskState {
   queued,
   preparing,
   downloading,
+  paused,
   finalizing,
   completed,
   failed,
@@ -85,6 +86,9 @@ class DownloadTaskView {
     required this.totalBytes,
     required this.currentFileBytes,
     required this.currentFileSizeBytes,
+    required this.activeFiles,
+    required this.retryAttempt,
+    required this.maxRetries,
     this.stagingPath,
     this.errorCode,
     this.errorMessage,
@@ -100,6 +104,9 @@ class DownloadTaskView {
   final int totalBytes;
   final int currentFileBytes;
   final int currentFileSizeBytes;
+  final int activeFiles;
+  final int retryAttempt;
+  final int maxRetries;
   final String? stagingPath;
   final String? errorCode;
   final String? errorMessage;
@@ -110,6 +117,7 @@ class DownloadTaskView {
     DownloadTaskState.downloading ||
     DownloadTaskState.finalizing ||
     DownloadTaskState.cancelling => true,
+    DownloadTaskState.paused ||
     DownloadTaskState.completed ||
     DownloadTaskState.failed ||
     DownloadTaskState.cancelled => false,
@@ -143,6 +151,11 @@ class AppState {
     this.dataDirectory = '',
     this.tempDirectory = '',
     this.databasePath = '',
+    this.maxConcurrentWorks = 1,
+    this.filesPerWork = 2,
+    this.timeoutSeconds = 300,
+    this.speedLimitBytesPerSecond = 0,
+    this.maxRetries = 3,
     this.accountStatus = AccountStatus.loggedOut,
     this.accountUserName,
     this.accountError,
@@ -167,6 +180,11 @@ class AppState {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final int maxConcurrentWorks;
+  final int filesPerWork;
+  final int timeoutSeconds;
+  final int speedLimitBytesPerSecond;
+  final int maxRetries;
   final AccountStatus accountStatus;
   final String? accountUserName;
   final String? accountError;
@@ -191,6 +209,11 @@ class AppState {
     String? dataDirectory,
     String? tempDirectory,
     String? databasePath,
+    int? maxConcurrentWorks,
+    int? filesPerWork,
+    int? timeoutSeconds,
+    int? speedLimitBytesPerSecond,
+    int? maxRetries,
     AccountStatus? accountStatus,
     String? accountUserName,
     String? accountError,
@@ -222,6 +245,12 @@ class AppState {
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
       databasePath: databasePath ?? this.databasePath,
+      maxConcurrentWorks: maxConcurrentWorks ?? this.maxConcurrentWorks,
+      filesPerWork: filesPerWork ?? this.filesPerWork,
+      timeoutSeconds: timeoutSeconds ?? this.timeoutSeconds,
+      speedLimitBytesPerSecond:
+          speedLimitBytesPerSecond ?? this.speedLimitBytesPerSecond,
+      maxRetries: maxRetries ?? this.maxRetries,
       accountStatus: accountStatus ?? this.accountStatus,
       accountUserName: clearAccountUserName
           ? null
@@ -262,6 +291,16 @@ abstract class AppController extends ChangeNotifier {
 
   Future<void> saveSettings();
 
+  void setMaxConcurrentWorksDraft(String value) {}
+
+  void setFilesPerWorkDraft(String value) {}
+
+  void setTimeoutSecondsDraft(String value) {}
+
+  void setSpeedLimitBytesPerSecondDraft(String value) {}
+
+  void setMaxRetriesDraft(String value) {}
+
   Future<void> login({required String name, required String password});
 
   Future<void> logout();
@@ -276,5 +315,13 @@ abstract class AppController extends ChangeNotifier {
 
   Future<void> startSelectedWorkDownload();
 
+  Future<void> pauseActiveDownload() async {}
+
+  Future<void> resumeActiveDownload() async {}
+
+  Future<void> restartActiveDownload() async {}
+
   Future<void> cancelActiveDownload();
+
+  Future<void> cleanupActiveDownloadStaging() async {}
 }

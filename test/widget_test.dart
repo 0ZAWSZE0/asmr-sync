@@ -10,6 +10,11 @@ class FakeAppController extends AppController {
   AppState _state;
   String? savedLibraryRoot;
   String? savedFinalizeDirectory;
+  int? savedMaxConcurrentWorks;
+  int? savedFilesPerWork;
+  int? savedTimeoutSeconds;
+  int? savedSpeedLimit;
+  int? savedMaxRetries;
   String? submittedName;
   String? submittedPassword;
   int logoutCalls = 0;
@@ -33,9 +38,44 @@ class FakeAppController extends AppController {
   }
 
   @override
+  void setMaxConcurrentWorksDraft(String value) {
+    _state = _state.copyWith(maxConcurrentWorks: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
+  void setFilesPerWorkDraft(String value) {
+    _state = _state.copyWith(filesPerWork: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
+  void setTimeoutSecondsDraft(String value) {
+    _state = _state.copyWith(timeoutSeconds: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
+  void setSpeedLimitBytesPerSecondDraft(String value) {
+    _state = _state.copyWith(speedLimitBytesPerSecond: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
+  void setMaxRetriesDraft(String value) {
+    _state = _state.copyWith(maxRetries: int.tryParse(value));
+    notifyListeners();
+  }
+
+  @override
   Future<void> saveSettings() async {
     savedLibraryRoot = _state.libraryRoot;
     savedFinalizeDirectory = _state.finalizeDirectory;
+    savedMaxConcurrentWorks = _state.maxConcurrentWorks;
+    savedFilesPerWork = _state.filesPerWork;
+    savedTimeoutSeconds = _state.timeoutSeconds;
+    savedSpeedLimit = _state.speedLimitBytesPerSecond;
+    savedMaxRetries = _state.maxRetries;
     _state = _state.copyWith(notice: '设置已保存');
     notifyListeners();
   }
@@ -115,12 +155,51 @@ void main() {
       find.byKey(const Key('finalizeDirectoryField')),
       r'E:\Kikoeru-finalize',
     );
-    await tester.tap(find.text('保存设置'));
+    final saveButton = find.byKey(const Key('saveSettingsButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.pump();
+    tester.widget<FilledButton>(saveButton).onPressed!();
     await tester.pump();
 
     expect(controller.savedLibraryRoot, r'E:\Kikoeru');
     expect(controller.savedFinalizeDirectory, r'E:\Kikoeru-finalize');
     expect(find.text('设置已保存'), findsOneWidget);
+  });
+
+  testWidgets('user can configure and save download resource limits', (
+    tester,
+  ) async {
+    final controller = FakeAppController(const AppState(initialized: true));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+
+    expect(find.text('下载资源限制'), findsOneWidget);
+    expect(find.textContaining('每个文件固定使用单连接'), findsOneWidget);
+    expect(find.byKey(const Key('maxConcurrentWorksField')), findsOneWidget);
+    expect(find.byKey(const Key('filesPerWorkField')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTimeoutField')), findsOneWidget);
+    expect(find.byKey(const Key('speedLimitField')), findsOneWidget);
+    expect(find.byKey(const Key('maxRetriesField')), findsOneWidget);
+
+    final maxConcurrentField = find.byKey(const Key('maxConcurrentWorksField'));
+    await tester.ensureVisible(maxConcurrentField);
+    await tester.enterText(maxConcurrentField, '2');
+    await tester.enterText(find.byKey(const Key('filesPerWorkField')), '3');
+    await tester.enterText(find.byKey(const Key('downloadTimeoutField')), '45');
+    await tester.enterText(find.byKey(const Key('speedLimitField')), '1500000');
+    await tester.enterText(find.byKey(const Key('maxRetriesField')), '4');
+    final saveButton = find.byKey(const Key('saveSettingsButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.tap(saveButton);
+    await tester.pump();
+
+    expect(controller.savedMaxConcurrentWorks, 2);
+    expect(controller.savedFilesPerWork, 3);
+    expect(controller.savedTimeoutSeconds, 45);
+    expect(controller.savedSpeedLimit, 1500000);
+    expect(controller.savedMaxRetries, 4);
   });
 
   testWidgets('logged-out user can submit ASMR.one credentials', (

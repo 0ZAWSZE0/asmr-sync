@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use serde::{Deserialize, Serialize};
 
 use crate::application::{ApplicationCore, PlatformVolumeResolver};
 use crate::asmr_one::{AsmrOneApi, DEFAULT_ASMR_ONE_API_BASE_URL, HttpAsmrOneApi};
@@ -59,9 +60,31 @@ impl AccountView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadSettingsView {
+    pub max_concurrent_works: i32,
+    pub files_per_work: i32,
+    pub timeout_seconds: i32,
+    pub speed_limit_bytes_per_second: i32,
+    pub max_retries: i32,
+}
+
+impl Default for DownloadSettingsView {
+    fn default() -> Self {
+        Self {
+            max_concurrent_works: 1,
+            files_per_work: 2,
+            timeout_seconds: 300,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
     pub library_root: Option<String>,
     pub finalize_directory: Option<String>,
+    pub download: DownloadSettingsView,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,11 +118,12 @@ pub struct WorkDetail {
     pub tree: Vec<RemoteFileEntry>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadTaskState {
     Queued,
     Preparing,
     Downloading,
+    Paused,
     Finalizing,
     Completed,
     Failed,
@@ -107,7 +131,7 @@ pub enum DownloadTaskState {
     Cancelled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadTaskView {
     pub task_id: String,
     pub work_id: String,
@@ -119,6 +143,9 @@ pub struct DownloadTaskView {
     pub total_bytes: i64,
     pub current_file_bytes: i64,
     pub current_file_size_bytes: i64,
+    pub active_files: i32,
+    pub retry_attempt: i32,
+    pub max_retries: i32,
     pub staging_path: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
@@ -203,6 +230,13 @@ impl ApplicationApi {
         self.inner.save_settings(library_root, finalize_directory)
     }
 
+    pub fn save_download_settings(
+        &self,
+        settings: DownloadSettingsView,
+    ) -> Result<AppSnapshot, AppError> {
+        self.inner.save_download_settings(settings)
+    }
+
     pub async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
         self.inner.resolve_work(input).await
     }
@@ -227,8 +261,28 @@ impl ApplicationApi {
         Ok(self.inner.download_task(&task_id))
     }
 
+    pub fn download_tasks(&self) -> Vec<DownloadTaskView> {
+        self.inner.download_tasks()
+    }
+
+    pub fn pause_download(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
+        self.inner.pause_download(&task_id)
+    }
+
+    pub fn resume_download(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
+        self.inner.resume_download(&task_id)
+    }
+
+    pub fn restart_download(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
+        self.inner.restart_download(&task_id)
+    }
+
     pub fn cancel_download(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
         self.inner.cancel_download(&task_id)
+    }
+
+    pub fn cleanup_download_staging(&self, task_id: String) -> Result<DownloadTaskView, AppError> {
+        self.inner.cleanup_download_staging(&task_id)
     }
 }
 

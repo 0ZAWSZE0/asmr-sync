@@ -67,6 +67,7 @@ dependencies = [
  "async-trait",
  "flutter_rust_bridge",
  "httpmock",
+ "libc",
  "reqwest",
  "rusqlite",
  "serde",
