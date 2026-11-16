@@ -487,7 +487,7 @@ void main() {
       activeFiles: 0,
       retryAttempt: 3,
       maxRetries: 3,
-      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      stagingPath: r'D:\ASMR Sync\temp\RJ01700554',
       errorCode: 'download_http_error',
       errorMessage: 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
     );
@@ -527,7 +527,7 @@ void main() {
       activeFiles: 0,
       retryAttempt: 0,
       maxRetries: 3,
-      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      stagingPath: r'D:\ASMR Sync\temp\RJ01700554',
       errorCode: 'download_paused',
       errorMessage: '下载已暂停，可从暂存文件继续。',
     );
@@ -585,7 +585,7 @@ void main() {
       activeFiles: 0,
       retryAttempt: 3,
       maxRetries: 3,
-      stagingPath: r'D:\ASMR Sync\temp\downloads\task-1\RJ01700554',
+      stagingPath: r'D:\ASMR Sync\temp\RJ01700554',
       errorCode: 'download_http_error',
       errorMessage: 'ASMR.one 拒绝或无法提供下载文件，请稍后重试。',
     );

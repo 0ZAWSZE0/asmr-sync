@@ -44,16 +44,18 @@ AutomaticSourceConfig sourceConfig({
     topN: 30,
     pageStart: 2,
     pageEnd: 3,
-    subtitleOnly: true,
-    ageCategories: const ['r15'],
-    releaseFrom: '2026-01-01',
-    releaseTo: '2026-12-31',
-    circles: const ['Fixture circle'],
-    voiceActors: const ['Fixture VA'],
-    tags: const ['Fixture tag'],
-    minRating: 4.5,
-    minSales: 1000,
-    exclusionRules: const [],
+    filters: const AutomaticSourceFilterConfig(
+      subtitleOnly: true,
+      ageCategories: ['r15'],
+      releaseFrom: '2026-01-01',
+      releaseTo: '2026-12-31',
+      circles: ['Fixture circle'],
+      voiceActors: ['Fixture VA'],
+      tags: ['Fixture tag'],
+      minRating: 4.5,
+      minSales: 1000,
+      exclusionRules: [],
+    ),
   );
 }
 

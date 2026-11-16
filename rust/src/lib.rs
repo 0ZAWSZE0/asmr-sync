@@ -4,6 +4,7 @@ mod account_session;
 pub mod api;
 mod application;
 mod asmr_one;
+mod automatic_budget;
 mod automatic_source;
 mod catalog;
 mod credential_vault;

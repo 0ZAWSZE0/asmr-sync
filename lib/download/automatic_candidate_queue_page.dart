@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../ui/formatters.dart';
+import 'download_task_card.dart';
 
 class AutomaticCandidateQueuePage extends StatelessWidget {
   const AutomaticCandidateQueuePage({
@@ -32,10 +34,10 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('待处理候选', style: theme.textTheme.headlineSmall),
+                    Text('下载管理', style: theme.textTheme.headlineSmall),
                     const SizedBox(height: 4),
                     Text(
-                      '自动同步按“暂停任务 → 旧 pending → 新发现候选”执行，并受每日作品和字节预算限制。',
+                      '查看下载队列、速度、进度与操作；自动候选按“暂停任务 → 旧 pending → 新发现候选”执行。',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -61,9 +63,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.sync),
-                    label: Text(
-                      state.automaticSyncRunning ? '正在同步' : '立即同步',
-                    ),
+                    label: Text(state.automaticSyncRunning ? '正在同步' : '立即同步'),
                   ),
                   FilledButton.icon(
                     key: const Key('refreshAutomaticCandidatesButton'),
@@ -100,12 +100,14 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                   ),
                 _AutomaticScheduleSummary(state: state),
                 const SizedBox(height: 20),
+                _DownloadQueueSection(controller: controller, state: state),
+                const SizedBox(height: 20),
                 if (state.automaticCandidateSources.isNotEmpty) ...[
                   _SourceStatusWrap(sources: state.automaticCandidateSources),
                   const SizedBox(height: 20),
                 ],
                 _SectionTitle(
-                  title: '候选',
+                  title: '待处理候选',
                   count: state.automaticCandidateQueue.length,
                   description: '队列顺序保持稳定；自动任务只创建新的 Work Root，不执行 Overlay。',
                 ),
@@ -173,17 +175,15 @@ class _AutomaticScheduleSummary extends StatelessWidget {
           Text(
             '今日自动预算：启动 ${schedule.usage.newWorksStarted} / '
             '${config.maxNewWorksPerDay} 个作品 · 实际下载 '
-            '${_formatBytes(schedule.usage.downloadedBytes)} / '
-            '${_formatBytes(config.maxDownloadBytesPerDay)}',
+            '${formatByteCount(schedule.usage.downloadedBytes)} / '
+            '${formatByteCount(config.maxDownloadBytesPerDay)}',
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            lastRun == null
-                ? '上次自动同步：尚未运行'
-                : '上次结果：${lastRun.message}',
+            lastRun == null ? '上次自动同步：尚未运行' : '上次结果：${lastRun.message}',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -261,7 +261,7 @@ class _PendingCandidateCard extends StatelessWidget {
                           Chip(
                             label: Text(
                               candidate.sourceLabel.isEmpty
-                                  ? _sourceLabel(candidate.source)
+                                  ? automaticSourceLabel(candidate.source)
                                   : candidate.sourceLabel,
                             ),
                             visualDensity: VisualDensity.compact,
@@ -328,9 +328,9 @@ class _PendingCandidateCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
               ),
               Text(
-                '${_formatBytes(task.transferredBytes)} / ${_formatBytes(task.totalBytes)}'
-                ' · 当前文件 ${_formatBytes(task.currentFileBytes)} / '
-                '${_formatBytes(task.currentFileSizeBytes)}',
+                '${formatByteCount(task.transferredBytes)} / ${formatByteCount(task.totalBytes)}'
+                ' · 当前文件 ${formatByteCount(task.currentFileBytes)} / '
+                '${formatByteCount(task.currentFileSizeBytes)}',
                 key: Key('candidateProgressBytes-${item.queueId}'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -350,7 +350,7 @@ class _PendingCandidateCard extends StatelessWidget {
                 _Stat(
                   key: Key('candidatePlannedSize-${item.queueId}'),
                   label: '预计大小',
-                  value: _formatBytes(item.plannedSizeBytes),
+                  value: formatByteCount(item.plannedSizeBytes),
                 ),
                 _Stat(label: 'Queue ID', value: '${item.queueId}'),
               ],
@@ -390,6 +390,69 @@ class _PendingCandidateCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DownloadQueueSection extends StatelessWidget {
+  const _DownloadQueueSection({required this.controller, required this.state});
+
+  final AppController controller;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final byId = <String, DownloadTaskView>{
+      for (final task in state.downloadTasks) task.taskId: task,
+      if (state.downloadTask != null)
+        state.downloadTask!.taskId: state.downloadTask!,
+    };
+    final tasks = byId.values.toList(growable: false)
+      ..sort((left, right) {
+        final rank = _taskRank(left.state).compareTo(_taskRank(right.state));
+        return rank != 0 ? rank : left.taskId.compareTo(right.taskId);
+      });
+    return Card(
+      key: const Key('downloadQueue'),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('下载队列（${tasks.length}）', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              '手动与自动任务统一显示；暂停后保留暂存，失败后可重试或清理。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (tasks.isEmpty)
+              _EmptyState(message: '当前没有下载任务。')
+            else
+              for (final task in tasks) ...[
+                DownloadTaskCard(controller: controller, task: task),
+                const SizedBox(height: 8),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+int _taskRank(DownloadTaskState state) {
+  return switch (state) {
+    DownloadTaskState.downloading => 0,
+    DownloadTaskState.preparing => 1,
+    DownloadTaskState.finalizing => 2,
+    DownloadTaskState.queued => 3,
+    DownloadTaskState.paused => 4,
+    DownloadTaskState.cancelling => 5,
+    DownloadTaskState.failed => 6,
+    DownloadTaskState.cancelled => 7,
+    DownloadTaskState.completed => 8,
+  };
 }
 
 class _SkippedCandidateCard extends StatelessWidget {
@@ -433,7 +496,7 @@ class _SkippedCandidateCard extends StatelessWidget {
                       ),
                       Text(
                         candidate.sourceLabel.isEmpty
-                            ? _sourceLabel(candidate.source)
+                            ? automaticSourceLabel(candidate.source)
                             : candidate.sourceLabel,
                         style: theme.textTheme.bodySmall,
                       ),
@@ -484,7 +547,7 @@ class _SourceStatusWrap extends StatelessWidget {
               size: 18,
             ),
             label: Text(
-              '${source.sourceLabel.isEmpty ? _sourceLabel(source.kind) : source.sourceLabel}'
+              '${source.sourceLabel.isEmpty ? automaticSourceLabel(source.kind) : source.sourceLabel}'
               ' · ${_sourceStateLabel(source.state)}'
               ' · ${source.candidateCount}',
               style: theme.textTheme.bodySmall,
@@ -596,15 +659,6 @@ class _ErrorBanner extends StatelessWidget {
   }
 }
 
-String _sourceLabel(AutomaticSourceKind kind) {
-  return switch (kind) {
-    AutomaticSourceKind.popular => '热门',
-    AutomaticSourceKind.recommended => '推荐',
-    AutomaticSourceKind.playlist => '播放列表',
-    AutomaticSourceKind.savedSearch => '保存搜索',
-  };
-}
-
 String _sourceStateLabel(AutomaticSourcePreviewState state) {
   return switch (state) {
     AutomaticSourcePreviewState.disabled => '已禁用',
@@ -649,18 +703,4 @@ Color _candidateStatusColor(
     AutomaticCandidateQueueStatus.pending ||
     AutomaticCandidateQueueStatus.active => theme.colorScheme.primary,
   };
-}
-
-String _formatBytes(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-  final units = ['KB', 'MB', 'GB', 'TB'];
-  var value = bytes / 1024;
-  var unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex++;
-  }
-  return '${value.toStringAsFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}';
 }

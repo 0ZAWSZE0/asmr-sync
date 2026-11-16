@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../ui/formatters.dart';
 
 class DiscoveryPage extends StatefulWidget {
   const DiscoveryPage({
@@ -354,7 +355,7 @@ class _WorkDetailPanel extends StatelessWidget {
                         ),
                         _MetadataRow(
                           label: '总大小',
-                          value: _formatBytes(work.totalSizeBytes),
+                          value: formatByteCount(work.totalSizeBytes),
                         ),
                         const SizedBox(height: 18),
                         _DownloadPanel(
@@ -554,7 +555,7 @@ class _DownloadPanel extends StatelessWidget {
             ),
             const SizedBox(height: 3),
             Text(
-              '选中大小 ${_formatBytes(state.selectedSizeBytes)}',
+              '选中大小 ${formatByteCount(state.selectedSizeBytes)}',
               key: const Key('downloadSelectionSize'),
               style: theme.textTheme.bodySmall,
             ),
@@ -604,8 +605,8 @@ class _DownloadPanel extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '${_formatBytes(task.transferredBytes)} / '
-                '${_formatBytes(task.totalBytes)}',
+                '${formatByteCount(task.transferredBytes)} / '
+                '${formatByteCount(task.totalBytes)}',
                 key: const Key('downloadOverallBytes'),
                 style: theme.textTheme.bodySmall,
               ),
@@ -626,8 +627,8 @@ class _DownloadPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${_formatBytes(task.currentFileBytes)} / '
-                  '${_formatBytes(task.currentFileSizeBytes)}',
+                  '${formatByteCount(task.currentFileBytes)} / '
+                  '${formatByteCount(task.currentFileSizeBytes)}',
                   key: const Key('downloadCurrentFileBytes'),
                   style: theme.textTheme.bodySmall,
                 ),
@@ -878,7 +879,7 @@ class _RemoteTreeRow extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Text(
-              entry.isDirectory ? '文件夹' : _formatBytes(entry.sizeBytes),
+              entry.isDirectory ? '文件夹' : formatByteCount(entry.sizeBytes),
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -1043,18 +1044,4 @@ List<String> _descendantFilePaths(WorkDetailView work, String directoryPath) {
       )
       .map((entry) => entry.path)
       .toList(growable: false);
-}
-
-String _formatBytes(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  var value = bytes / 1024;
-  var unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  return '${value.toStringAsFixed(1)} ${units[unitIndex]}';
 }

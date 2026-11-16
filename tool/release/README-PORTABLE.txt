@@ -5,7 +5,7 @@ ASMR Sync 便携版（Windows x64）
 2. 将整个 asmr-sync 文件夹放在当前用户有写权限的位置，例如桌面或 D:\Apps。
    不要直接放到需要管理员权限的 C:\Program Files 下运行。
 3. 双击 asmr_sync.exe。首次启动会在程序目录创建 data\asmr_sync.sqlite3、
-   data\logs\ 和 temp\downloads\ 等运行时内容。
+   data\logs\ 和 temp\RJxxxx\ 等运行时内容。
 
 目录说明
 - asmr_sync.exe、*.dll：程序和原生运行库。

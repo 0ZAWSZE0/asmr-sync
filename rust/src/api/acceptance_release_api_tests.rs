@@ -70,16 +70,18 @@ fn popular_source_config() -> AutomaticSourceConfigView {
         top_n: 1,
         page_start: 1,
         page_end: 1,
-        subtitle_only: true,
-        age_categories: vec![],
-        release_from: None,
-        release_to: None,
-        circles: vec![],
-        voice_actors: vec![],
-        tags: vec![],
-        min_rating: None,
-        min_sales: None,
-        exclusion_rules: vec![],
+        filters: crate::api::AutomaticSourceFilterView {
+            subtitle_only: true,
+            age_categories: vec![],
+            release_from: None,
+            release_to: None,
+            circles: vec![],
+            voice_actors: vec![],
+            tags: vec![],
+            min_rating: None,
+            min_sales: None,
+            exclusion_rules: vec![],
+        },
     }
 }
 

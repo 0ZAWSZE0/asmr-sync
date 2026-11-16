@@ -206,16 +206,18 @@ fn source_config(kind: AutomaticSourceKind) -> AutomaticSourceConfigView {
         top_n: 20,
         page_start: 1,
         page_end: 1,
-        subtitle_only: false,
-        age_categories: vec![],
-        release_from: None,
-        release_to: None,
-        circles: vec![],
-        voice_actors: vec![],
-        tags: vec![],
-        min_rating: None,
-        min_sales: None,
-        exclusion_rules: vec![],
+        filters: crate::api::AutomaticSourceFilterView {
+            subtitle_only: false,
+            age_categories: vec![],
+            release_from: None,
+            release_to: None,
+            circles: vec![],
+            voice_actors: vec![],
+            tags: vec![],
+            min_rating: None,
+            min_sales: None,
+            exclusion_rules: vec![],
+        },
     }
 }
 
@@ -535,7 +537,7 @@ async fn refresh_applies_exclusions_before_audio_priority_and_explains_every_ski
     })
     .expect("global FLAC exclusion should save");
     let mut config = source_config(AutomaticSourceKind::Popular);
-    config.exclusion_rules = vec![
+    config.filters.exclusion_rules = vec![
         super::ExclusionRuleInput {
             kind: super::ExclusionRuleKind::FolderPrefix,
             value: "bonus".to_owned(),

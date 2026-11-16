@@ -618,16 +618,7 @@ class AutomaticSourceConfigView {
   final int topN;
   final int pageStart;
   final int pageEnd;
-  final bool subtitleOnly;
-  final List<String> ageCategories;
-  final String? releaseFrom;
-  final String? releaseTo;
-  final List<String> circles;
-  final List<String> voiceActors;
-  final List<String> tags;
-  final double? minRating;
-  final PlatformInt64? minSales;
-  final List<ExclusionRuleInput> exclusionRules;
+  final AutomaticSourceFilterView filters;
 
   const AutomaticSourceConfigView({
     required this.kind,
@@ -635,16 +626,7 @@ class AutomaticSourceConfigView {
     required this.topN,
     required this.pageStart,
     required this.pageEnd,
-    required this.subtitleOnly,
-    required this.ageCategories,
-    this.releaseFrom,
-    this.releaseTo,
-    required this.circles,
-    required this.voiceActors,
-    required this.tags,
-    this.minRating,
-    this.minSales,
-    required this.exclusionRules,
+    required this.filters,
   });
 
   @override
@@ -654,16 +636,7 @@ class AutomaticSourceConfigView {
       topN.hashCode ^
       pageStart.hashCode ^
       pageEnd.hashCode ^
-      subtitleOnly.hashCode ^
-      ageCategories.hashCode ^
-      releaseFrom.hashCode ^
-      releaseTo.hashCode ^
-      circles.hashCode ^
-      voiceActors.hashCode ^
-      tags.hashCode ^
-      minRating.hashCode ^
-      minSales.hashCode ^
-      exclusionRules.hashCode;
+      filters.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -675,16 +648,7 @@ class AutomaticSourceConfigView {
           topN == other.topN &&
           pageStart == other.pageStart &&
           pageEnd == other.pageEnd &&
-          subtitleOnly == other.subtitleOnly &&
-          ageCategories == other.ageCategories &&
-          releaseFrom == other.releaseFrom &&
-          releaseTo == other.releaseTo &&
-          circles == other.circles &&
-          voiceActors == other.voiceActors &&
-          tags == other.tags &&
-          minRating == other.minRating &&
-          minSales == other.minSales &&
-          exclusionRules == other.exclusionRules;
+          filters == other.filters;
 }
 
 class AutomaticSourceFilterView {
@@ -893,6 +857,7 @@ enum CandidateFilterKind {
   tag,
   rating,
   sales,
+  noAudioFormat,
   exclusionEvaluationUnavailable,
 }
 

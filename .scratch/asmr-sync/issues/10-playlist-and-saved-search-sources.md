@@ -4,14 +4,15 @@
 
 **Blocked by:** 09 (Popular and Recommended Automatic Sources)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; fixture-backed adapter, Rust API, and Flutter controller/widget tests passed. Live playlist/account data remains a human-account smoke item.
 
-- [ ] The user can select one or more playlists or favorite lists and synchronize them up to a configurable page limit.
-- [ ] The user can create, edit, enable, disable, and remove Saved Search Rules.
-- [ ] Saved Search Rules scan newest-first by default and support configurable Top N, date ranges, and page ranges.
-- [ ] Source results are previewable and apply the shared filters and Exclusion Rules.
-- [ ] Authentication failure affects only account-backed sources and produces a login-required state.
-- [ ] Playlist and search behavior is covered with adapter fixtures and the Rust Application API seam; source editing is covered at the App Controller seam.
+- [x] The user can select one or more playlists or favorite lists and synchronize them up to a configurable page limit.
+- [x] The user can create, edit, enable, disable, and remove Saved Search Rules.
+- [x] Saved Search Rules scan newest-first by default and support configurable Top N, date ranges, and page ranges.
+- [x] Source results are previewable and apply the shared filters and Exclusion Rules.
+- [x] Authentication failure affects only account-backed sources and produces a login-required state.
+- [x] Playlist and search behavior is covered with adapter fixtures and the Rust Application API seam; source editing is covered at the App Controller seam.
 
 ## Comments
 

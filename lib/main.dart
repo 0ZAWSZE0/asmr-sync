@@ -10,8 +10,10 @@ import 'logs/rust_log_repository.dart';
 import 'app/rust_app_controller.dart';
 import 'discovery/discovery_page.dart';
 import 'download/automatic_candidate_queue_page.dart';
+import 'home/home_page.dart';
 import 'rules/automatic_sources_card.dart';
 import 'rules/playlist_saved_search_card.dart';
+import 'ui/formatters.dart';
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
@@ -121,7 +123,7 @@ class _AppHome extends StatefulWidget {
 }
 
 class _AppHomeState extends State<_AppHome> {
-  int _selectedIndex = 4;
+  int _selectedIndex = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -186,6 +188,20 @@ class _AppHomeState extends State<_AppHome> {
           const VerticalDivider(width: 1),
           Expanded(
             child: switch (_selectedIndex) {
+              0 => HomePage(
+                controller: widget.controller,
+                state: state,
+                onOpenDownloads: () {
+                  setState(() {
+                    _selectedIndex = 2;
+                  });
+                },
+                onOpenDiscover: () {
+                  setState(() {
+                    _selectedIndex = 1;
+                  });
+                },
+              ),
               1 => DiscoveryPage(controller: widget.controller, state: state),
               2 => AutomaticCandidateQueuePage(
                 controller: widget.controller,
@@ -193,21 +209,17 @@ class _AppHomeState extends State<_AppHome> {
               ),
               3 => _RulesPage(controller: widget.controller, state: state),
               4 => _SettingsPage(controller: widget.controller, state: state),
-              _ => const _PlannedPage(),
+              _ => HomePage(
+                controller: widget.controller,
+                state: state,
+                onOpenDownloads: () {},
+                onOpenDiscover: () {},
+              ),
             },
           ),
         ],
       ),
     );
-  }
-}
-
-class _PlannedPage extends StatelessWidget {
-  const _PlannedPage();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(child: Text('此功能将在后续任务中提供。'));
   }
 }
 
@@ -915,8 +927,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                   Text(
                     '今日预算：启动 ${schedule.usage.newWorksStarted} / '
                     '${config.maxNewWorksPerDay} 个作品 · 实际下载 '
-                    '${_formatByteCount(schedule.usage.downloadedBytes)} / '
-                    '${_formatByteCount(config.maxDownloadBytesPerDay)}',
+                    '${formatByteCount(schedule.usage.downloadedBytes)} / '
+                    '${formatByteCount(config.maxDownloadBytesPerDay)}',
                     key: const Key('automaticBudgetUsage'),
                   ),
                   const SizedBox(height: 4),
@@ -1502,21 +1514,6 @@ String _gigabytesText(int bytes) {
   return gigabytes == gigabytes.roundToDouble()
       ? gigabytes.toStringAsFixed(0)
       : gigabytes.toStringAsFixed(2);
-}
-
-String _formatByteCount(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-  final units = ['KB', 'MB', 'GB', 'TB'];
-  var value = bytes / 1024;
-  var unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex++;
-  }
-  final digits = unitIndex >= 1 ? 2 : (value >= 10 ? 1 : 2);
-  return '${value.toStringAsFixed(digits)} ${units[unitIndex]}';
 }
 
 String _formatScheduleTime(int? epochSeconds, String timezone) {

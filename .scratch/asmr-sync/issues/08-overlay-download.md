@@ -4,15 +4,16 @@
 
 **Blocked by:** 07 (Global Exclusion Rules and Manual Override)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; pre-populated Work Root overlay automation passed. Real SMB/UNC replacement behavior remains a human smoke item.
 
-- [ ] Starting a Manual Task against an existing exact Work Root enters Overlay Download mode.
-- [ ] Only selected files are replaced; unselected existing files remain unchanged.
-- [ ] No backup copy is retained and no manifest or temporary project file is left in the Work Root.
-- [ ] Each destination file is replaced only after its staged replacement is complete and size-verified.
-- [ ] A failure or cancellation leaves existing destination files intact unless they were already replaced by completed files.
-- [ ] The UI clearly distinguishes Overlay Download from creating a new Work Root.
-- [ ] Behavior is covered at the Rust Application API seam with pre-populated Work Root fixtures.
+- [x] Starting a Manual Task against an existing exact Work Root enters Overlay Download mode.
+- [x] Only selected files are replaced; unselected existing files remain unchanged.
+- [x] No backup copy is retained and no manifest or temporary project file is left in the Work Root.
+- [x] Each destination file is replaced only after its staged replacement is complete and size-verified.
+- [x] A failure or cancellation leaves existing destination files intact unless they were already replaced by completed files.
+- [x] The UI clearly distinguishes Overlay Download from creating a new Work Root.
+- [x] Behavior is covered at the Rust Application API seam with pre-populated Work Root fixtures.
 
 ## Comments
 

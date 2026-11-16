@@ -59,16 +59,18 @@ fn popular_config() -> AutomaticSourceConfigView {
         top_n: 37,
         page_start: 2,
         page_end: 3,
-        subtitle_only: true,
-        age_categories: vec!["r15".to_owned()],
-        release_from: Some("2026-01-01".to_owned()),
-        release_to: Some("2026-12-31".to_owned()),
-        circles: vec!["Fixture circle".to_owned()],
-        voice_actors: vec!["Fixture VA".to_owned()],
-        tags: vec!["耳舐め".to_owned()],
-        min_rating: Some(4.5),
-        min_sales: Some(1000),
-        exclusion_rules: vec![],
+        filters: crate::api::AutomaticSourceFilterView {
+            subtitle_only: true,
+            age_categories: vec!["r15".to_owned()],
+            release_from: Some("2026-01-01".to_owned()),
+            release_to: Some("2026-12-31".to_owned()),
+            circles: vec!["Fixture circle".to_owned()],
+            voice_actors: vec!["Fixture VA".to_owned()],
+            tags: vec!["耳舐め".to_owned()],
+            min_rating: Some(4.5),
+            min_sales: Some(1000),
+            exclusion_rules: vec![],
+        },
     }
 }
 
@@ -90,11 +92,11 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
     assert!(!popular.enabled);
     assert_eq!(popular.top_n, 100);
     assert_eq!((popular.page_start, popular.page_end), (1, 1));
-    assert!(popular.subtitle_only);
-    assert!(popular.exclusion_rules.is_empty());
+    assert!(popular.filters.subtitle_only);
+    assert!(popular.filters.exclusion_rules.is_empty());
     assert!(!recommended.enabled);
     assert_eq!(recommended.top_n, 100);
-    assert!(recommended.subtitle_only);
+    assert!(recommended.filters.subtitle_only);
 
     let saved = api
         .save_automatic_source(popular_config())
@@ -110,7 +112,7 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
     recommended.top_n = 14;
     recommended.page_start = 3;
     recommended.page_end = 3;
-    recommended.subtitle_only = false;
+    recommended.filters.subtitle_only = false;
     let saved = api
         .save_automatic_source(recommended.clone())
         .expect("valid recommendation configuration should save");
@@ -164,7 +166,7 @@ fn automatic_source_configuration_rejects_invalid_ranges_and_dates() {
     );
 
     let mut invalid = popular_config();
-    invalid.release_from = Some("2026-02-30".to_owned());
+    invalid.filters.release_from = Some("2026-02-30".to_owned());
     assert_eq!(
         api.save_automatic_source(invalid)
             .expect_err("invalid calendar dates must be rejected")
@@ -205,7 +207,7 @@ async fn automatic_source_preview_returns_included_and_filtered_candidates_and_i
         Arc::new(PlatformVolumeResolver),
         Arc::new(OfflineAsmrOneApi),
         Arc::new(EmptyCredentialVault),
-        Arc::new(CatalogClient::new().expect("catalog client")),
+        Arc::new(StaticCatalog),
         Arc::new(HttpAutomaticSourceService::new(format!(
             "{}/api",
             server.base_url()
@@ -217,14 +219,14 @@ async fn automatic_source_preview_returns_included_and_filtered_candidates_and_i
     config.top_n = 20;
     config.page_start = 1;
     config.page_end = 1;
-    config.age_categories.clear();
-    config.release_from = None;
-    config.release_to = None;
-    config.circles.clear();
-    config.voice_actors.clear();
-    config.tags.clear();
-    config.min_rating = None;
-    config.min_sales = None;
+    config.filters.age_categories.clear();
+    config.filters.release_from = None;
+    config.filters.release_to = None;
+    config.filters.circles.clear();
+    config.filters.voice_actors.clear();
+    config.filters.tags.clear();
+    config.filters.min_rating = None;
+    config.filters.min_sales = None;
     api.save_automatic_source(config)
         .expect("popular source should save");
 
@@ -389,15 +391,15 @@ async fn recommendation_auth_failure_pauses_only_recommendations_and_keeps_popul
     popular_config.top_n = 20;
     popular_config.page_start = 1;
     popular_config.page_end = 1;
-    popular_config.subtitle_only = false;
-    popular_config.age_categories.clear();
-    popular_config.release_from = None;
-    popular_config.release_to = None;
-    popular_config.circles.clear();
-    popular_config.voice_actors.clear();
-    popular_config.tags.clear();
-    popular_config.min_rating = None;
-    popular_config.min_sales = None;
+    popular_config.filters.subtitle_only = false;
+    popular_config.filters.age_categories.clear();
+    popular_config.filters.release_from = None;
+    popular_config.filters.release_to = None;
+    popular_config.filters.circles.clear();
+    popular_config.filters.voice_actors.clear();
+    popular_config.filters.tags.clear();
+    popular_config.filters.min_rating = None;
+    popular_config.filters.min_sales = None;
     api.save_automatic_source(popular_config)
         .expect("popular config should save");
 
@@ -407,16 +409,18 @@ async fn recommendation_auth_failure_pauses_only_recommendations_and_keeps_popul
         top_n: 20,
         page_start: 1,
         page_end: 1,
-        subtitle_only: false,
-        age_categories: vec![],
-        release_from: None,
-        release_to: None,
-        circles: vec![],
-        voice_actors: vec![],
-        tags: vec![],
-        min_rating: None,
-        min_sales: None,
-        exclusion_rules: vec![],
+        filters: crate::api::AutomaticSourceFilterView {
+            subtitle_only: false,
+            age_categories: vec![],
+            release_from: None,
+            release_to: None,
+            circles: vec![],
+            voice_actors: vec![],
+            tags: vec![],
+            min_rating: None,
+            min_sales: None,
+            exclusion_rules: vec![],
+        },
     };
     recommended_config.kind = AutomaticSourceKind::Recommended;
     api.save_automatic_source(recommended_config)
@@ -691,6 +695,73 @@ impl crate::catalog::CatalogService for StaticCatalog {
 }
 
 #[tokio::test]
+async fn preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_audio() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = ApplicationApi::initialize_with_dependencies_services(
+        program_dir.path().to_string_lossy().into_owned(),
+        Arc::new(PlatformVolumeResolver),
+        Arc::new(OfflineAsmrOneApi),
+        Arc::new(EmptyCredentialVault),
+        Arc::new(StaticCatalog),
+        Arc::new(StaticAutomaticSourceService),
+    )
+    .expect("application should initialize");
+    let mut config = popular_config();
+    config.top_n = 20;
+    config.page_start = 1;
+    config.page_end = 1;
+    config.filters.age_categories.clear();
+    config.filters.release_from = None;
+    config.filters.release_to = None;
+    config.filters.circles.clear();
+    config.filters.voice_actors.clear();
+    config.filters.tags.clear();
+    config.filters.min_rating = None;
+    config.filters.min_sales = None;
+    api.save_automatic_source(config)
+        .expect("popular source should save");
+
+    let without_rules = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should read candidate file trees even without exclusions");
+    let included = without_rules
+        .candidates
+        .iter()
+        .find(|candidate| candidate.work_id == "RJ01700001")
+        .expect("audio candidate");
+    assert_eq!(included.status, AutomaticCandidateStatus::Included);
+    assert_eq!(included.estimated_size_bytes, Some(16));
+    assert_eq!(
+        included.size_basis,
+        super::CandidateSizeBasis::RemoteFileTreeTotal
+    );
+
+    api.add_exclusion_rule(super::ExclusionRuleInput {
+        kind: super::ExclusionRuleKind::FileExtension,
+        value: "jpg".to_owned(),
+    })
+    .expect("cover exclusion should save");
+    let with_cover_excluded = api
+        .preview_automatic_sources()
+        .await
+        .expect("preview should evaluate exclusion rules");
+    let candidate = with_cover_excluded
+        .candidates
+        .iter()
+        .find(|candidate| candidate.work_id == "RJ01700001")
+        .expect("audio candidate");
+    assert_eq!(
+        candidate.status,
+        AutomaticCandidateStatus::Included,
+        "excluding a cover must not exclude the whole candidate while audio remains"
+    );
+    assert_eq!(candidate.excluded_files.len(), 1);
+    assert_eq!(candidate.excluded_files[0].path, "cover.jpg");
+    assert_eq!(candidate.estimated_size_bytes, Some(16));
+}
+
+#[tokio::test]
 async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_global_rules() {
     let program_dir = TempDir::new().expect("program directory");
     let api = ApplicationApi::initialize_with_dependencies_services(
@@ -711,15 +782,15 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
     config.top_n = 20;
     config.page_start = 1;
     config.page_end = 1;
-    config.age_categories.clear();
-    config.release_from = None;
-    config.release_to = None;
-    config.circles.clear();
-    config.voice_actors.clear();
-    config.tags.clear();
-    config.min_rating = None;
-    config.min_sales = None;
-    config.exclusion_rules = vec![
+    config.filters.age_categories.clear();
+    config.filters.release_from = None;
+    config.filters.release_to = None;
+    config.filters.circles.clear();
+    config.filters.voice_actors.clear();
+    config.filters.tags.clear();
+    config.filters.min_rating = None;
+    config.filters.min_sales = None;
+    config.filters.exclusion_rules = vec![
         super::ExclusionRuleInput {
             kind: super::ExclusionRuleKind::FileExtension,
             value: ".MP3".to_owned(),
@@ -737,7 +808,7 @@ async fn source_exclusions_supplement_global_rules_for_preview_without_mutating_
         .find(|source| source.kind == AutomaticSourceKind::Popular)
         .expect("popular source");
     assert_eq!(
-        popular.exclusion_rules,
+        popular.filters.exclusion_rules,
         vec![
             super::ExclusionRuleInput {
                 kind: super::ExclusionRuleKind::FileExtension,
@@ -996,15 +1067,15 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
     popular.top_n = 20;
     popular.page_start = 1;
     popular.page_end = 1;
-    popular.subtitle_only = false;
-    popular.age_categories.clear();
-    popular.release_from = None;
-    popular.release_to = None;
-    popular.circles.clear();
-    popular.voice_actors.clear();
-    popular.tags.clear();
-    popular.min_rating = None;
-    popular.min_sales = None;
+    popular.filters.subtitle_only = false;
+    popular.filters.age_categories.clear();
+    popular.filters.release_from = None;
+    popular.filters.release_to = None;
+    popular.filters.circles.clear();
+    popular.filters.voice_actors.clear();
+    popular.filters.tags.clear();
+    popular.filters.min_rating = None;
+    popular.filters.min_sales = None;
     api.save_automatic_source(popular)
         .expect("popular config should save");
     let mut recommended = popular_config();
@@ -1012,15 +1083,15 @@ async fn credential_cleanup_failure_does_not_hide_popular_results_or_unpause_rec
     recommended.top_n = 20;
     recommended.page_start = 1;
     recommended.page_end = 1;
-    recommended.subtitle_only = false;
-    recommended.age_categories.clear();
-    recommended.release_from = None;
-    recommended.release_to = None;
-    recommended.circles.clear();
-    recommended.voice_actors.clear();
-    recommended.tags.clear();
-    recommended.min_rating = None;
-    recommended.min_sales = None;
+    recommended.filters.subtitle_only = false;
+    recommended.filters.age_categories.clear();
+    recommended.filters.release_from = None;
+    recommended.filters.release_to = None;
+    recommended.filters.circles.clear();
+    recommended.filters.voice_actors.clear();
+    recommended.filters.tags.clear();
+    recommended.filters.min_rating = None;
+    recommended.filters.min_sales = None;
     api.save_automatic_source(recommended)
         .expect("recommended config should save");
 

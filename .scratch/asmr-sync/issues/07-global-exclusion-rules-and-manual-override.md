@@ -4,14 +4,15 @@
 
 **Blocked by:** 06 (Manual Download Selection and Audio Priority Shortcut)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; SQLite persistence, matching, temporary override, and picker automation passed.
 
-- [ ] The user can add, edit, and remove global extension and relative-folder-prefix Exclusion Rules.
-- [ ] Exclusion Rules remove matching files from the default Download Selection.
-- [ ] Excluded files remain visible in the manual picker and can be enabled temporarily for that task.
-- [ ] A temporary override expires with the task and does not persist automatically.
-- [ ] Manual selection totals and planned downloads reflect both exclusions and overrides.
-- [ ] Persistence and matching behavior are covered at the Rust Application API seam; the picker override flow is covered at the App Controller seam.
+- [x] The user can add, edit, and remove global extension and relative-folder-prefix Exclusion Rules.
+- [x] Exclusion Rules remove matching files from the default Download Selection.
+- [x] Excluded files remain visible in the manual picker and can be enabled temporarily for that task.
+- [x] A temporary override expires with the task and does not persist automatically.
+- [x] Manual selection totals and planned downloads reflect both exclusions and overrides.
+- [x] Persistence and matching behavior are covered at the Rust Application API seam; the picker override flow is covered at the App Controller seam.
 
 ## Comments
 

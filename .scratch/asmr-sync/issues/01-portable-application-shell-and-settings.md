@@ -4,14 +4,15 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; automated Rust API, controller, widget, analyze, and Windows build verification passed.
 
-- [ ] The application launches from a portable application directory and refuses startup when required application data or temp storage is not writable.
-- [ ] The user can configure and persist the Library Root and finalize directory.
-- [ ] Library Root and finalize-directory validation confirms access, write capability, and the same-volume relationship before accepting the settings.
-- [ ] SQLite-backed local state initializes outside the Library Root.
-- [ ] Settings changes survive restart and do not create files inside the Library Root.
-- [ ] Behavior is covered at the Rust Application API seam and the Flutter App Controller seam.
+- [x] The application launches from a portable application directory and refuses startup when required application data or temp storage is not writable.
+- [x] The user can configure and persist the Library Root and finalize directory.
+- [x] Library Root and finalize-directory validation confirms access, write capability, and the same-volume relationship before accepting the settings.
+- [x] SQLite-backed local state initializes outside the Library Root.
+- [x] Settings changes survive restart and do not create files inside the Library Root.
+- [x] Behavior is covered at the Rust Application API seam and the Flutter App Controller seam.
 
 ## Comments
 
