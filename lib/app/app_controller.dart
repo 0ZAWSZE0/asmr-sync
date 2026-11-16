@@ -342,6 +342,103 @@ class AutomaticSourcePreview {
   final String? accountUserName;
 }
 
+enum AutomaticCandidateQueueStatus { pending }
+
+enum AutomaticCandidateSkipKind {
+  filtered,
+  excluded,
+  noAudioFormat,
+  duplicate,
+  alreadyDownloaded,
+  libraryUnavailable,
+  planningUnavailable,
+}
+
+@immutable
+class AutomaticCandidateQueueItem {
+  const AutomaticCandidateQueueItem({
+    required this.queueId,
+    required this.candidate,
+    required this.status,
+    required this.plannedPaths,
+    required this.plannedCount,
+    required this.plannedSizeBytes,
+    this.reason,
+  });
+
+  final int queueId;
+  final AutomaticCandidate candidate;
+  final AutomaticCandidateQueueStatus status;
+  final List<String> plannedPaths;
+  final int plannedCount;
+  final int plannedSizeBytes;
+  final String? reason;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticCandidateQueueItem &&
+        other.queueId == queueId &&
+        other.candidate == candidate &&
+        other.status == status &&
+        _sameList(other.plannedPaths, plannedPaths) &&
+        other.plannedCount == plannedCount &&
+        other.plannedSizeBytes == plannedSizeBytes &&
+        other.reason == reason;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    queueId,
+    candidate,
+    status,
+    Object.hashAll(plannedPaths),
+    plannedCount,
+    plannedSizeBytes,
+    reason,
+  );
+}
+
+@immutable
+class AutomaticCandidateSkip {
+  const AutomaticCandidateSkip({
+    required this.candidate,
+    required this.kind,
+    required this.reason,
+  });
+
+  final AutomaticCandidate candidate;
+  final AutomaticCandidateSkipKind kind;
+  final String reason;
+
+  @override
+  bool operator ==(Object other) {
+    return other is AutomaticCandidateSkip &&
+        other.candidate == candidate &&
+        other.kind == kind &&
+        other.reason == reason;
+  }
+
+  @override
+  int get hashCode => Object.hash(candidate, kind, reason);
+}
+
+@immutable
+class AutomaticCandidateRefresh {
+  const AutomaticCandidateRefresh({
+    required this.pending,
+    required this.skipped,
+    required this.sources,
+    required this.accountStatus,
+    required this.accountUserName,
+  });
+
+  final List<AutomaticCandidateQueueItem> pending;
+  final List<AutomaticCandidateSkip> skipped;
+  final List<AutomaticSourceResult> sources;
+  final AccountStatus accountStatus;
+  final String? accountUserName;
+}
+
 @immutable
 class AutomaticSourceConfig {
   const AutomaticSourceConfig({
@@ -718,6 +815,11 @@ class AppState {
     this.automaticPreviewBusy = false,
     this.automaticPreviewError,
     this.automaticPreview,
+    this.automaticCandidateQueue = const <AutomaticCandidateQueueItem>[],
+    this.automaticCandidateSkipped = const <AutomaticCandidateSkip>[],
+    this.automaticCandidateSources = const <AutomaticSourceResult>[],
+    this.automaticCandidateBusy = false,
+    this.automaticCandidateError,
     this.playlistOptions = const <PlaylistOption>[],
     this.playlistOptionsBusy = false,
     this.playlistOptionsError,
@@ -772,6 +874,11 @@ class AppState {
   final bool automaticPreviewBusy;
   final String? automaticPreviewError;
   final AutomaticSourcePreview? automaticPreview;
+  final List<AutomaticCandidateQueueItem> automaticCandidateQueue;
+  final List<AutomaticCandidateSkip> automaticCandidateSkipped;
+  final List<AutomaticSourceResult> automaticCandidateSources;
+  final bool automaticCandidateBusy;
+  final String? automaticCandidateError;
   final List<PlaylistOption> playlistOptions;
   final bool playlistOptionsBusy;
   final String? playlistOptionsError;
@@ -840,6 +947,11 @@ class AppState {
     bool? automaticPreviewBusy,
     String? automaticPreviewError,
     AutomaticSourcePreview? automaticPreview,
+    List<AutomaticCandidateQueueItem>? automaticCandidateQueue,
+    List<AutomaticCandidateSkip>? automaticCandidateSkipped,
+    List<AutomaticSourceResult>? automaticCandidateSources,
+    bool? automaticCandidateBusy,
+    String? automaticCandidateError,
     List<PlaylistOption>? playlistOptions,
     bool? playlistOptionsBusy,
     String? playlistOptionsError,
@@ -867,6 +979,7 @@ class AppState {
     bool clearAutomaticSourcesError = false,
     bool clearAutomaticPreviewError = false,
     bool clearAutomaticPreview = false,
+    bool clearAutomaticCandidateError = false,
     bool clearPlaylistOptionsError = false,
     bool clearPlaylistSourcesError = false,
     bool clearSavedSearchRulesError = false,
@@ -926,6 +1039,17 @@ class AppState {
       automaticPreview: clearAutomaticPreview
           ? null
           : automaticPreview ?? this.automaticPreview,
+      automaticCandidateQueue:
+          automaticCandidateQueue ?? this.automaticCandidateQueue,
+      automaticCandidateSkipped:
+          automaticCandidateSkipped ?? this.automaticCandidateSkipped,
+      automaticCandidateSources:
+          automaticCandidateSources ?? this.automaticCandidateSources,
+      automaticCandidateBusy:
+          automaticCandidateBusy ?? this.automaticCandidateBusy,
+      automaticCandidateError: clearAutomaticCandidateError
+          ? null
+          : automaticCandidateError ?? this.automaticCandidateError,
       playlistOptions: playlistOptions ?? this.playlistOptions,
       playlistOptionsBusy: playlistOptionsBusy ?? this.playlistOptionsBusy,
       playlistOptionsError: clearPlaylistOptionsError
@@ -1042,6 +1166,12 @@ abstract class AppController extends ChangeNotifier {
   Future<void> saveAutomaticSource(AutomaticSourceConfig config) async {}
 
   Future<void> previewAutomaticSources() async {}
+
+  Future<void> loadAutomaticCandidateQueue() async {}
+
+  Future<void> refreshAutomaticCandidates() async {}
+
+  Future<void> deletePendingCandidate(String queueId) async {}
 
   Future<void> loadPlaylists() async {}
 

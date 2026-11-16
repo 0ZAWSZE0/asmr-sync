@@ -59,7 +59,7 @@ impl AccountView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadSelectionPlan {
     pub selected_paths: Vec<String>,
     pub selected_count: i32,
@@ -85,7 +85,7 @@ pub struct ExclusionRuleView {
     pub value: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExclusionRuleMatch {
     pub kind: ExclusionRuleKind,
     pub value: String,
@@ -193,7 +193,7 @@ pub struct AutomaticSourceConfigView {
     pub exclusion_rules: Vec<ExclusionRuleInput>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CandidateFilterKind {
     Subtitle,
     Age,
@@ -206,7 +206,7 @@ pub enum CandidateFilterKind {
     ExclusionEvaluationUnavailable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CandidateFilterReasonView {
     pub kind: CandidateFilterKind,
     pub message: String,
@@ -220,7 +220,7 @@ pub enum AutomaticSourcePreviewState {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutomaticCandidateStatus {
     Included,
     Filtered,
@@ -228,19 +228,19 @@ pub enum AutomaticCandidateStatus {
     EvaluationUnavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CandidateSizeBasis {
     RemoteFileTreeTotal,
     Unavailable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CandidateExcludedFileView {
     pub path: String,
     pub matched_rules: Vec<ExclusionRuleMatch>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutomaticCandidateView {
     pub source: AutomaticSourceKind,
     pub source_key: String,
@@ -281,6 +281,46 @@ pub struct AutomaticSourceResultView {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomaticSourcePreviewView {
     pub candidates: Vec<AutomaticCandidateView>,
+    pub sources: Vec<AutomaticSourceResultView>,
+    pub account: AccountView,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AutomaticCandidateQueueStatus {
+    Pending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomaticCandidateSkipKind {
+    Filtered,
+    Excluded,
+    NoAudioFormat,
+    Duplicate,
+    AlreadyDownloaded,
+    LibraryUnavailable,
+    PlanningUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutomaticCandidateQueueItemView {
+    pub queue_id: i64,
+    pub candidate: AutomaticCandidateView,
+    pub status: AutomaticCandidateQueueStatus,
+    pub reason: Option<String>,
+    pub planned_selection: DownloadSelectionPlan,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomaticCandidateSkipView {
+    pub candidate: AutomaticCandidateView,
+    pub kind: AutomaticCandidateSkipKind,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomaticCandidateRefreshView {
+    pub pending: Vec<AutomaticCandidateQueueItemView>,
+    pub skipped: Vec<AutomaticCandidateSkipView>,
     pub sources: Vec<AutomaticSourceResultView>,
     pub account: AccountView,
 }
@@ -489,6 +529,25 @@ impl ApplicationApi {
         self.inner.preview_automatic_sources().await
     }
 
+    pub async fn refresh_automatic_candidates(
+        &self,
+    ) -> Result<AutomaticCandidateRefreshView, AppError> {
+        self.inner.refresh_automatic_candidates().await
+    }
+
+    pub fn automatic_candidate_queue(
+        &self,
+    ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+        self.inner.automatic_candidate_queue()
+    }
+
+    pub fn delete_pending_candidate(
+        &self,
+        queue_id: i64,
+    ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+        self.inner.delete_pending_candidate(queue_id)
+    }
+
     pub fn save_playlist_sources(
         &self,
         sources: Vec<PlaylistSourceConfigView>,
@@ -674,6 +733,9 @@ mod exclusion_api_tests;
 
 #[cfg(test)]
 mod automatic_source_api_tests;
+
+#[cfg(test)]
+mod candidate_queue_api_tests;
 
 #[cfg(test)]
 mod tests {

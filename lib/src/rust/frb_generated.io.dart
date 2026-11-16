@@ -67,6 +67,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
 
   @protected
+  AutomaticCandidateQueueItemView
+  dco_decode_automatic_candidate_queue_item_view(dynamic raw);
+
+  @protected
+  AutomaticCandidateQueueStatus dco_decode_automatic_candidate_queue_status(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticCandidateRefreshView dco_decode_automatic_candidate_refresh_view(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticCandidateSkipKind dco_decode_automatic_candidate_skip_kind(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticCandidateSkipView dco_decode_automatic_candidate_skip_view(
+    dynamic raw,
+  );
+
+  @protected
   AutomaticCandidateStatus dco_decode_automatic_candidate_status(dynamic raw);
 
   @protected
@@ -187,6 +211,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AutomaticCandidateQueueItemView>
+  dco_decode_list_automatic_candidate_queue_item_view(dynamic raw);
+
+  @protected
+  List<AutomaticCandidateSkipView>
+  dco_decode_list_automatic_candidate_skip_view(dynamic raw);
 
   @protected
   List<AutomaticCandidateView> dco_decode_list_automatic_candidate_view(
@@ -338,6 +370,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
 
   @protected
+  AutomaticCandidateQueueItemView
+  sse_decode_automatic_candidate_queue_item_view(SseDeserializer deserializer);
+
+  @protected
+  AutomaticCandidateQueueStatus sse_decode_automatic_candidate_queue_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticCandidateRefreshView sse_decode_automatic_candidate_refresh_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticCandidateSkipKind sse_decode_automatic_candidate_skip_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticCandidateSkipView sse_decode_automatic_candidate_skip_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AutomaticCandidateStatus sse_decode_automatic_candidate_status(
     SseDeserializer deserializer,
   );
@@ -486,6 +542,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AutomaticCandidateQueueItemView>
+  sse_decode_list_automatic_candidate_queue_item_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AutomaticCandidateSkipView>
+  sse_decode_list_automatic_candidate_skip_view(SseDeserializer deserializer);
 
   @protected
   List<AutomaticCandidateView> sse_decode_list_automatic_candidate_view(
@@ -672,6 +738,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
 
   @protected
+  void sse_encode_automatic_candidate_queue_item_view(
+    AutomaticCandidateQueueItemView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_candidate_queue_status(
+    AutomaticCandidateQueueStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_candidate_refresh_view(
+    AutomaticCandidateRefreshView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_candidate_skip_kind(
+    AutomaticCandidateSkipKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_candidate_skip_view(
+    AutomaticCandidateSkipView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_automatic_candidate_status(
     AutomaticCandidateStatus self,
     SseSerializer serializer,
@@ -856,6 +952,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_automatic_candidate_queue_item_view(
+    List<AutomaticCandidateQueueItemView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_automatic_candidate_skip_view(
+    List<AutomaticCandidateSkipView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_automatic_candidate_view(

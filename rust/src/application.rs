@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -8,13 +8,15 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
 use crate::api::{
-    AccountView, AppError, AppSnapshot, AutomaticCandidateStatus, AutomaticCandidateView,
+    AccountView, AppError, AppSnapshot, AutomaticCandidateQueueItemView,
+    AutomaticCandidateQueueStatus, AutomaticCandidateRefreshView, AutomaticCandidateSkipKind,
+    AutomaticCandidateSkipView, AutomaticCandidateStatus, AutomaticCandidateView,
     AutomaticSourceConfigView, AutomaticSourceFilterView, AutomaticSourceKind,
     AutomaticSourcePreviewState, AutomaticSourcePreviewView, AutomaticSourceResultView,
     CandidateExcludedFileView, CandidateFilterKind, CandidateFilterReasonView, CandidateSizeBasis,
     DownloadSettingsView, DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind,
-    ExclusionRuleView, PlaylistOptionView, PlaylistSourceConfigView, SavedSearchRuleInputView,
-    SavedSearchRuleView, SettingsView, WorkDetail, WorkSummary,
+    ExclusionRuleView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
+    SavedSearchRuleInputView, SavedSearchRuleView, SettingsView, WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::automatic_source::{
@@ -31,6 +33,14 @@ use crate::exclusion::{
 use crate::frb_generated::StreamSink;
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
+
+struct PlanningObservation {
+    source: AutomaticSourceKind,
+    source_key: String,
+    source_label: String,
+    candidate: SourceCandidate,
+    rules: Vec<NormalizedExclusionRule>,
+}
 
 pub(crate) trait VolumeResolver: Send + Sync {
     fn volume_key(&self, path: &Path) -> Result<String, AppError>;
@@ -57,6 +67,8 @@ pub(crate) struct ApplicationCore {
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
     automatic_source_service: Arc<dyn AutomaticSourceService>,
+    // Preview populates this so a subsequent planning refresh reuses the same Remote File Tree.
+    candidate_tree_cache: Mutex<HashMap<i64, Vec<RemoteFileEntry>>>,
     downloads: DownloadManager,
 }
 
@@ -148,6 +160,7 @@ impl ApplicationCore {
             volume_resolver,
             catalog,
             automatic_source_service,
+            candidate_tree_cache: Mutex::new(HashMap::new()),
             downloads: DownloadManager::new(download_settings, database_path.clone())?,
         })
     }
@@ -260,6 +273,260 @@ impl ApplicationCore {
     pub(crate) async fn preview_automatic_sources(
         &self,
     ) -> Result<AutomaticSourcePreviewView, AppError> {
+        self.candidate_tree_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        let (observations, source_results) = self.scan_automatic_sources_for_planning().await?;
+        let mut candidates = Vec::with_capacity(observations.len());
+        for observation in observations {
+            candidates.push(
+                self.preview_candidate(
+                    observation.source,
+                    observation.source_key,
+                    observation.source_label,
+                    observation.candidate,
+                    &observation.rules,
+                )
+                .await,
+            );
+        }
+        Ok(AutomaticSourcePreviewView {
+            candidates,
+            sources: source_results,
+            account: self.account.view(),
+        })
+    }
+
+    pub(crate) async fn refresh_automatic_candidates(
+        &self,
+    ) -> Result<AutomaticCandidateRefreshView, AppError> {
+        let (observations, source_results) = self.scan_automatic_sources_for_planning().await?;
+        let pending_before = self.automatic_candidate_queue()?;
+        let pending_work_ids = pending_before
+            .iter()
+            .map(|item| item.candidate.work_id.clone())
+            .collect::<HashSet<_>>();
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let mut seen_work_ids = HashSet::new();
+        let mut skipped = Vec::new();
+
+        for observation in observations {
+            let source = observation.source;
+            let source_key = observation.source_key;
+            let source_label = observation.source_label;
+            let rules = observation.rules;
+            let internal_work_id = observation.candidate.internal_work_id;
+            let mut view = candidate_view(source, source_key, source_label, observation.candidate);
+            let work_id = view.work_id.clone();
+
+            if !seen_work_ids.insert(work_id.clone()) {
+                skipped.push(AutomaticCandidateSkipView {
+                    reason: format!(
+                        "本作品已由先扫描到的来源加入本次候选，{} 的后续出现按重复记录。",
+                        view.source_label
+                    ),
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Duplicate,
+                });
+                continue;
+            }
+            if pending_work_ids.contains(&work_id) {
+                skipped.push(AutomaticCandidateSkipView {
+                    reason:
+                        "该作品已在持久化待处理队列中；既有候选的选择、顺序和 payload 保持不变。"
+                            .to_owned(),
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Duplicate,
+                });
+                continue;
+            }
+            if view.status != AutomaticCandidateStatus::Included {
+                let reason = if view.filter_reasons.is_empty() {
+                    "该作品未通过来源筛选。".to_owned()
+                } else {
+                    view.filter_reasons
+                        .iter()
+                        .map(|reason| reason.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("；")
+                };
+                skipped.push(AutomaticCandidateSkipView {
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Filtered,
+                    reason,
+                });
+                continue;
+            }
+
+            match check_downloaded_work(settings.library_root.as_deref(), &work_id) {
+                DownloadedWorkCheck::Unavailable(reason) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::LibraryUnavailable,
+                        reason,
+                    });
+                    continue;
+                }
+                DownloadedWorkCheck::Downloaded => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!(
+                            "媒体库根目录的直接子目录 {work_id} 已存在，按已下载作品跳过。"
+                        ),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::AlreadyDownloaded,
+                    });
+                    continue;
+                }
+                DownloadedWorkCheck::NotDownloaded => {}
+            }
+
+            let tree = match self.candidate_remote_tree_cached(internal_work_id).await {
+                Ok(tree) => tree,
+                Err(error) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!("无法读取作品的 Remote File Tree：{}", error.message),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
+                    });
+                    continue;
+                }
+            };
+            view.estimated_size_bytes = Some(total_file_size(&tree));
+            view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
+            view.excluded_files = excluded_candidate_files(&tree, &rules);
+            let work = work_detail_from_candidate(&view, tree.clone());
+
+            match crate::download::plan_audio_priority_selection_with_exclusions(&work, &rules) {
+                Ok(planned_selection) => {
+                    let skipped_candidate = view.clone();
+                    let queue_item = AutomaticCandidateQueueItemView {
+                        queue_id: 0,
+                        candidate: view,
+                        status: AutomaticCandidateQueueStatus::Pending,
+                        reason: None,
+                        planned_selection,
+                    };
+                    if self.persist_pending_candidate(queue_item)?.is_none() {
+                        skipped.push(AutomaticCandidateSkipView {
+                            reason: "持久化队列已存在同一 Work ID，按重复记录。".to_owned(),
+                            candidate: skipped_candidate,
+                            kind: AutomaticCandidateSkipKind::Duplicate,
+                        });
+                    }
+                }
+                Err(error) if error.code == "no_audio_format_available" => {
+                    let (kind, reason) = classify_unavailable_audio(&tree, &rules);
+                    skipped.push(AutomaticCandidateSkipView {
+                        candidate: view,
+                        kind,
+                        reason,
+                    });
+                }
+                Err(error) => {
+                    skipped.push(AutomaticCandidateSkipView {
+                        reason: format!("无法生成自动 Download Selection：{}", error.message),
+                        candidate: view,
+                        kind: AutomaticCandidateSkipKind::PlanningUnavailable,
+                    });
+                }
+            }
+        }
+
+        let pending = self.automatic_candidate_queue()?;
+        self.candidate_tree_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        Ok(AutomaticCandidateRefreshView {
+            pending,
+            skipped,
+            sources: source_results,
+            account: self.account.view(),
+        })
+    }
+
+    pub(crate) fn automatic_candidate_queue(
+        &self,
+    ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        load_pending_candidates(&connection)
+    }
+
+    pub(crate) fn delete_pending_candidate(
+        &self,
+        queue_id: i64,
+    ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+        let connection = open_database(&self.database_path)?;
+        let deleted = connection
+            .execute(
+                "DELETE FROM automatic_candidate_queue WHERE queue_id = ?1",
+                [queue_id],
+            )
+            .map_err(candidate_queue_storage_error)?;
+        if deleted == 0 {
+            return Err(AppError::new(
+                "pending_candidate_not_found",
+                "The pending candidate no longer exists.",
+            ));
+        }
+        load_pending_candidates(&connection)
+    }
+
+    fn persist_pending_candidate(
+        &self,
+        mut item: AutomaticCandidateQueueItemView,
+    ) -> Result<Option<AutomaticCandidateQueueItemView>, AppError> {
+        let mut connection = open_database(&self.database_path)?;
+        let transaction = connection
+            .transaction()
+            .map_err(candidate_queue_storage_error)?;
+        let placeholder = serde_json::to_string(&item).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot serialize a pending candidate: {error}"),
+            )
+        })?;
+        let inserted = transaction
+            .execute(
+                "INSERT OR IGNORE INTO automatic_candidate_queue
+                    (work_id, payload_json, created_at)
+                 VALUES (?1, ?2, unixepoch())",
+                [item.candidate.work_id.as_str(), placeholder.as_str()],
+            )
+            .map_err(candidate_queue_storage_error)?;
+        if inserted == 0 {
+            transaction
+                .commit()
+                .map_err(candidate_queue_storage_error)?;
+            return Ok(None);
+        }
+        item.queue_id = transaction.last_insert_rowid();
+        let payload = serde_json::to_string(&item).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot serialize a pending candidate: {error}"),
+            )
+        })?;
+        transaction
+            .execute(
+                "UPDATE automatic_candidate_queue SET payload_json = ?1 WHERE queue_id = ?2",
+                rusqlite::params![payload, item.queue_id],
+            )
+            .map_err(candidate_queue_storage_error)?;
+        transaction
+            .commit()
+            .map_err(candidate_queue_storage_error)?;
+        Ok(Some(item))
+    }
+
+    async fn scan_automatic_sources_for_planning(
+        &self,
+    ) -> Result<(Vec<PlanningObservation>, Vec<AutomaticSourceResultView>), AppError> {
         let configs = self
             .automatic_sources
             .lock()
@@ -281,7 +548,7 @@ impl ApplicationCore {
             .iter()
             .map(normalized_rule_from_view)
             .collect::<Vec<_>>();
-        let mut candidates = Vec::new();
+        let mut observations = Vec::new();
         let mut source_results = Vec::new();
 
         for config in configs {
@@ -299,7 +566,6 @@ impl ApplicationCore {
             }
             let mut source_rules = global_rules.clone();
             append_supplemental_rules(&mut source_rules, config.exclusion_rules.clone())?;
-
             let scan = match config.kind {
                 AutomaticSourceKind::Popular => {
                     self.automatic_source_service.scan_popular(&config).await
@@ -324,22 +590,16 @@ impl ApplicationCore {
                     unreachable!("playlist and saved search sources use dedicated tables")
                 }
             };
-
             match scan {
                 Ok(scanned) => {
                     let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
-                    for candidate in scanned {
-                        candidates.push(
-                            self.preview_candidate(
-                                config.kind,
-                                source_key.clone(),
-                                source_label.clone(),
-                                candidate,
-                                &source_rules,
-                            )
-                            .await,
-                        );
-                    }
+                    observations.extend(scanned.into_iter().map(|candidate| PlanningObservation {
+                        source: config.kind,
+                        source_key: source_key.clone(),
+                        source_label: source_label.clone(),
+                        candidate,
+                        rules: source_rules.clone(),
+                    }));
                     source_results.push(AutomaticSourceResultView {
                         kind: config.kind,
                         source_key,
@@ -381,7 +641,6 @@ impl ApplicationCore {
             let source_label = playlist.name_snapshot.clone();
             let mut source_rules = global_rules.clone();
             append_supplemental_rules(&mut source_rules, playlist.filters.exclusion_rules.clone())?;
-
             let Some(active_credentials) = credentials.as_ref() else {
                 source_results.push(AutomaticSourceResultView {
                     kind: AutomaticSourceKind::Playlist,
@@ -406,7 +665,6 @@ impl ApplicationCore {
                 });
                 continue;
             }
-
             match self
                 .automatic_source_service
                 .scan_playlist(&playlist, active_credentials)
@@ -414,18 +672,13 @@ impl ApplicationCore {
             {
                 Ok(scanned) => {
                     let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
-                    for candidate in scanned {
-                        candidates.push(
-                            self.preview_candidate(
-                                AutomaticSourceKind::Playlist,
-                                source_key.clone(),
-                                source_label.clone(),
-                                candidate,
-                                &source_rules,
-                            )
-                            .await,
-                        );
-                    }
+                    observations.extend(scanned.into_iter().map(|candidate| PlanningObservation {
+                        source: AutomaticSourceKind::Playlist,
+                        source_key: source_key.clone(),
+                        source_label: source_label.clone(),
+                        candidate,
+                        rules: source_rules.clone(),
+                    }));
                     source_results.push(AutomaticSourceResultView {
                         kind: AutomaticSourceKind::Playlist,
                         source_key,
@@ -479,18 +732,13 @@ impl ApplicationCore {
             match self.automatic_source_service.scan_saved_search(&rule).await {
                 Ok(scanned) => {
                     let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
-                    for candidate in scanned {
-                        candidates.push(
-                            self.preview_candidate(
-                                AutomaticSourceKind::SavedSearch,
-                                source_key.clone(),
-                                source_label.clone(),
-                                candidate,
-                                &source_rules,
-                            )
-                            .await,
-                        );
-                    }
+                    observations.extend(scanned.into_iter().map(|candidate| PlanningObservation {
+                        source: AutomaticSourceKind::SavedSearch,
+                        source_key: source_key.clone(),
+                        source_label: source_label.clone(),
+                        candidate,
+                        rules: source_rules.clone(),
+                    }));
                     source_results.push(AutomaticSourceResultView {
                         kind: AutomaticSourceKind::SavedSearch,
                         source_key,
@@ -511,11 +759,7 @@ impl ApplicationCore {
             }
         }
 
-        Ok(AutomaticSourcePreviewView {
-            candidates,
-            sources: source_results,
-            account: self.account.view(),
-        })
+        Ok((observations, source_results))
     }
 
     pub(crate) fn save_playlist_sources(
@@ -878,25 +1122,11 @@ impl ApplicationCore {
             return view;
         }
 
-        match self.catalog.candidate_file_tree(internal_work_id).await {
+        match self.candidate_remote_tree_cached(internal_work_id).await {
             Ok(tree) => {
-                view.estimated_size_bytes = Some(tree.total_size_bytes);
+                view.estimated_size_bytes = Some(total_file_size(&tree));
                 view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
-                view.excluded_files = tree
-                    .file_paths
-                    .iter()
-                    .filter_map(|path| {
-                        let matched_rules = matching_rules(path, rules);
-                        if matched_rules.is_empty() {
-                            None
-                        } else {
-                            Some(CandidateExcludedFileView {
-                                path: path.clone(),
-                                matched_rules,
-                            })
-                        }
-                    })
-                    .collect();
+                view.excluded_files = excluded_candidate_files(&tree, rules);
                 if !view.excluded_files.is_empty() {
                     view.status = AutomaticCandidateStatus::Excluded;
                 }
@@ -910,6 +1140,27 @@ impl ApplicationCore {
             }
         }
         view
+    }
+
+    async fn candidate_remote_tree_cached(
+        &self,
+        internal_work_id: i64,
+    ) -> Result<Vec<RemoteFileEntry>, AppError> {
+        if let Some(tree) = self
+            .candidate_tree_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&internal_work_id)
+            .cloned()
+        {
+            return Ok(tree);
+        }
+        let tree = self.catalog.candidate_remote_tree(internal_work_id).await?;
+        self.candidate_tree_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(internal_work_id, tree.clone());
+        Ok(tree)
     }
 
     pub(crate) fn save_settings(
@@ -1190,6 +1441,12 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
              CREATE TABLE IF NOT EXISTS saved_search_rules (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  config_json TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS automatic_candidate_queue (
+                 queue_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 work_id TEXT NOT NULL UNIQUE,
+                 payload_json TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
              );",
         )
         .map_err(|error| {
@@ -1236,6 +1493,186 @@ fn candidate_view(
         estimated_size_bytes: None,
         size_basis: CandidateSizeBasis::Unavailable,
     }
+}
+
+enum DownloadedWorkCheck {
+    Downloaded,
+    NotDownloaded,
+    Unavailable(String),
+}
+
+fn check_downloaded_work(library_root: Option<&str>, work_id: &str) -> DownloadedWorkCheck {
+    let Some(library_root) = library_root
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return DownloadedWorkCheck::Unavailable(
+            "尚未配置媒体库根目录，无法确认作品是否已下载；已安全暂缓该候选。".to_owned(),
+        );
+    };
+    if !is_safe_work_id(work_id) {
+        return DownloadedWorkCheck::Unavailable(format!(
+            "Work ID {work_id} 无法安全映射为媒体库直接子目录；已暂缓该候选。"
+        ));
+    }
+    let root = Path::new(library_root);
+    match fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return DownloadedWorkCheck::Unavailable(
+                "媒体库根目录不是目录，无法确认作品是否已下载；已安全暂缓该候选。".to_owned(),
+            );
+        }
+        Err(error) => {
+            return DownloadedWorkCheck::Unavailable(format!(
+                "无法读取媒体库根目录，无法确认作品是否已下载：{error}"
+            ));
+        }
+    }
+    match fs::metadata(root.join(work_id)) {
+        Ok(metadata) if metadata.is_dir() => DownloadedWorkCheck::Downloaded,
+        Ok(_) => DownloadedWorkCheck::NotDownloaded,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            DownloadedWorkCheck::NotDownloaded
+        }
+        Err(error) => DownloadedWorkCheck::Unavailable(format!(
+            "无法检查媒体库直接子目录 {work_id}，无法确认作品是否已下载：{error}"
+        )),
+    }
+}
+
+fn is_safe_work_id(work_id: &str) -> bool {
+    let Some((prefix, digits)) = work_id.split_at_checked(2) else {
+        return false;
+    };
+    matches!(prefix.to_ascii_uppercase().as_str(), "RJ" | "VJ" | "BJ")
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn total_file_size(tree: &[RemoteFileEntry]) -> i64 {
+    tree.iter()
+        .filter(|entry| !entry.is_directory)
+        .fold(0_i64, |total, entry| {
+            total.saturating_add(entry.size_bytes.max(0))
+        })
+}
+
+fn excluded_candidate_files(
+    tree: &[RemoteFileEntry],
+    rules: &[NormalizedExclusionRule],
+) -> Vec<CandidateExcludedFileView> {
+    tree.iter()
+        .filter(|entry| !entry.is_directory)
+        .filter_map(|entry| {
+            let matched_rules = matching_rules(&entry.path, rules);
+            if matched_rules.is_empty() {
+                None
+            } else {
+                Some(CandidateExcludedFileView {
+                    path: entry.path.clone(),
+                    matched_rules,
+                })
+            }
+        })
+        .collect()
+}
+
+fn work_detail_from_candidate(
+    candidate: &AutomaticCandidateView,
+    tree: Vec<RemoteFileEntry>,
+) -> WorkDetail {
+    let files = tree.iter().filter(|entry| !entry.is_directory).count();
+    WorkDetail {
+        work_id: candidate.work_id.clone(),
+        title: candidate.title.clone(),
+        circle: candidate.circle.clone(),
+        cover_url: candidate.cover_url.clone(),
+        has_subtitle: candidate.has_subtitle,
+        file_count: i32::try_from(files).unwrap_or(i32::MAX),
+        total_size_bytes: total_file_size(&tree),
+        tree,
+    }
+}
+
+fn classify_unavailable_audio(
+    tree: &[RemoteFileEntry],
+    rules: &[NormalizedExclusionRule],
+) -> (AutomaticCandidateSkipKind, String) {
+    let audio_files = tree
+        .iter()
+        .filter(|entry| !entry.is_directory)
+        .filter(|entry| is_audio_path(&entry.path))
+        .collect::<Vec<_>>();
+    if audio_files.is_empty() {
+        return (
+            AutomaticCandidateSkipKind::NoAudioFormat,
+            "作品的 Remote File Tree 中没有 MP3、WAV 或 FLAC 音频文件。".to_owned(),
+        );
+    }
+    let excluded_audio = audio_files
+        .iter()
+        .filter(|entry| !matching_rules(&entry.path, rules).is_empty())
+        .count();
+    if excluded_audio == audio_files.len() {
+        return (
+            AutomaticCandidateSkipKind::Excluded,
+            format!(
+                "排除规则移除了全部 {} 个可用音频文件，无法生成自动 Download Selection。",
+                audio_files.len()
+            ),
+        );
+    }
+    (
+        AutomaticCandidateSkipKind::PlanningUnavailable,
+        "Remote File Tree 含音频文件，但自动 Download Selection 未能选出可用音频格式。".to_owned(),
+    )
+}
+
+fn is_audio_path(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        ["mp3", "wav", "flac"]
+            .iter()
+            .any(|format| extension.eq_ignore_ascii_case(format))
+    })
+}
+
+fn load_pending_candidates(
+    connection: &Connection,
+) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+    let mut statement = connection
+        .prepare(
+            "SELECT queue_id, payload_json
+             FROM automatic_candidate_queue
+             ORDER BY queue_id ASC",
+        )
+        .map_err(candidate_queue_storage_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(candidate_queue_storage_error)?;
+    let mut candidates = Vec::new();
+    for row in rows {
+        let (queue_id, payload_json) = row.map_err(candidate_queue_storage_error)?;
+        let mut candidate = serde_json::from_str::<AutomaticCandidateQueueItemView>(&payload_json)
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored pending candidate is invalid: {error}"),
+                )
+            })?;
+        candidate.queue_id = queue_id;
+        candidates.push(candidate);
+    }
+    Ok(candidates)
+}
+
+fn candidate_queue_storage_error(error: rusqlite::Error) -> AppError {
+    AppError::new(
+        "database_unavailable",
+        format!("Cannot access the automatic candidate queue: {error}"),
+    )
 }
 
 fn default_automatic_source(kind: AutomaticSourceKind) -> AutomaticSourceConfigView {

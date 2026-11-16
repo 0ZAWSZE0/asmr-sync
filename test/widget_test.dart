@@ -27,6 +27,8 @@ class FakeAppController extends AppController {
   AutomaticSourceConfig? savedAutomaticSource;
   AutomaticSourcePreview? automaticPreviewResult;
   int previewAutomaticSourcesCalls = 0;
+  int refreshAutomaticCandidatesCalls = 0;
+  String? deletedPendingCandidateQueueId;
   List<PlaylistOption> playlistOptionsResult = const [];
   List<PlaylistSourceConfig>? savedPlaylistSources;
   SavedSearchRuleInput? createdSavedSearchRule;
@@ -224,6 +226,23 @@ class FakeAppController extends AppController {
       _state = _state.copyWith(automaticPreview: preview);
       notifyListeners();
     }
+  }
+
+  @override
+  Future<void> refreshAutomaticCandidates() async {
+    refreshAutomaticCandidatesCalls++;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deletePendingCandidate(String queueId) async {
+    deletedPendingCandidateQueueId = queueId;
+    _state = _state.copyWith(
+      automaticCandidateQueue: _state.automaticCandidateQueue
+          .where((item) => '${item.queueId}' != queueId)
+          .toList(growable: false),
+    );
+    notifyListeners();
   }
 
   @override
@@ -865,6 +884,94 @@ void main() {
       await tester.tap(preview);
       await tester.pump();
       expect(controller.previewAutomaticSourcesCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'download page shows planned queue, skip reasons, refresh and delete only',
+    (tester) async {
+      final candidate = AutomaticCandidate(
+        source: AutomaticSourceKind.popular,
+        sourceKey: 'popular',
+        sourceLabel: '热门',
+        sourceRank: 0,
+        workId: 'RJ01700554',
+        title: '持久化候选作品',
+        circle: 'Fixture circle',
+        coverUrl: '',
+        hasSubtitle: true,
+        releaseDate: '2026-08-29',
+        ageCategory: 'r15',
+        downloadCount: 7960,
+        rating: 4.87,
+        tags: const ['Fixture tag'],
+        voiceActors: const ['Fixture VA'],
+        status: AutomaticCandidateStatus.included,
+        filterReasons: const [],
+        excludedFiles: const [],
+        estimatedSizeBytes: 1234,
+        sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+      );
+      final controller = FakeAppController(
+        AppState(
+          initialized: true,
+          automaticCandidateQueue: [
+            AutomaticCandidateQueueItem(
+              queueId: 7,
+              candidate: candidate,
+              status: AutomaticCandidateQueueStatus.pending,
+              plannedPaths: const ['disc/track.mp3', 'cover.jpg'],
+              plannedCount: 2,
+              plannedSizeBytes: 1234,
+            ),
+          ],
+          automaticCandidateSkipped: [
+            AutomaticCandidateSkip(
+              candidate: candidate,
+              kind: AutomaticCandidateSkipKind.alreadyDownloaded,
+              reason: '媒体库根目录已存在该 Work 的直接子目录。',
+            ),
+          ],
+          automaticCandidateSources: const [
+            AutomaticSourceResult(
+              kind: AutomaticSourceKind.popular,
+              sourceKey: 'popular',
+              sourceLabel: '热门',
+              state: AutomaticSourcePreviewState.ready,
+              candidateCount: 1,
+            ),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('下载'));
+      await tester.pump();
+
+      expect(find.text('待处理候选'), findsOneWidget);
+      expect(find.byKey(const Key('pendingCandidate-7')), findsOneWidget);
+      expect(find.text('RJ01700554'), findsNWidgets(2));
+      expect(find.text('持久化候选作品'), findsNWidgets(2));
+      expect(find.byKey(const Key('candidatePlannedCount-7')), findsOneWidget);
+      expect(find.text('2 个'), findsOneWidget);
+      expect(find.byKey(const Key('candidatePlannedSize-7')), findsOneWidget);
+      expect(find.text('已下载'), findsOneWidget);
+      expect(find.text('媒体库根目录已存在该 Work 的直接子目录。'), findsOneWidget);
+      expect(find.text('开始下载'), findsNothing);
+      expect(find.byKey(const Key('downloadWorkButton')), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('refreshAutomaticCandidatesButton')),
+      );
+      await tester.pump();
+      expect(controller.refreshAutomaticCandidatesCalls, 1);
+
+      await tester.tap(find.byKey(const Key('deletePendingCandidate-7')));
+      await tester.pump();
+      expect(controller.deletedPendingCandidateQueueId, '7');
+      expect(find.byKey(const Key('pendingCandidate-7')), findsNothing);
     },
   );
 }

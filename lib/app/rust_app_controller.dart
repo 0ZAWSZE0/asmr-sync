@@ -36,6 +36,14 @@ abstract interface class AutomaticSourceGateway {
   Future<AutomaticSourcePreview> preview();
 }
 
+abstract interface class CandidateQueueGateway {
+  Future<List<AutomaticCandidateQueueItem>> queue();
+
+  Future<AutomaticCandidateRefresh> refresh();
+
+  Future<List<AutomaticCandidateQueueItem>> delete(String queueId);
+}
+
 abstract interface class PlaylistSavedSearchGateway {
   Future<List<PlaylistOption>> playlists();
 
@@ -82,12 +90,14 @@ class RustAppController extends AppController {
     ExclusionGateway? exclusionGateway,
     AutomaticSourceGateway? automaticSourceGateway,
     PlaylistSavedSearchGateway? playlistSavedSearchGateway,
+    CandidateQueueGateway? candidateQueueGateway,
     AppState initialState = const AppState(),
   }) : this._(
          downloadGateway,
          exclusionGateway,
          automaticSourceGateway,
          playlistSavedSearchGateway,
+         candidateQueueGateway,
          initialState,
        );
 
@@ -96,6 +106,7 @@ class RustAppController extends AppController {
     this._exclusionGateway,
     this._automaticSourceGateway,
     this._playlistSavedSearchGateway,
+    this._candidateQueueGateway,
     this._state,
   ) {
     final work = _state.selectedWork;
@@ -110,6 +121,7 @@ class RustAppController extends AppController {
   ExclusionGateway? _exclusionGateway;
   AutomaticSourceGateway? _automaticSourceGateway;
   PlaylistSavedSearchGateway? _playlistSavedSearchGateway;
+  CandidateQueueGateway? _candidateQueueGateway;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
   bool _downloadEventsReady = false;
   DownloadTaskView? _latestDownloadTask;
@@ -131,6 +143,7 @@ class RustAppController extends AppController {
       final snapshot = await application.snapshot();
       final tasks = await application.downloadTasks();
       final exclusionRules = await application.exclusionRules();
+      final candidateQueue = await application.automaticCandidateQueue();
       _application = application;
       _downloadGateway ??= RustDownloadGateway(application);
       _exclusionGateway ??= RustExclusionGateway(application);
@@ -138,6 +151,7 @@ class RustAppController extends AppController {
       _playlistSavedSearchGateway ??= RustPlaylistSavedSearchGateway(
         application,
       );
+      _candidateQueueGateway ??= RustCandidateQueueGateway(application);
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -150,6 +164,9 @@ class RustAppController extends AppController {
           busy: false,
           exclusionRules: exclusionRules
               .map(_mapExclusionRule)
+              .toList(growable: false),
+          automaticCandidateQueue: candidateQueue
+              .map(_mapAutomaticCandidateQueueItem)
               .toList(growable: false),
           clearMessages: true,
           clearDiscoveryError: true,
@@ -325,6 +342,129 @@ class RustAppController extends AppController {
           automaticPreviewError: '预览自动来源失败：$error',
         ),
       );
+    }
+  }
+
+  @override
+  Future<void> loadAutomaticCandidateQueue() async {
+    final gateway = _candidateQueueGateway ??= _application == null
+        ? null
+        : RustCandidateQueueGateway(_application!);
+    if (gateway == null) {
+      _setState(
+        _state.copyWith(automaticCandidateError: '应用尚未成功初始化，无法读取候选队列。'),
+      );
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticCandidateBusy: true,
+        clearAutomaticCandidateError: true,
+      ),
+    );
+    try {
+      final queue = await gateway.queue();
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: queue,
+          automaticCandidateBusy: false,
+          clearAutomaticCandidateError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: '读取候选队列失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> refreshAutomaticCandidates() async {
+    final gateway = _candidateQueueGateway ??= _application == null
+        ? null
+        : RustCandidateQueueGateway(_application!);
+    if (gateway == null) {
+      _setState(
+        _state.copyWith(automaticCandidateError: '应用尚未成功初始化，无法刷新自动候选。'),
+      );
+      return;
+    }
+    if (_state.automaticCandidateBusy) {
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticCandidateBusy: true,
+        clearAutomaticCandidateError: true,
+      ),
+    );
+    try {
+      final refreshed = await gateway.refresh();
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: refreshed.pending,
+          automaticCandidateSkipped: refreshed.skipped,
+          automaticCandidateSources: refreshed.sources,
+          automaticCandidateBusy: false,
+          accountStatus: refreshed.accountStatus,
+          accountUserName: refreshed.accountUserName,
+          clearAccountUserName: refreshed.accountUserName == null,
+          clearAutomaticCandidateError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: '刷新自动候选失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> deletePendingCandidate(String queueId) async {
+    final gateway = _candidateQueueGateway ??= _application == null
+        ? null
+        : RustCandidateQueueGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(automaticCandidateError: '应用尚未成功初始化，无法删除候选。'));
+      return;
+    }
+    _setState(_state.copyWith(clearAutomaticCandidateError: true));
+    try {
+      final queue = await gateway.delete(queueId);
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: queue,
+          clearAutomaticCandidateError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(_state.copyWith(automaticCandidateError: '删除待处理候选失败：$error'));
     }
   }
 
@@ -1744,76 +1884,58 @@ class RustAutomaticSourceGateway implements AutomaticSourceGateway {
     final preview = await _application.previewAutomaticSources();
     return AutomaticSourcePreview(
       candidates: preview.candidates
-          .map(
-            (candidate) => AutomaticCandidate(
-              source: _automaticSourceKind(candidate.source),
-              sourceKey: candidate.sourceKey,
-              sourceLabel: candidate.sourceLabel,
-              sourceRank: candidate.sourceRank,
-              workId: candidate.workId,
-              title: candidate.title,
-              circle: candidate.circle,
-              coverUrl: candidate.coverUrl,
-              hasSubtitle: candidate.hasSubtitle,
-              releaseDate: candidate.releaseDate,
-              createDate: candidate.createDate,
-              ageCategory: candidate.ageCategory,
-              durationSeconds: _nullableInt(candidate.durationSeconds),
-              price: _nullableInt(candidate.price),
-              downloadCount: _nullableInt(candidate.downloadCount),
-              rating: candidate.rating,
-              reviewCount: _nullableInt(candidate.reviewCount),
-              tags: candidate.tags,
-              voiceActors: candidate.voiceActors,
-              status: _automaticCandidateStatus(candidate.status),
-              filterReasons: candidate.filterReasons
-                  .map(
-                    (reason) => CandidateFilterReasonView(
-                      kind: _candidateFilterKind(reason.kind),
-                      message: reason.message,
-                    ),
-                  )
-                  .toList(growable: false),
-              excludedFiles: candidate.excludedFiles
-                  .map(
-                    (file) => CandidateExcludedFileView(
-                      path: file.path,
-                      matchedRules: file.matchedRules
-                          .map(
-                            (rule) => ExclusionRuleMatchView(
-                              kind: _exclusionRuleKind(rule.kind),
-                              value: rule.value,
-                            ),
-                          )
-                          .toList(growable: false),
-                    ),
-                  )
-                  .toList(growable: false),
-              estimatedSizeBytes: _nullableInt(candidate.estimatedSizeBytes),
-              sizeBasis: switch (candidate.sizeBasis) {
-                bridge.CandidateSizeBasis.remoteFileTreeTotal =>
-                  CandidateSizeBasis.remoteFileTreeTotal,
-                bridge.CandidateSizeBasis.unavailable =>
-                  CandidateSizeBasis.unavailable,
-              },
-            ),
-          )
+          .map(_mapAutomaticCandidate)
           .toList(growable: false),
       sources: preview.sources
-          .map(
-            (source) => AutomaticSourceResult(
-              kind: _automaticSourceKind(source.kind),
-              sourceKey: source.sourceKey,
-              sourceLabel: source.sourceLabel,
-              state: _automaticSourcePreviewState(source.state),
-              message: source.message,
-              candidateCount: source.candidateCount,
-            ),
-          )
+          .map(_mapAutomaticSourceResult)
           .toList(growable: false),
       accountStatus: _mapAccountStatus(preview.account.status),
       accountUserName: preview.account.userName,
     );
+  }
+}
+
+class RustCandidateQueueGateway implements CandidateQueueGateway {
+  RustCandidateQueueGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<List<AutomaticCandidateQueueItem>> queue() async {
+    final queue = await _application.automaticCandidateQueue();
+    return queue.map(_mapAutomaticCandidateQueueItem).toList(growable: false);
+  }
+
+  @override
+  Future<AutomaticCandidateRefresh> refresh() async {
+    final refreshed = await _application.refreshAutomaticCandidates();
+    return AutomaticCandidateRefresh(
+      pending: refreshed.pending
+          .map(_mapAutomaticCandidateQueueItem)
+          .toList(growable: false),
+      skipped: refreshed.skipped
+          .map(
+            (item) => AutomaticCandidateSkip(
+              candidate: _mapAutomaticCandidate(item.candidate),
+              kind: _automaticCandidateSkipKind(item.kind),
+              reason: item.reason,
+            ),
+          )
+          .toList(growable: false),
+      sources: refreshed.sources
+          .map(_mapAutomaticSourceResult)
+          .toList(growable: false),
+      accountStatus: _mapAccountStatus(refreshed.account.status),
+      accountUserName: refreshed.account.userName,
+    );
+  }
+
+  @override
+  Future<List<AutomaticCandidateQueueItem>> delete(String queueId) async {
+    final queue = await _application.deletePendingCandidate(
+      queueId: int.parse(queueId),
+    );
+    return queue.map(_mapAutomaticCandidateQueueItem).toList(growable: false);
   }
 }
 
@@ -2056,6 +2178,114 @@ bridge.SavedSearchRuleInputView _bridgeSavedSearchRuleInput(
     pageEnd: input.pageEnd,
     filters: _bridgeAutomaticSourceFilter(input.filters),
   );
+}
+
+AutomaticCandidate _mapAutomaticCandidate(
+  bridge.AutomaticCandidateView candidate,
+) {
+  return AutomaticCandidate(
+    source: _automaticSourceKind(candidate.source),
+    sourceKey: candidate.sourceKey,
+    sourceLabel: candidate.sourceLabel,
+    sourceRank: candidate.sourceRank,
+    workId: candidate.workId,
+    title: candidate.title,
+    circle: candidate.circle,
+    coverUrl: candidate.coverUrl,
+    hasSubtitle: candidate.hasSubtitle,
+    releaseDate: candidate.releaseDate,
+    createDate: candidate.createDate,
+    ageCategory: candidate.ageCategory,
+    durationSeconds: _nullableInt(candidate.durationSeconds),
+    price: _nullableInt(candidate.price),
+    downloadCount: _nullableInt(candidate.downloadCount),
+    rating: candidate.rating,
+    reviewCount: _nullableInt(candidate.reviewCount),
+    tags: candidate.tags,
+    voiceActors: candidate.voiceActors,
+    status: _automaticCandidateStatus(candidate.status),
+    filterReasons: candidate.filterReasons
+        .map(
+          (reason) => CandidateFilterReasonView(
+            kind: _candidateFilterKind(reason.kind),
+            message: reason.message,
+          ),
+        )
+        .toList(growable: false),
+    excludedFiles: candidate.excludedFiles
+        .map(
+          (file) => CandidateExcludedFileView(
+            path: file.path,
+            matchedRules: file.matchedRules
+                .map(
+                  (rule) => ExclusionRuleMatchView(
+                    kind: _exclusionRuleKind(rule.kind),
+                    value: rule.value,
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        )
+        .toList(growable: false),
+    estimatedSizeBytes: _nullableInt(candidate.estimatedSizeBytes),
+    sizeBasis: switch (candidate.sizeBasis) {
+      bridge.CandidateSizeBasis.remoteFileTreeTotal =>
+        CandidateSizeBasis.remoteFileTreeTotal,
+      bridge.CandidateSizeBasis.unavailable => CandidateSizeBasis.unavailable,
+    },
+  );
+}
+
+AutomaticSourceResult _mapAutomaticSourceResult(
+  bridge.AutomaticSourceResultView source,
+) {
+  return AutomaticSourceResult(
+    kind: _automaticSourceKind(source.kind),
+    sourceKey: source.sourceKey,
+    sourceLabel: source.sourceLabel,
+    state: _automaticSourcePreviewState(source.state),
+    message: source.message,
+    candidateCount: source.candidateCount,
+  );
+}
+
+AutomaticCandidateQueueItem _mapAutomaticCandidateQueueItem(
+  bridge.AutomaticCandidateQueueItemView item,
+) {
+  return AutomaticCandidateQueueItem(
+    queueId: int.parse(item.queueId.toString()),
+    candidate: _mapAutomaticCandidate(item.candidate),
+    status: switch (item.status) {
+      bridge.AutomaticCandidateQueueStatus.pending =>
+        AutomaticCandidateQueueStatus.pending,
+    },
+    plannedPaths: item.plannedSelection.selectedPaths,
+    plannedCount: _nullableInt(item.plannedSelection.selectedCount) ?? 0,
+    plannedSizeBytes:
+        _nullableInt(item.plannedSelection.selectedSizeBytes) ?? 0,
+    reason: item.reason,
+  );
+}
+
+AutomaticCandidateSkipKind _automaticCandidateSkipKind(
+  bridge.AutomaticCandidateSkipKind kind,
+) {
+  return switch (kind) {
+    bridge.AutomaticCandidateSkipKind.filtered =>
+      AutomaticCandidateSkipKind.filtered,
+    bridge.AutomaticCandidateSkipKind.excluded =>
+      AutomaticCandidateSkipKind.excluded,
+    bridge.AutomaticCandidateSkipKind.noAudioFormat =>
+      AutomaticCandidateSkipKind.noAudioFormat,
+    bridge.AutomaticCandidateSkipKind.duplicate =>
+      AutomaticCandidateSkipKind.duplicate,
+    bridge.AutomaticCandidateSkipKind.alreadyDownloaded =>
+      AutomaticCandidateSkipKind.alreadyDownloaded,
+    bridge.AutomaticCandidateSkipKind.libraryUnavailable =>
+      AutomaticCandidateSkipKind.libraryUnavailable,
+    bridge.AutomaticCandidateSkipKind.planningUnavailable =>
+      AutomaticCandidateSkipKind.planningUnavailable,
+  };
 }
 
 AutomaticSourceKind _automaticSourceKind(bridge.AutomaticSourceKind kind) {
