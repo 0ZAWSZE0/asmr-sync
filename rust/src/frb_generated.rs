@@ -3215,11 +3215,14 @@ impl SseDecode for crate::api::AutomaticSourcePreviewView {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_candidates =
             <Vec<crate::api::AutomaticCandidateView>>::sse_decode(deserializer);
+        let mut var_skipped =
+            <Vec<crate::api::AutomaticCandidateSkipView>>::sse_decode(deserializer);
         let mut var_sources =
             <Vec<crate::api::AutomaticSourceResultView>>::sse_decode(deserializer);
         let mut var_account = <crate::api::AccountView>::sse_decode(deserializer);
         return crate::api::AutomaticSourcePreviewView {
             candidates: var_candidates,
+            skipped: var_skipped,
             sources: var_sources,
             account: var_account,
         };
@@ -3233,6 +3236,7 @@ impl SseDecode for crate::api::AutomaticSourceResultView {
         let mut var_sourceKey = <String>::sse_decode(deserializer);
         let mut var_sourceLabel = <String>::sse_decode(deserializer);
         let mut var_state = <crate::api::AutomaticSourcePreviewState>::sse_decode(deserializer);
+        let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
         let mut var_message = <Option<String>>::sse_decode(deserializer);
         let mut var_candidateCount = <i32>::sse_decode(deserializer);
         return crate::api::AutomaticSourceResultView {
@@ -3240,6 +3244,7 @@ impl SseDecode for crate::api::AutomaticSourceResultView {
             source_key: var_sourceKey,
             source_label: var_sourceLabel,
             state: var_state,
+            error_code: var_errorCode,
             message: var_message,
             candidate_count: var_candidateCount,
         };
@@ -3353,7 +3358,8 @@ impl SseDecode for crate::api::CandidateSizeBasis {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::CandidateSizeBasis::RemoteFileTreeTotal,
-            1 => crate::api::CandidateSizeBasis::Unavailable,
+            1 => crate::api::CandidateSizeBasis::PlannedSelection,
+            2 => crate::api::CandidateSizeBasis::Unavailable,
             _ => unreachable!("Invalid variant for CandidateSizeBasis: {}", inner),
         };
     }
@@ -4686,6 +4692,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourcePreviewView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.candidates.into_into_dart().into_dart(),
+            self.skipped.into_into_dart().into_dart(),
             self.sources.into_into_dart().into_dart(),
             self.account.into_into_dart().into_dart(),
         ]
@@ -4711,6 +4718,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AutomaticSourceResultView {
             self.source_key.into_into_dart().into_dart(),
             self.source_label.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
+            self.error_code.into_into_dart().into_dart(),
             self.message.into_into_dart().into_dart(),
             self.candidate_count.into_into_dart().into_dart(),
         ]
@@ -4875,7 +4883,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CandidateSizeBasis {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::RemoteFileTreeTotal => 0.into_dart(),
-            Self::Unavailable => 1.into_dart(),
+            Self::PlannedSelection => 1.into_dart(),
+            Self::Unavailable => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5716,6 +5725,7 @@ impl SseEncode for crate::api::AutomaticSourcePreviewView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::AutomaticCandidateView>>::sse_encode(self.candidates, serializer);
+        <Vec<crate::api::AutomaticCandidateSkipView>>::sse_encode(self.skipped, serializer);
         <Vec<crate::api::AutomaticSourceResultView>>::sse_encode(self.sources, serializer);
         <crate::api::AccountView>::sse_encode(self.account, serializer);
     }
@@ -5728,6 +5738,7 @@ impl SseEncode for crate::api::AutomaticSourceResultView {
         <String>::sse_encode(self.source_key, serializer);
         <String>::sse_encode(self.source_label, serializer);
         <crate::api::AutomaticSourcePreviewState>::sse_encode(self.state, serializer);
+        <Option<String>>::sse_encode(self.error_code, serializer);
         <Option<String>>::sse_encode(self.message, serializer);
         <i32>::sse_encode(self.candidate_count, serializer);
     }
@@ -5834,7 +5845,8 @@ impl SseEncode for crate::api::CandidateSizeBasis {
         <i32>::sse_encode(
             match self {
                 crate::api::CandidateSizeBasis::RemoteFileTreeTotal => 0,
-                crate::api::CandidateSizeBasis::Unavailable => 1,
+                crate::api::CandidateSizeBasis::PlannedSelection => 1,
+                crate::api::CandidateSizeBasis::Unavailable => 2,
                 _ => {
                     unimplemented!("");
                 }
