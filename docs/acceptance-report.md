@@ -1,10 +1,10 @@
 # ASMR Sync Ticket 15 验收报告
 
 - **验收日期**: 2026-11-16（Asia/Shanghai）
-- **分支**: `review/fix-code-review`
-- **基线**: `87023db` (`feature/asmr-sync`)
+- **分支**: `review/final-fixes`
+- **基线**: `71aa52f` (`feature/asmr-sync`)
 - **环境**: Windows 11 `10.0.26100.9711` x64；Flutter 3.50.0 stable / Dart 3.14.0；Rust/Cargo 1.96.0
-- **结论**: code-review 修复后的自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
+- **结论**: 最终 review findings A–H 的修复、自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
 
 ## 1. 自动验收结果
 
@@ -13,8 +13,8 @@
 | `flutter pub get` | 通过 |
 | `cargo fmt --manifest-path rust/Cargo.toml -- --check` | 通过，无差异 |
 | `cargo check --manifest-path rust/Cargo.toml --locked` | 通过 |
-| `cargo test --manifest-path rust/Cargo.toml --locked` | **124 passed, 0 failed**；另有 0 个 doc test |
-| `flutter test` | **76 passed, 0 failed** |
+| `cargo test --manifest-path rust/Cargo.toml --locked` | **135 passed, 0 failed**；另有 0 个 doc test |
+| `flutter test` | **82 passed, 0 failed** |
 | `flutter analyze` | `No issues found` |
 | `flutter build windows --release` | 通过，产物 `build/windows/x64/runner/Release/asmr_sync.exe` |
 
@@ -50,20 +50,29 @@ cover.jpg
 
 ## 2.1 Code-review 修复复核
 
-本轮针对最终 code review 修复并验证：
+本轮针对最终 review findings A–H 修复并验证：
 
-- Home 成为默认首页，显示今日候选、待处理、活动与失败任务；下载页增加统一任务队列、速度、进度、暂停、继续、取消、重试和暂存清理操作。
-- 新 Work 在任何内容传输前，通过 finalize 目录内创建探针并重命名到 Library Root，验证同卷目录 rename 能力；失败返回 `finalize_rename_unsupported` 且不创建任务。
-- 自动下载字节预算在每次文件传输前预留剩余额度，读取和写入均受额度限制；重试产生的实际网络字节同样计数，测试证明不会超过每日上限。
-- Candidate preview 无论是否存在排除规则都会读取 Remote File Tree，显示预计大小；只有排除后没有可用音频时才标记 `Excluded`，单纯排除封面或台本不会排除整个候选。
-- App Controller 的 bridge 错误映射集中到 `bridge_error_messages.dart`；未知错误也使用简体中文 fallback，不再直接暴露英文 Rust `error.message`。
-- Staging 统一为便携目录 `temp/RJxxxx`；同一 Work ID 的暂存由单个任务独占，避免并发覆盖，并补充对应 Rust API 测试。
-- `AutomaticSourceConfigView` 改为嵌套 `AutomaticSourceFilterView`，消除 filter 字段 clump；共享 byte formatter 与 source label helper 已统一下沉。
-- 自动预算持久化逻辑拆到 `automatic_budget.rs`，bridge 错误翻译和 Flutter 格式化职责已下沉；`application.rs` 与 `rust_app_controller.dart` 的进一步全面拆分因高回归风险未在本轮进行。
+- **A（finalize 路径）**：集中到 `ApplicationCore::validate_finalize_storage`；保存设置、新 Work 手动下载和自动候选执行共享同一校验。finalize 必须是 `LibraryRoot.parent` 的严格后代，不能等于父目录、等于 Library Root 或位于 Library Root 内；Windows/SMB 路径比较保持大小写不敏感，并继续校验同卷。合法 sibling under parent 已覆盖。
+- **B（preflight 与 Overlay）**：filesystem preflight 只在 finalize 目录内创建 source/target 探针，验证写入、同目录 rename、内容读取和清理，不再触碰 Library Root。只有新 Work 才要求 finalize 与 preflight；已有 Work Root 的 Manual Overlay 不要求 finalize 配置，并绕过 new-Work preflight。
+- **C（preview/queue 一致性）**：preview 与 refresh 复用同一候选规划路径，统一 Work ID 去重、既有队列、exact direct-child 已下载检测、Library Root 不可用检查、Remote File Tree 读取、排除规则和 `mp3 > wav > flac` 选择。preview 增加可观察的 `skipped`，可用候选大小来自 `planned_selection.selected_size_bytes`，`size_basis` 使用 `planned_selection`，Dart/FRB 已同步。
+- **D（配置升级）**：Rust DTO 反序列化兼容旧 flat automatic-source filters 与旧 nested saved-search filters；真实旧 SQLite 行迁移测试通过，当前 nested/flattened 格式仍可读写。
+- **E（短响应预算分类）**：只有每日剩余预算确实截断读取时才产生 `automatic_download_budget_exhausted`；预算高于完整文件时服务器短 body 在重试耗尽后报告 `size_mismatch`，真正预算不足的 chunk 前硬限制测试仍通过。
+- **F（refresh 不覆盖活动候选）**：`persist_pending_candidate` 不再改写任何已存在行；Pending、Active、Finalizing 和 terminal 候选的 status、payload、selection、task ID 均保留，refresh 返回明确中文跳过原因。
+- **G（简体中文错误）**：`DownloadTaskCard`、发现页、候选队列、source/skip 文案和 controller 通用 catch 不再显示原始 Rust/English message；未知 bridge code 使用中文 fallback 并保留 error code。Remote File Tree 读取失败、自动下载启动失败、日志/队列 reason 等 Rust 用户可见路径均改为中文固定说明 + code。
+- **H（产品细节）**：首页“今日候选”只统计当前 preview；“待处理”单独统计 pending candidate + queued task。playlist/saved-search 与 popular/recommended 共用可增删的来源级排除规则编辑器。source/state/status/byte formatter 和 `DownloadTaskView` 操作属性已集中；`notification_policy.dart` 的未使用完成通知概念已删除。`application.rs` 与 `rust_app_controller.dart` 的全面拆分仍因高回归风险保留为 judgement call。
 
 新增/更新的关键测试包括：
 
-`finalize_rename_preflight_fails_before_task_creation_or_network_access`、
+`saving_settings_rejects_finalize_equal_to_library_parent`、
+`saving_settings_rejects_same_volume_finalize_outside_library_parent`、
+`finalize_preflight_probes_only_the_finalize_directory`、
+`overlay_download_starts_without_a_saved_finalize_directory`、
+`overlay_download_bypasses_new_work_finalize_preflight`、
+`preview_uses_queue_planning_and_reports_planned_selection_size`、
+`refresh_preserves_active_and_finalizing_candidate_payloads`、
+`stored_source_configs_from_the_previous_schema_migrate_on_load`、
+`automatic_short_http_response_is_not_reported_as_budget_exhaustion`、
+`execution_tree_failure_reports_chinese_reason_and_error_code_without_upstream_english`、
 `automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_exceeded`、
 `preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_audio`、
 `staging_work_root_uses_the_program_temp_directory_and_is_removed_after_commit`、
@@ -84,6 +93,10 @@ cover.jpg
 | 失败后重启 | `failed_task_can_restart_from_preserved_staging_without_a_partial_work_root` |
 | finalize 失败 | 新增 `new_work_finalize_failure_leaves_no_partial_root_and_restart_recovers`：finalize 路径在下载中被文件占用后任务失败，Library Root 无部分目录，staging 完整保留；恢复目录后重启成功提交 exact Work Root |
 | 空间不足 | `insufficient_free_space_fails_before_task_creation_or_network_access` |
+| finalize 路径不符合父目录规则 | `saving_settings_rejects_finalize_equal_to_library_parent`、`saving_settings_rejects_same_volume_finalize_outside_library_parent`、`saving_settings_rejects_finalize_directory_inside_library_root` |
+| preflight 不污染 Library Root | `finalize_preflight_probes_only_the_finalize_directory`、`finalize_rename_preflight_fails_before_task_creation_or_network_access` |
+| Overlay 无 finalize 配置 | `overlay_download_starts_without_a_saved_finalize_directory`、`overlay_download_bypasses_new_work_finalize_preflight` |
+| 自动短响应 | `automatic_short_http_response_is_not_reported_as_budget_exhaustion`、`automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_exceeded` |
 | 网络瞬时错误重试 | `retryable_http_failures_use_exponential_backoff_and_exhaust_the_configured_retries` |
 | 永久 HTTP 错误 | `permanent_http_failures_stop_without_retrying` |
 | 登录失效 | `rejected_startup_session_becomes_login_expired_and_clears_the_token`、`recommendation_auth_failure_pauses_only_recommendations_and_keeps_popular_results` |
@@ -119,7 +132,7 @@ D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.z
 SHA-256：
 
 ```text
-75d11893380f4224f57b0e384da4a10ca8c5d42a2cd363d9d1e4e57fb862d3e4
+e9dfc5e9c8005fccd57fa9203b14e3b3d37f602c0ad7785615457f9f3a2e4599
 ```
 
 包内已验证存在：

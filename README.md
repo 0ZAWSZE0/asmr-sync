@@ -13,7 +13,7 @@ Ticket 15 的端到端自动验收与便携发布结果见
 - Flutter Windows 桌面壳和 Rust `ApplicationApi`（`flutter_rust_bridge` 2.13.0）
 - 启动时创建并校验便携 `data/`、`temp/`；不可写时拒绝启动
 - SQLite 设置、自动来源、保存搜索、候选队列、下载任务和通知去重状态
-- Library Root / finalize 目录校验，包括目录可写、Library Root 隔离和同卷要求
+- Library Root / finalize 目录校验：finalize 必须是 `LibraryRoot.parent` 之下的独立目录，不能等于该父目录或进入 Library Root，且必须与 Library Root 同卷可写
 - ASMR.one 登录、启动会话恢复、登录失效状态，以及 Windows Credential Manager JWT 存储
 - 手动 Work ID / Work URL / 标题搜索、完整 Remote File Tree 预览与下载选择
 - 固定 Audio Format Priority（`mp3 > wav > flac`）、排除规则和 Variant-Associated File 处理
@@ -21,7 +21,7 @@ Ticket 15 的端到端自动验收与便携发布结果见
 - 持久 pending queue、每日调度、作品数与实际下载字节预算
 - HTTP Range 续传、暂停/恢复/重启/取消、重试、超时、限速和空间预检
 - 下载完成后先写 finalize 暂存目录，再原子重命名到 `LibraryRoot/<WorkID>`
-- Manual Overlay Download：只替换选中文件，保留未选文件
+- Manual Overlay Download：只替换选中文件并保留未选文件；目标 Work Root 已存在时不需要 finalize 配置
 - `data/logs/` 下的 SQLite 诊断日志、脱敏、分页、保留期和 Windows notifications dedupe
 - Windows 托盘、隐藏窗口、登录自启、portable toast 和显式 Quit 适配层
 - 可重复执行的 Windows release 打包脚本、ZIP、SHA-256 和第三方声明

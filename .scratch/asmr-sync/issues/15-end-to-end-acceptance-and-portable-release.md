@@ -5,7 +5,7 @@
 **Blocked by:** 01–14 (all preceding tickets)
 
 **Status:** ready-for-human
-**Resolution:** Automated acceptance, code-review remediation, Windows release build, and portable packaging passed on `review/fix-code-review`. Real Windows/Kikoeru smoke and independent final review remain pending.
+**Resolution:** Automated acceptance, final review-fix remediation, Windows release build, and portable packaging passed on `review/final-fixes`. Real Windows/Kikoeru smoke and independent final review remain pending.
 
 - [ ] A fresh installation can configure directories, authenticate, create sources and rules, plan candidates, download Works, recover pauses, and expose exact Work Roots compatible with Kikoeru.
 - [ ] A new Work interrupted at any stage never creates a partial final Work Root.
@@ -18,4 +18,4 @@
 
 ## Comments
 
-- 2026-11-16：在 `review/fix-code-review` 独立执行离线 Rust/Flutter 测试、静态分析、Windows release 构建和便携打包，并检查包内可执行文件、`data/`、空 `temp/` 及 clean-state 内容；因此仅勾选这两项自动验收。真实 Windows GUI 行为、SMB/Kikoeru、干净机器和独立最终 code review 仍未执行，保持未勾选。
+- 2026-11-16：在 `review/final-fixes` 独立执行离线验证：Rust `135 passed`、Flutter `82 passed`、`flutter analyze`、Windows release 构建和便携打包均通过；finalize 父目录严格校验、preflight 不污染 Library Root、Overlay 无 finalize、preview/queue 一致规划、旧配置迁移、短响应预算分类、活动候选 refresh 保护及中文错误收口均有自动测试。仅勾选自动测试与便携结构两项。真实 Windows GUI 行为、SMB/Kikoeru、干净机器和独立最终 code review 仍未执行，保持未勾选。
