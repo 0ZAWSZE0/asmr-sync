@@ -24,6 +24,7 @@ class FakeDownloadGateway implements DownloadGateway {
   String? cancelledTaskId;
   String? cleanedTaskId;
   Object? startError;
+  bool startOverlay = false;
 
   @override
   Future<Stream<DownloadTaskView>> events() async => _events.stream;
@@ -55,6 +56,7 @@ class FakeDownloadGateway implements DownloadGateway {
       state: DownloadTaskState.queued,
       completedFiles: 0,
       transferredBytes: 0,
+      overlayDownload: startOverlay,
     );
   }
 
@@ -270,10 +272,12 @@ DownloadTaskView task({
   required int completedFiles,
   required int transferredBytes,
   String? currentFile,
+  bool overlayDownload = false,
 }) {
   return DownloadTaskView(
     taskId: taskId,
     workId: 'RJ01700554',
+    overlayDownload: overlayDownload,
     state: state,
     currentFilePath: currentFile,
     completedFiles: completedFiles,
@@ -541,6 +545,25 @@ void main() {
     },
   );
 
+  test('controller observes overlay mode returned by Rust', () async {
+    final gateway = FakeDownloadGateway()..startOverlay = true;
+    final controller = RustAppController(
+      downloadGateway: gateway,
+      initialState: const AppState(
+        initialized: true,
+        selectedWork: selectedWork,
+      ),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await gateway.close();
+    });
+
+    await controller.startSelectedWorkDownload();
+
+    expect(controller.state.downloadTask?.overlayDownload, isTrue);
+  });
+
   test(
     'controller rejects an empty manual selection before calling Rust',
     () async {
@@ -703,8 +726,8 @@ void main() {
     () async {
       final gateway = FakeDownloadGateway()
         ..startError = const bridge.AppError(
-          code: 'work_root_exists',
-          message: 'The exact Work Root already exists.',
+          code: 'work_root_not_directory',
+          message: 'The exact Work Root path exists but is not a directory.',
         );
       final controller = RustAppController(
         downloadGateway: gateway,
@@ -724,7 +747,7 @@ void main() {
       expect(controller.state.downloadTask, isNull);
       expect(
         controller.state.downloadError,
-        '目标 Work Root 已存在。首次下载不会覆盖现有目录，请检查媒体库。',
+        '目标 Work Root 同名位置是文件或其他非目录，无法覆盖下载。请移走后重试。',
       );
     },
   );

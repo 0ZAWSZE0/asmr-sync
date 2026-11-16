@@ -33,6 +33,8 @@ struct DownloadFile {
 struct DownloadRequest {
     task_id: String,
     work_id: String,
+    #[serde(default)]
+    overlay_download: bool,
     files: Vec<DownloadFile>,
     total_bytes: u64,
     library_root: PathBuf,
@@ -161,12 +163,14 @@ impl DownloadManager {
         temp_directory: &Path,
         library_root: &Path,
         finalize_directory: &Path,
+        allow_overlay_download: bool,
     ) -> Result<DownloadTaskView, AppError> {
         let request = Arc::new(prepare_request(
             work,
             temp_directory,
             library_root,
             finalize_directory,
+            allow_overlay_download,
             &self.state,
         )?);
         let task = task_view_for_request(
@@ -781,6 +785,7 @@ fn task_view_for_request(
     Ok(DownloadTaskView {
         task_id: request.task_id.clone(),
         work_id: request.work_id.clone(),
+        overlay_download: request.overlay_download,
         state: DownloadTaskState::Queued,
         current_file_path: None,
         completed_files: 0,
@@ -845,6 +850,7 @@ fn prepare_request(
     temp_directory: &Path,
     library_root: &Path,
     finalize_directory: &Path,
+    allow_overlay_download: bool,
     state: &DownloadManagerState,
 ) -> Result<DownloadRequest, AppError> {
     let work_id = normalize_work_id(&work.work_id)?;
@@ -861,7 +867,17 @@ fn prepare_request(
     ensure_sufficient_space(finalize_directory, total_bytes, "finalize directory")?;
 
     let target_work_root = library_root.join(&work_id);
-    match fs::symlink_metadata(&target_work_root) {
+    let overlay_download = match fs::symlink_metadata(&target_work_root) {
+        Ok(metadata) if allow_overlay_download && is_plain_directory(&metadata) => true,
+        Ok(_) if allow_overlay_download => {
+            return Err(AppError::new(
+                "work_root_not_directory",
+                format!(
+                    "The exact Work Root path {} exists but is not a directory.",
+                    target_work_root.display()
+                ),
+            ));
+        }
         Ok(_) => {
             return Err(AppError::new(
                 "work_root_exists",
@@ -871,7 +887,7 @@ fn prepare_request(
                 ),
             ));
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
             return Err(AppError::new(
                 "library_unavailable",
@@ -881,7 +897,7 @@ fn prepare_request(
                 ),
             ));
         }
-    }
+    };
 
     let sequence = state.sequence.fetch_add(1, Ordering::Relaxed);
     let nonce = SystemTime::now()
@@ -896,6 +912,7 @@ fn prepare_request(
     Ok(DownloadRequest {
         task_id,
         work_id,
+        overlay_download,
         files,
         total_bytes,
         library_root: library_root.to_owned(),
@@ -1644,7 +1661,11 @@ fn run_download(
             task.active_files = 0;
         },
     );
-    commit_to_finalize_directory(request, control)?;
+    if request.overlay_download {
+        commit_overlay_download(request, control)?;
+    } else {
+        commit_to_finalize_directory(request, control)?;
+    }
 
     let task_parent = request.staging_work_root.parent().map(Path::to_owned);
     if let Some(task_parent) = task_parent {
@@ -2135,6 +2156,234 @@ fn validate_content_range(
         )));
     }
     Ok(())
+}
+
+fn commit_overlay_download(
+    request: &DownloadRequest,
+    control: &DownloadControl,
+) -> DownloadRunResult<()> {
+    check_control(control)?;
+    let work_root = request.library_root.join(&request.work_id);
+    match fs::symlink_metadata(&work_root) {
+        Ok(metadata) if is_plain_directory(&metadata) => {}
+        Ok(_) => {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "work_root_not_directory",
+                format!(
+                    "The exact Work Root path {} is no longer a directory.",
+                    work_root.display()
+                ),
+            )));
+        }
+        Err(error) => {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "work_root_missing",
+                format!(
+                    "The exact Work Root {} is no longer available: {error}",
+                    work_root.display()
+                ),
+            )));
+        }
+    }
+
+    let finalize_stage =
+        create_unique_finalize_stage(&request.finalize_directory, &request.task_id)?;
+    let result = (|| -> DownloadRunResult<()> {
+        for file in &request.files {
+            check_control(control)?;
+            let source = request.staging_work_root.join(&file.relative_path);
+            let temporary = finalize_stage.join(&file.relative_path);
+            let temporary_parent = temporary.parent().ok_or_else(|| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!("Cannot determine the parent of {}.", temporary.display()),
+                ))
+            })?;
+            fs::create_dir_all(temporary_parent).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!(
+                        "Cannot create the same-volume temporary directory {}: {error}",
+                        temporary_parent.display()
+                    ),
+                ))
+            })?;
+            fs::copy(&source, &temporary).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!(
+                        "Cannot copy {} to the same-volume replacement area: {error}",
+                        file.display_path
+                    ),
+                ))
+            })?;
+            let temporary_metadata = fs::metadata(&temporary).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_temporary_failed",
+                    format!(
+                        "Cannot verify temporary replacement {}: {error}",
+                        temporary.display()
+                    ),
+                ))
+            })?;
+            if !temporary_metadata.is_file() || temporary_metadata.len() != file.size_bytes {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "size_mismatch",
+                    format!(
+                        "{} changed size while entering the same-volume replacement area.",
+                        file.display_path
+                    ),
+                )));
+            }
+
+            check_control(control)?;
+            let destination = work_root.join(&file.relative_path);
+            if !destination.starts_with(&work_root) {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "invalid_remote_path",
+                    format!("{} escapes the Work Root.", file.display_path),
+                )));
+            }
+            let destination_parent = destination.parent().ok_or_else(|| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_replace_failed",
+                    format!("Cannot determine the parent of {}.", destination.display()),
+                ))
+            })?;
+            ensure_overlay_directories(&work_root, destination_parent)?;
+            match fs::symlink_metadata(&destination) {
+                Ok(metadata) if metadata.file_type().is_file() => {}
+                Ok(_) => {
+                    return Err(DownloadRunError::Failed(AppError::new(
+                        "overlay_target_not_file",
+                        format!(
+                            "The selected destination {} exists but is not a regular file.",
+                            destination.display()
+                        ),
+                    )));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(DownloadRunError::Failed(AppError::new(
+                        "overlay_replace_failed",
+                        format!(
+                            "Cannot inspect selected destination {}: {error}",
+                            destination.display()
+                        ),
+                    )));
+                }
+            }
+            check_control(control)?;
+            replace_file_atomically(&temporary, &destination).map_err(|error| {
+                DownloadRunError::Failed(AppError::new(
+                    "overlay_replace_failed",
+                    format!(
+                        "Cannot atomically replace {}: {error}",
+                        destination.display()
+                    ),
+                ))
+            })?;
+        }
+        Ok(())
+    })();
+
+    let _ = fs::remove_dir_all(&finalize_stage);
+    result
+}
+
+fn ensure_overlay_directories(
+    work_root: &Path,
+    destination_parent: &Path,
+) -> DownloadRunResult<()> {
+    let relative_parent = destination_parent.strip_prefix(work_root).map_err(|_| {
+        DownloadRunError::Failed(AppError::new(
+            "invalid_remote_path",
+            format!("{} escapes the Work Root.", destination_parent.display()),
+        ))
+    })?;
+    let mut current = work_root.to_owned();
+    for component in relative_parent.components() {
+        let Component::Normal(component) = component else {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "invalid_remote_path",
+                "The selected destination contains an unsafe parent path.",
+            )));
+        };
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if is_plain_directory(&metadata) => {}
+            Ok(_) => {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "overlay_parent_not_directory",
+                    format!(
+                        "The selected destination parent {} exists but is not a directory.",
+                        current.display()
+                    ),
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|error| {
+                    DownloadRunError::Failed(AppError::new(
+                        "overlay_replace_failed",
+                        format!(
+                            "Cannot create selected destination folder {}: {error}",
+                            current.display()
+                        ),
+                    ))
+                })?;
+            }
+            Err(error) => {
+                return Err(DownloadRunError::Failed(AppError::new(
+                    "overlay_replace_failed",
+                    format!(
+                        "Cannot inspect selected destination folder {}: {error}",
+                        current.display()
+                    ),
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_plain_directory(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_dir() && !metadata.file_type().is_symlink()
+}
+
+#[cfg(windows)]
+fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let source: Vec<u16> = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let destination: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let succeeded = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if succeeded == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
 }
 
 fn commit_to_finalize_directory(

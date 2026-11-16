@@ -170,6 +170,36 @@ fn relative_files(root: &Path) -> Vec<PathBuf> {
     output
 }
 
+fn assert_no_download_artifacts(root: &Path) {
+    fn visit(root: &Path, current: &Path) {
+        for entry in std::fs::read_dir(current).expect("directory entries") {
+            let path = entry.expect("directory entry").path();
+            let name = path
+                .file_name()
+                .expect("entry name")
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            assert!(
+                !name.starts_with(".asmr-sync")
+                    && !name.contains("asmr-sync")
+                    && !name.ends_with(".part")
+                    && !name.ends_with(".tmp")
+                    && !name.contains("backup")
+                    && name != "manifest.json",
+                "download artifact was left inside the Work Root: {}",
+                path.strip_prefix(root).unwrap_or(&path).display()
+            );
+            if path.is_dir() {
+                visit(root, &path);
+            }
+        }
+    }
+
+    if root.is_dir() {
+        visit(root, root);
+    }
+}
+
 #[test]
 fn manual_selection_plan_rejects_empty_and_unknown_file_selections() {
     let fixture = DownloadFixture::new();
@@ -679,6 +709,10 @@ fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() 
         .api
         .start_manual_download(work)
         .expect("valid Work should start downloading");
+    assert!(
+        !started.overlay_download,
+        "a new Work Root must use the staging/finalize commit path"
+    );
     let target = fixture.work_root("RJ01700554");
 
     let while_second_downloads = wait_for_task(&fixture.api, &started.task_id, |task| {
@@ -697,6 +731,7 @@ fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() 
 
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
     assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert!(!completed.overlay_download);
     assert_eq!(completed.completed_files, 2);
     assert_eq!(completed.total_files, 2);
     assert_eq!(completed.transferred_bytes, 16);
@@ -842,6 +877,186 @@ fn content_size_mismatch_fails_without_committing_the_work_root() {
 }
 
 #[test]
+fn overlay_size_mismatch_keeps_every_existing_file_unchanged() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/too-short.mp3");
+        then.status(200).body("short");
+    });
+    let fixture = DownloadFixture::new();
+    let target = fixture.work_root("RJ01700554");
+    std::fs::create_dir_all(&target).expect("existing Work Root");
+    std::fs::write(target.join("too-short.mp3"), b"old-selected").expect("old selected file");
+    std::fs::write(target.join("keep.txt"), b"old-unselected").expect("old unselected file");
+    let work = work(vec![entry(
+        "too-short.mp3",
+        "too-short.mp3",
+        0,
+        false,
+        99,
+        Some(format!("{}/too-short.mp3", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_selected_manual_download(work, vec!["too-short.mp3".to_owned()])
+        .expect("overlay task should start");
+    assert!(started.overlay_download);
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert!(failed.overlay_download);
+    assert_eq!(failed.error_code.as_deref(), Some("size_mismatch"));
+    assert_eq!(
+        std::fs::read(target.join("too-short.mp3")).expect("old selected file"),
+        b"old-selected"
+    );
+    assert_eq!(
+        std::fs::read(target.join("keep.txt")).expect("old unselected file"),
+        b"old-unselected"
+    );
+    assert_no_download_artifacts(&target);
+}
+
+#[test]
+fn overlay_download_failure_before_finalizing_keeps_old_selected_files() {
+    let server = MockServer::start();
+    let first = server.mock(|when, then| {
+        when.method(GET).path("/first.bin");
+        then.status(200).body("first");
+    });
+    let second = server.mock(|when, then| {
+        when.method(GET).path("/second.bin");
+        then.status(500).body("upstream failed");
+    });
+    let fixture = DownloadFixture::new();
+    fixture
+        .api
+        .save_download_settings(super::DownloadSettingsView {
+            max_concurrent_works: 1,
+            files_per_work: 1,
+            timeout_seconds: 30,
+            speed_limit_bytes_per_second: 0,
+            max_retries: 0,
+        })
+        .expect("download settings should save");
+    let target = fixture.work_root("RJ01700554");
+    std::fs::create_dir_all(&target).expect("existing Work Root");
+    std::fs::write(target.join("first.bin"), b"old-first").expect("old first file");
+    std::fs::write(target.join("second.bin"), b"old-second").expect("old second file");
+    std::fs::write(target.join("keep.txt"), b"old-keep").expect("old unselected file");
+    let work = work(vec![
+        entry(
+            "first.bin",
+            "first.bin",
+            0,
+            false,
+            5,
+            Some(format!("{}/first.bin", server.base_url())),
+        ),
+        entry(
+            "second.bin",
+            "second.bin",
+            0,
+            false,
+            5,
+            Some(format!("{}/second.bin", server.base_url())),
+        ),
+    ]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("overlay task should start");
+    assert!(started.overlay_download);
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert!(failed.overlay_download);
+    assert_eq!(failed.error_code.as_deref(), Some("download_http_error"));
+    assert_eq!(
+        std::fs::read(target.join("first.bin")).expect("old first file"),
+        b"old-first"
+    );
+    assert_eq!(
+        std::fs::read(target.join("second.bin")).expect("old second file"),
+        b"old-second"
+    );
+    assert_eq!(
+        std::fs::read(target.join("keep.txt")).expect("old unselected file"),
+        b"old-keep"
+    );
+    assert_no_download_artifacts(&target);
+    assert!(Path::new(failed.staging_path.as_deref().expect("staging path")).is_dir());
+    first.assert_calls(1);
+    second.assert_calls(1);
+}
+
+#[test]
+fn overlay_finalize_failure_keeps_unreplaced_files_and_cleans_temporary_files() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/first.bin");
+        then.status(200).body("new-first");
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/conflict/file.mp3");
+        then.status(200).body("new-nested");
+    });
+    let fixture = DownloadFixture::new();
+    let target = fixture.work_root("RJ01700554");
+    std::fs::create_dir_all(&target).expect("existing Work Root");
+    std::fs::write(target.join("first.bin"), b"old-first").expect("old first file");
+    std::fs::write(target.join("conflict"), b"old-conflict-file").expect("conflicting parent file");
+    std::fs::write(target.join("keep.txt"), b"old-keep").expect("old unselected file");
+    let work = work(vec![
+        entry(
+            "first.bin",
+            "first.bin",
+            0,
+            false,
+            9,
+            Some(format!("{}/first.bin", server.base_url())),
+        ),
+        entry(
+            "conflict/file.mp3",
+            "file.mp3",
+            1,
+            false,
+            10,
+            Some(format!("{}/conflict/file.mp3", server.base_url())),
+        ),
+    ]);
+
+    let started = fixture
+        .api
+        .start_manual_download(work)
+        .expect("overlay task should start");
+    let failed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(failed.state, DownloadTaskState::Failed);
+    assert!(failed.overlay_download);
+    assert_eq!(
+        failed.error_code.as_deref(),
+        Some("overlay_parent_not_directory")
+    );
+    assert_eq!(
+        std::fs::read(target.join("first.bin")).expect("already replaced file"),
+        b"new-first"
+    );
+    assert_eq!(
+        std::fs::read(target.join("conflict")).expect("conflicting old file"),
+        b"old-conflict-file"
+    );
+    assert_eq!(
+        std::fs::read(target.join("keep.txt")).expect("old unselected file"),
+        b"old-keep"
+    );
+    assert_no_download_artifacts(&target);
+    assert_no_download_artifacts(&fixture.finalize_directory);
+}
+
+#[test]
 fn unsafe_remote_paths_are_rejected_before_a_task_or_library_write_starts() {
     let cases = [
         ("traversal", "../escape.mp3", "escape.mp3"),
@@ -917,32 +1132,144 @@ fn case_insensitive_duplicate_remote_paths_are_rejected() {
 }
 
 #[test]
-fn an_existing_exact_work_root_fails_before_downloading_and_is_not_modified() {
+fn manual_download_into_an_existing_work_root_replaces_only_selected_files() {
     let server = MockServer::start();
+    let selected = server.mock(|when, then| {
+        when.method(GET).path("/disc/selected.mp3");
+        then.status(200).body("new-audio");
+    });
+    let added = server.mock(|when, then| {
+        when.method(GET).path("/new/sub/added.mp3");
+        then.status(200).body("new-addition");
+    });
+    let unselected = server.mock(|when, then| {
+        when.method(GET).path("/unselected.flac");
+        then.status(200).body("must-not-download");
+    });
     let fixture = DownloadFixture::new();
     let target = fixture.work_root("RJ01700554");
-    std::fs::create_dir_all(&target).expect("existing Work Root");
-    std::fs::write(target.join("keep.txt"), b"existing").expect("existing file");
+    std::fs::create_dir_all(target.join("disc")).expect("existing selected folder");
+    std::fs::create_dir_all(target.join("untracked")).expect("existing unselected folder");
+    std::fs::write(target.join("keep.txt"), b"keep-root").expect("unselected root file");
+    std::fs::write(target.join("disc/selected.mp3"), b"old-audio")
+        .expect("selected file to replace");
+    std::fs::write(target.join("disc/keep.flac"), b"keep-nested").expect("unselected nested file");
+    std::fs::write(target.join("untracked/treasure.bin"), b"keep-untracked")
+        .expect("unselected existing folder file");
+    let work = work(vec![
+        entry("disc", "disc", 0, true, 0, None),
+        entry(
+            "disc/selected.mp3",
+            "selected.mp3",
+            1,
+            false,
+            9,
+            Some(format!("{}/disc/selected.mp3", server.base_url())),
+        ),
+        entry(
+            "unselected.flac",
+            "unselected.flac",
+            0,
+            false,
+            17,
+            Some(format!("{}/unselected.flac", server.base_url())),
+        ),
+        entry(
+            "new/sub/added.mp3",
+            "added.mp3",
+            2,
+            false,
+            12,
+            Some(format!("{}/new/sub/added.mp3", server.base_url())),
+        ),
+    ]);
+
+    let started = fixture
+        .api
+        .start_selected_manual_download(
+            work,
+            vec![
+                "disc/selected.mp3".to_owned(),
+                "new/sub/added.mp3".to_owned(),
+            ],
+        )
+        .expect("an existing Work Root should enter Overlay Download mode");
+
+    assert!(started.overlay_download);
+    let completed = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert!(completed.overlay_download);
+    assert_eq!(
+        std::fs::read(target.join("disc/selected.mp3")).expect("replaced selected file"),
+        b"new-audio"
+    );
+    assert_eq!(
+        std::fs::read(target.join("new/sub/added.mp3")).expect("new selected file"),
+        b"new-addition"
+    );
+    assert_eq!(
+        std::fs::read(target.join("keep.txt")).expect("unselected root file"),
+        b"keep-root"
+    );
+    assert_eq!(
+        std::fs::read(target.join("disc/keep.flac")).expect("unselected nested file"),
+        b"keep-nested"
+    );
+    assert_eq!(
+        std::fs::read(target.join("untracked/treasure.bin")).expect("unselected folder file"),
+        b"keep-untracked"
+    );
+    assert_eq!(
+        relative_files(&target),
+        vec![
+            PathBuf::from("disc/keep.flac"),
+            PathBuf::from("disc/selected.mp3"),
+            PathBuf::from("keep.txt"),
+            PathBuf::from("new/sub/added.mp3"),
+            PathBuf::from("untracked/treasure.bin"),
+        ]
+    );
+    assert_no_download_artifacts(&target);
+    selected.assert_calls(1);
+    added.assert_calls(1);
+    unselected.assert_calls(0);
+}
+
+#[test]
+fn a_non_directory_at_the_exact_work_root_path_fails_clearly() {
+    let server = MockServer::start();
+    let download = server.mock(|when, then| {
+        when.method(GET).path("/file.mp3");
+        then.status(200).body("new");
+    });
+    let fixture = DownloadFixture::new();
+    let target = fixture.work_root("RJ01700554");
+    std::fs::write(&target, b"not-a-directory").expect("conflicting Work Root path");
     let work = work(vec![entry(
-        "new.mp3",
-        "new.mp3",
+        "file.mp3",
+        "file.mp3",
         0,
         false,
-        1,
-        Some(format!("{}/new.mp3", server.base_url())),
+        3,
+        Some(format!("{}/file.mp3", server.base_url())),
     )]);
 
     let error = fixture
         .api
-        .start_manual_download(work)
-        .expect_err("existing Work Root must reject first download");
+        .start_selected_manual_download(work, vec!["file.mp3".to_owned()])
+        .expect_err("a file at the exact Work Root path must be rejected");
 
-    assert_eq!(error.code, "work_root_exists");
-    assert_eq!(
-        std::fs::read(target.join("keep.txt")).expect("existing file"),
-        b"existing"
+    assert_eq!(error.code, "work_root_not_directory");
+    assert!(
+        error.message.contains("not a directory"),
+        "error should explain the path-type conflict: {error:?}"
     );
-    assert!(!target.join("new.mp3").exists());
+    assert_eq!(
+        std::fs::read(&target).expect("conflicting Work Root path"),
+        b"not-a-directory"
+    );
+    download.assert_calls(0);
 }
 
 #[test]
@@ -1012,6 +1339,57 @@ fn cancellation_leaves_no_final_work_root_and_keeps_staging() {
 
     assert_eq!(cancelled.state, DownloadTaskState::Cancelled);
     assert!(!fixture.work_root("RJ01700554").exists());
+    assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
+}
+
+#[test]
+fn overlay_cancellation_keeps_old_files_and_leaves_no_work_root_artifacts() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/slow.mp3");
+        then.status(200)
+            .delay(Duration::from_millis(750))
+            .body("slow");
+    });
+    let fixture = DownloadFixture::new();
+    let target = fixture.work_root("RJ01700554");
+    std::fs::create_dir_all(&target).expect("existing Work Root");
+    std::fs::write(target.join("slow.mp3"), b"old-slow").expect("old selected file");
+    std::fs::write(target.join("keep.txt"), b"old-keep").expect("old unselected file");
+    let work = work(vec![entry(
+        "slow.mp3",
+        "slow.mp3",
+        0,
+        false,
+        4,
+        Some(format!("{}/slow.mp3", server.base_url())),
+    )]);
+
+    let started = fixture
+        .api
+        .start_selected_manual_download(work, vec!["slow.mp3".to_owned()])
+        .expect("overlay task should start");
+    assert!(started.overlay_download);
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+    fixture
+        .api
+        .cancel_download(started.task_id.clone())
+        .expect("active overlay task should be cancellable");
+    let cancelled = wait_for_terminal(&fixture.api, &started.task_id);
+
+    assert_eq!(cancelled.state, DownloadTaskState::Cancelled);
+    assert!(cancelled.overlay_download);
+    assert_eq!(
+        std::fs::read(target.join("slow.mp3")).expect("old selected file"),
+        b"old-slow"
+    );
+    assert_eq!(
+        std::fs::read(target.join("keep.txt")).expect("old unselected file"),
+        b"old-keep"
+    );
+    assert_no_download_artifacts(&target);
     assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
 }
 

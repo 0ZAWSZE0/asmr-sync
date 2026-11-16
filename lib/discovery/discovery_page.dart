@@ -504,6 +504,7 @@ class _DownloadPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final task = state.downloadTask;
+    final overlayDownload = task?.overlayDownload ?? false;
     final active = task?.isActive ?? false;
     final emptySelection = state.selectionReady && state.selectedFileCount == 0;
     final disabled =
@@ -530,12 +531,19 @@ class _DownloadPanel extends StatelessWidget {
               children: [
                 Icon(Icons.download_for_offline_outlined, color: statusColor),
                 const SizedBox(width: 8),
-                Text('下载', style: theme.textTheme.titleMedium),
+                Text(
+                  overlayDownload ? '覆盖下载' : '下载',
+                  key: const Key('downloadModeTitle'),
+                  style: theme.textTheme.titleMedium,
+                ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              '只下载当前选中的文件。全部选中文件成功后会原子提交为 Work Root。',
+              overlayDownload
+                  ? '目标 Work Root 已存在。仅替换本次选中的文件，未选文件和文件夹保持不变。'
+                  : '只下载当前选中的文件。全部选中文件成功后会原子提交为 Work Root。',
+              key: const Key('downloadModeDescription'),
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 10),
@@ -560,7 +568,11 @@ class _DownloadPanel extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.download),
-              label: Text(active ? '正在下载' : '下载选中文件'),
+              label: Text(
+                active
+                    ? (overlayDownload ? '正在覆盖下载' : '正在下载')
+                    : (overlayDownload ? '覆盖选中文件' : '下载选中文件'),
+              ),
             ),
             if (task != null) ...[
               const SizedBox(height: 16),
@@ -623,7 +635,9 @@ class _DownloadPanel extends StatelessWidget {
               if (task.state == DownloadTaskState.completed) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '下载完成，Work Root 已提交到媒体库。',
+                  overlayDownload
+                      ? '覆盖下载完成，本次选中文件已替换，未选内容保持不变。'
+                      : '下载完成，Work Root 已提交到媒体库。',
                   key: const Key('downloadCompleted'),
                   style: TextStyle(color: theme.colorScheme.primary),
                 ),
