@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+enum AccountStatus { loggedOut, authenticated, loginExpired }
+
 @immutable
 class AppState {
   const AppState({
@@ -13,6 +15,9 @@ class AppState {
     this.dataDirectory = '',
     this.tempDirectory = '',
     this.databasePath = '',
+    this.accountStatus = AccountStatus.loggedOut,
+    this.accountUserName,
+    this.accountError,
   });
 
   final bool initialized;
@@ -25,6 +30,9 @@ class AppState {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final AccountStatus accountStatus;
+  final String? accountUserName;
+  final String? accountError;
 
   AppState copyWith({
     bool? initialized,
@@ -37,6 +45,10 @@ class AppState {
     String? dataDirectory,
     String? tempDirectory,
     String? databasePath,
+    AccountStatus? accountStatus,
+    String? accountUserName,
+    String? accountError,
+    bool clearAccountUserName = false,
     bool clearMessages = false,
   }) {
     return AppState(
@@ -50,6 +62,11 @@ class AppState {
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
       databasePath: databasePath ?? this.databasePath,
+      accountStatus: accountStatus ?? this.accountStatus,
+      accountUserName: clearAccountUserName
+          ? null
+          : accountUserName ?? this.accountUserName,
+      accountError: clearMessages ? null : accountError ?? this.accountError,
     );
   }
 }
@@ -64,4 +81,8 @@ abstract class AppController extends ChangeNotifier {
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
+
+  Future<void> login({required String name, required String password});
+
+  Future<void> logout();
 }
