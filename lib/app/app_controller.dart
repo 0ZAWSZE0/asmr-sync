@@ -147,6 +147,7 @@ class DownloadTaskView {
   const DownloadTaskView({
     required this.taskId,
     required this.workId,
+    this.overlayDownload = false,
     required this.state,
     this.currentFilePath,
     required this.completedFiles,
@@ -165,6 +166,7 @@ class DownloadTaskView {
 
   final String taskId;
   final String workId;
+  final bool overlayDownload;
   final DownloadTaskState state;
   final String? currentFilePath;
   final int completedFiles;

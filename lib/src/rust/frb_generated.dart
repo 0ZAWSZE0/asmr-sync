@@ -1690,25 +1690,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DownloadTaskView dco_decode_download_task_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return DownloadTaskView(
       taskId: dco_decode_String(arr[0]),
       workId: dco_decode_String(arr[1]),
-      state: dco_decode_download_task_state(arr[2]),
-      currentFilePath: dco_decode_opt_String(arr[3]),
-      completedFiles: dco_decode_i_32(arr[4]),
-      totalFiles: dco_decode_i_32(arr[5]),
-      transferredBytes: dco_decode_i_64(arr[6]),
-      totalBytes: dco_decode_i_64(arr[7]),
-      currentFileBytes: dco_decode_i_64(arr[8]),
-      currentFileSizeBytes: dco_decode_i_64(arr[9]),
-      activeFiles: dco_decode_i_32(arr[10]),
-      retryAttempt: dco_decode_i_32(arr[11]),
-      maxRetries: dco_decode_i_32(arr[12]),
-      stagingPath: dco_decode_opt_String(arr[13]),
-      errorCode: dco_decode_opt_String(arr[14]),
-      errorMessage: dco_decode_opt_String(arr[15]),
+      overlayDownload: dco_decode_bool(arr[2]),
+      state: dco_decode_download_task_state(arr[3]),
+      currentFilePath: dco_decode_opt_String(arr[4]),
+      completedFiles: dco_decode_i_32(arr[5]),
+      totalFiles: dco_decode_i_32(arr[6]),
+      transferredBytes: dco_decode_i_64(arr[7]),
+      totalBytes: dco_decode_i_64(arr[8]),
+      currentFileBytes: dco_decode_i_64(arr[9]),
+      currentFileSizeBytes: dco_decode_i_64(arr[10]),
+      activeFiles: dco_decode_i_32(arr[11]),
+      retryAttempt: dco_decode_i_32(arr[12]),
+      maxRetries: dco_decode_i_32(arr[13]),
+      stagingPath: dco_decode_opt_String(arr[14]),
+      errorCode: dco_decode_opt_String(arr[15]),
+      errorMessage: dco_decode_opt_String(arr[16]),
     );
   }
 
@@ -2411,6 +2412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_taskId = sse_decode_String(deserializer);
     var var_workId = sse_decode_String(deserializer);
+    var var_overlayDownload = sse_decode_bool(deserializer);
     var var_state = sse_decode_download_task_state(deserializer);
     var var_currentFilePath = sse_decode_opt_String(deserializer);
     var var_completedFiles = sse_decode_i_32(deserializer);
@@ -2428,6 +2430,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return DownloadTaskView(
       taskId: var_taskId,
       workId: var_workId,
+      overlayDownload: var_overlayDownload,
       state: var_state,
       currentFilePath: var_currentFilePath,
       completedFiles: var_completedFiles,
@@ -3207,6 +3210,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.taskId, serializer);
     sse_encode_String(self.workId, serializer);
+    sse_encode_bool(self.overlayDownload, serializer);
     sse_encode_download_task_state(self.state, serializer);
     sse_encode_opt_String(self.currentFilePath, serializer);
     sse_encode_i_32(self.completedFiles, serializer);

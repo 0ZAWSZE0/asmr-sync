@@ -430,6 +430,46 @@ void main() {
     },
   );
 
+  testWidgets(
+    'overlay download clearly identifies the existing Work Root and keeps controls',
+    (tester) async {
+      const task = DownloadTaskView(
+        taskId: 'task-overlay',
+        workId: 'RJ01700554',
+        overlayDownload: true,
+        state: DownloadTaskState.downloading,
+        currentFilePath: '01_本編/01_耳舐め.mp3',
+        completedFiles: 0,
+        totalFiles: 1,
+        transferredBytes: 1,
+        totalBytes: 5,
+        currentFileBytes: 1,
+        currentFileSizeBytes: 5,
+        activeFiles: 1,
+        retryAttempt: 0,
+        maxRetries: 3,
+      );
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          downloadTask: task,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.text('覆盖下载'), findsWidgets);
+      expect(find.textContaining('目标 Work Root 已存在'), findsOneWidget);
+      expect(find.byKey(const Key('pauseDownloadButton')), findsOneWidget);
+      expect(find.byKey(const Key('cancelDownloadButton')), findsOneWidget);
+    },
+  );
+
   testWidgets('download failures show an actionable message and staging path', (
     tester,
   ) async {
@@ -476,6 +516,7 @@ void main() {
     const task = DownloadTaskView(
       taskId: 'task-1',
       workId: 'RJ01700554',
+      overlayDownload: true,
       state: DownloadTaskState.paused,
       completedFiles: 1,
       totalFiles: 3,
@@ -505,6 +546,8 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(const Key('pauseDownloadButton')), findsNothing);
+    expect(find.text('覆盖下载'), findsOneWidget);
+    expect(find.textContaining('目标 Work Root 已存在'), findsOneWidget);
     expect(find.byKey(const Key('resumeDownloadButton')), findsOneWidget);
     expect(
       find.byKey(const Key('cleanupDownloadStagingButton')),

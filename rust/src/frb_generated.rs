@@ -1926,6 +1926,7 @@ impl SseDecode for crate::api::DownloadTaskView {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_taskId = <String>::sse_decode(deserializer);
         let mut var_workId = <String>::sse_decode(deserializer);
+        let mut var_overlayDownload = <bool>::sse_decode(deserializer);
         let mut var_state = <crate::api::DownloadTaskState>::sse_decode(deserializer);
         let mut var_currentFilePath = <Option<String>>::sse_decode(deserializer);
         let mut var_completedFiles = <i32>::sse_decode(deserializer);
@@ -1943,6 +1944,7 @@ impl SseDecode for crate::api::DownloadTaskView {
         return crate::api::DownloadTaskView {
             task_id: var_taskId,
             work_id: var_workId,
+            overlay_download: var_overlayDownload,
             state: var_state,
             current_file_path: var_currentFilePath,
             completed_files: var_completedFiles,
@@ -2874,6 +2876,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DownloadTaskView {
         [
             self.task_id.into_into_dart().into_dart(),
             self.work_id.into_into_dart().into_dart(),
+            self.overlay_download.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
             self.current_file_path.into_into_dart().into_dart(),
             self.completed_files.into_into_dart().into_dart(),
@@ -3420,6 +3423,7 @@ impl SseEncode for crate::api::DownloadTaskView {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.task_id, serializer);
         <String>::sse_encode(self.work_id, serializer);
+        <bool>::sse_encode(self.overlay_download, serializer);
         <crate::api::DownloadTaskState>::sse_encode(self.state, serializer);
         <Option<String>>::sse_encode(self.current_file_path, serializer);
         <i32>::sse_encode(self.completed_files, serializer);

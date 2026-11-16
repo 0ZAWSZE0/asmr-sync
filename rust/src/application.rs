@@ -449,8 +449,13 @@ impl ApplicationCore {
                 "The Library Root and finalize directory must be on the same volume.",
             ));
         }
-        self.downloads
-            .start(work, &self.temp_directory, &library_path, &finalize_path)
+        self.downloads.start(
+            work,
+            &self.temp_directory,
+            &library_path,
+            &finalize_path,
+            true,
+        )
     }
 
     pub(crate) fn download_task(&self, task_id: &str) -> Option<DownloadTaskView> {
