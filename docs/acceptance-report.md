@@ -1,10 +1,10 @@
 # ASMR Sync Ticket 15 验收报告
 
 - **验收日期**: 2026-11-16（Asia/Shanghai）
-- **分支**: `ticket/15-acceptance-release`
-- **基线**: `f09c5cf` (`feature/asmr-sync`)
+- **分支**: `review/fix-code-review`
+- **基线**: `87023db` (`feature/asmr-sync`)
 - **环境**: Windows 11 `10.0.26100.9711` x64；Flutter 3.50.0 stable / Dart 3.14.0；Rust/Cargo 1.96.0
-- **结论**: Ticket 15 的自动验收、release 构建、便携打包和有限启动 smoke 通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。
+- **结论**: code-review 修复后的自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
 
 ## 1. 自动验收结果
 
@@ -13,8 +13,8 @@
 | `flutter pub get` | 通过 |
 | `cargo fmt --manifest-path rust/Cargo.toml -- --check` | 通过，无差异 |
 | `cargo check --manifest-path rust/Cargo.toml --locked` | 通过 |
-| `cargo test --manifest-path rust/Cargo.toml --locked` | **119 passed, 0 failed**；另有 0 个 doc test |
-| `flutter test` | **71 passed, 0 failed** |
+| `cargo test --manifest-path rust/Cargo.toml --locked` | **124 passed, 0 failed**；另有 0 个 doc test |
+| `flutter test` | **76 passed, 0 failed** |
 | `flutter analyze` | `No issues found` |
 | `flutter build windows --release` | 通过，产物 `build/windows/x64/runner/Release/asmr_sync.exe` |
 
@@ -48,6 +48,30 @@ cover.jpg
 
 测试还关闭并重新打开 Application API，确认 SQLite 中候选仍为 `completed`、task ID 保持、Work Root 内容和精确文件名不变。
 
+## 2.1 Code-review 修复复核
+
+本轮针对最终 code review 修复并验证：
+
+- Home 成为默认首页，显示今日候选、待处理、活动与失败任务；下载页增加统一任务队列、速度、进度、暂停、继续、取消、重试和暂存清理操作。
+- 新 Work 在任何内容传输前，通过 finalize 目录内创建探针并重命名到 Library Root，验证同卷目录 rename 能力；失败返回 `finalize_rename_unsupported` 且不创建任务。
+- 自动下载字节预算在每次文件传输前预留剩余额度，读取和写入均受额度限制；重试产生的实际网络字节同样计数，测试证明不会超过每日上限。
+- Candidate preview 无论是否存在排除规则都会读取 Remote File Tree，显示预计大小；只有排除后没有可用音频时才标记 `Excluded`，单纯排除封面或台本不会排除整个候选。
+- App Controller 的 bridge 错误映射集中到 `bridge_error_messages.dart`；未知错误也使用简体中文 fallback，不再直接暴露英文 Rust `error.message`。
+- Staging 统一为便携目录 `temp/RJxxxx`；同一 Work ID 的暂存由单个任务独占，避免并发覆盖，并补充对应 Rust API 测试。
+- `AutomaticSourceConfigView` 改为嵌套 `AutomaticSourceFilterView`，消除 filter 字段 clump；共享 byte formatter 与 source label helper 已统一下沉。
+- 自动预算持久化逻辑拆到 `automatic_budget.rs`，bridge 错误翻译和 Flutter 格式化职责已下沉；`application.rs` 与 `rust_app_controller.dart` 的进一步全面拆分因高回归风险未在本轮进行。
+
+新增/更新的关键测试包括：
+
+`finalize_rename_preflight_fails_before_task_creation_or_network_access`、
+`automatic_byte_budget_is_reserved_before_each_network_chunk_and_never_exceeded`、
+`preview_always_loads_the_remote_tree_and_keeps_candidates_with_usable_audio`、
+`staging_work_root_uses_the_program_temp_directory_and_is_removed_after_commit`、
+`a_second_download_for_the_same_work_is_rejected_while_staging_is_owned`、
+`bridge error fallback never exposes English Rust messages`、
+`home is the default page and summarizes operational work`、
+`downloads page exposes queue speed progress and task controls`。
+
 ## 3. 失败恢复覆盖
 
 | 场景 | 自动化测试与结果 |
@@ -74,7 +98,7 @@ cover.jpg
 
 `tool/package-windows.ps1`
 
-脚本默认执行 `flutter pub get` 和 `flutter build windows --release`，随后：
+脚本默认执行 `flutter pub get` 和 `flutter build windows --release`；本轮最终打包使用已验证 release 产物并传入 `-SkipBuild`，随后：
 
 - 清理旧 `output/portable/asmr-sync/` package。
 - 从 Flutter Release 输出复制 EXE、所有 DLL、`data/app.so`、`data/icudtl.dat` 和完整 `data/flutter_assets/`。
@@ -87,15 +111,15 @@ cover.jpg
 最终产物：
 
 ```text
-D:\code\asmr-worktrees\15-acceptance-release\output\portable\asmr-sync\
-D:\code\asmr-worktrees\15-acceptance-release\output\release\asmr-sync-1.0.0-windows-x64.zip
-D:\code\asmr-worktrees\15-acceptance-release\output\release\asmr-sync-1.0.0-windows-x64.zip.sha256
+D:\code\asmr-worktrees\review-fixes\output\portable\asmr-sync\
+D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.zip
+D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.zip.sha256
 ```
 
 SHA-256：
 
 ```text
-74cb95d23274f9dea145c7e0613a65d97e48885bf0f1bec0d767b34c13837c79
+75d11893380f4224f57b0e384da4a10ca8c5d42a2cd363d9d1e4e57fb862d3e4
 ```
 
 包内已验证存在：
@@ -122,9 +146,9 @@ BUILD-INFO.txt
 
 未发现 PDB、`kernel_blob.bin`、`asmr_sync.sqlite3`、日志库、`.part`、测试 fixture、源码、staging 或下载内容。`data/flutter_assets/` 与运行时用户 `data/asmr_sync.sqlite3`、`data/logs/` 共用 `data/` 的设计可共存；README 明确要求升级时保留用户 `data/` 和 `temp/`。
 
-## 5. 有限启动 smoke
+## 5. 前次有限启动 smoke（历史基线，不代表最终修复包）
 
-将最终 portable package 复制到含空格和中文的路径：
+以下 smoke 在 Ticket 15 原始产物上执行，仅作为历史基线；本轮新增 Home/Downloads 与下载引擎修复后未重新执行 GUI smoke。
 
 `output\smoke\ASMR Sync 便携版\asmr-sync\`
 

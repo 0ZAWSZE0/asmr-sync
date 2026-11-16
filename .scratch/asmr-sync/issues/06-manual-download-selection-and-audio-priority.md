@@ -4,15 +4,16 @@
 
 **Blocked by:** 05 (Resilient Download Lifecycle)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; Rust selection planning and App Controller widget automation passed.
 
-- [ ] The manual picker defaults to all files selected and supports extension-level batch selection, folder selection with descendants, and individual file selection.
-- [ ] Selected count and selected size update immediately as the selection changes.
-- [ ] A file-picker action applies Audio Format Priority to the whole Work.
-- [ ] Applying Audio Format Priority excludes the audio variants not chosen and their Variant-Associated Files, including WAV-associated subtitles and scripts.
-- [ ] Unselected files are not downloaded, while selected independent assets are retained.
-- [ ] A new Work Root is exposed only after the whole selected subset succeeds.
-- [ ] Selection behavior is covered at the App Controller seam and selection planning at the Rust Application API seam.
+- [x] The manual picker defaults to all files selected and supports extension-level batch selection, folder selection with descendants, and individual file selection.
+- [x] Selected count and selected size update immediately as the selection changes.
+- [x] A file-picker action applies Audio Format Priority to the whole Work.
+- [x] Applying Audio Format Priority excludes the audio variants not chosen and their Variant-Associated Files, including WAV-associated subtitles and scripts.
+- [x] Unselected files are not downloaded, while selected independent assets are retained.
+- [x] A new Work Root is exposed only after the whole selected subset succeeds.
+- [x] Selection behavior is covered at the App Controller seam and selection planning at the Rust Application API seam.
 
 ## Comments
 

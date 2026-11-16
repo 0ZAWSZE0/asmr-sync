@@ -139,6 +139,7 @@ Overlay Download：
 - 自动任务在创建前检查精确目标目录；存在即跳过
 - 下载中断、取消或失败时不创建新的最终 Work Root
 - 取消后保留 staging，支持续传；提供显式清理操作
+- 同一 Work ID 的 `temp/RJxxxx` 由单个任务独占；需续传或清理时复用该任务，不能并发创建第二个任务
 - Overlay Download 直接写回已有 Work Root，但单文件替换必须等待该文件完整
 - 不写入 manifest 或其他库内状态文件
 

@@ -34,7 +34,7 @@
 
 - [ ] 启动一个较慢的真实或本地 fixture 下载，在下载中执行托盘“退出”。
 - [ ] 退出过程没有 `TerminateProcess` 强制终止迹象；活动下载先转为暂停。
-- [ ] `temp/downloads/...` staging 保留，重启后任务可恢复。
+- [ ] `temp/RJxxxx/` staging 保留，重启后任务可恢复。
 - [ ] `LibraryRoot` 中未出现 partial final Work Root。
 - [ ] 同一进程重复触发 Quit 不会重复 shutdown 或崩溃。
 - [ ] Quit 后日志 SQLite 可打开，最后记录包含 shutdown 开始/结束事件。
@@ -93,7 +93,7 @@
 - [ ] `flutter build windows --release` 成功；自动验收结果以 `docs/acceptance-report.md` 为准。
 - [ ] 运行 `tool/package-windows.ps1 -Flutter <flutter.bat>`，确认 ZIP、SHA-256、空 `temp/`、DLL/runtime 清单和 VC++ runtime 状态。
 - [ ] 在没有 Flutter/Visual Studio/Rust 的干净 Windows 11 用户环境解压 ZIP 并启动，确认便携 `data/`、`temp/` 可写。
-- [ ] 将新版本覆盖到已有便携目录，确认 `data/asmr_sync.sqlite3`、`data/logs/` 和未完成 `temp/downloads/` 未被删除。
+- [ ] 将新版本覆盖到已有便携目录，确认 `data/asmr_sync.sqlite3`、`data/logs/` 和未完成 `temp/RJxxxx/` 未被删除。
 
 ## 已知不可自动化项
 

@@ -4,14 +4,15 @@
 
 **Blocked by:** 01 (Portable Application Shell and Validated Settings)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; adapter fixtures, Rust API tests, and Flutter widget tests passed.
 
-- [ ] Work ID and Work URL inputs resolve to the expected Work or a clear invalid-work error.
-- [ ] Title search returns selectable results with cover, title, circle, and Work ID.
-- [ ] The detail view shows work metadata, subtitle state, file count, total size, and the complete Remote File Tree.
-- [ ] Empty, unavailable, and malformed upstream responses surface actionable errors without creating tasks.
-- [ ] Catalog and file-tree behavior is covered by adapter contract tests and the Rust Application API seam.
-- [ ] Flutter widget tests cover input, search results, empty states, and file-tree presentation through the App Controller seam.
+- [x] Work ID and Work URL inputs resolve to the expected Work or a clear invalid-work error.
+- [x] Title search returns selectable results with cover, title, circle, and Work ID.
+- [x] The detail view shows work metadata, subtitle state, file count, total size, and the complete Remote File Tree.
+- [x] Empty, unavailable, and malformed upstream responses surface actionable errors without creating tasks.
+- [x] Catalog and file-tree behavior is covered by adapter contract tests and the Rust Application API seam.
+- [x] Flutter widget tests cover input, search results, empty states, and file-tree presentation through the App Controller seam.
 
 ## Comments
 

@@ -4,7 +4,8 @@
 
 **Blocked by:** 02 (ASMR.one Account Session), 07 (Global Exclusion Rules and Manual Override)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; adapter fixtures, Rust API tests, and Flutter widget tests passed. Live personalized recommendations remain a human-account smoke item.
 
 - [x] Popular and personalized recommendation sources can be enabled independently.
 - [x] Top N and page-range boundaries are configurable and persisted.

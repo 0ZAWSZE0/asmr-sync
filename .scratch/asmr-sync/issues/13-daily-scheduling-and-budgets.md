@@ -4,15 +4,16 @@
 
 **Blocked by:** 12 (Automatic Download Execution)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; controllable-clock schedule, ordering, new-Work slots, resumed-byte accounting, and chunk-level byte-budget automation passed.
 
-- [ ] Automatic synchronization defaults to 03:00 Asia/Shanghai and remains configurable.
-- [ ] “Synchronize now” runs the same processing path without waiting for the schedule.
-- [ ] Daily defaults are five newly started automatic Works and 20 GB of actual downloaded bytes.
-- [ ] Resumed bytes count toward the byte budget, while resumed Works do not consume another new-Work slot.
-- [ ] Manual Tasks remain exempt from automatic budgets.
-- [ ] Processing order is paused tasks, persisted pending candidates, then newly fetched candidates.
-- [ ] Budgets and ordering are covered with a controllable clock and the Rust Application API seam.
+- [x] Automatic synchronization defaults to 03:00 Asia/Shanghai and remains configurable.
+- [x] “Synchronize now” runs the same processing path without waiting for the schedule.
+- [x] Daily defaults are five newly started automatic Works and 20 GB of actual downloaded bytes.
+- [x] Resumed bytes count toward the byte budget, while resumed Works do not consume another new-Work slot.
+- [x] Manual Tasks remain exempt from automatic budgets.
+- [x] Processing order is paused tasks, persisted pending candidates, then newly fetched candidates.
+- [x] Budgets and ordering are covered with a controllable clock and the Rust Application API seam.
 
 ## Comments
 

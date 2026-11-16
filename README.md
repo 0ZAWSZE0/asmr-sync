@@ -60,7 +60,7 @@ data/
   logs/
     app_logs.sqlite3
 temp/
-  downloads/                   # 仅在存在任务或暂存时出现
+  RJxxxx/                      # 仅在存在该 Work 的任务或暂存时出现
 ```
 
 `data/flutter_assets/` 是发布 runtime 资源，`data/asmr_sync.sqlite3` 和 `data/logs/` 是用户运行数据。两者共享 `data/`，但用途不同。升级时必须保留用户数据目录，不能整体删除 `data/` 或 `temp/`。
@@ -151,7 +151,7 @@ output/release/asmr-sync-1.0.0-windows-x64.zip.sha256
 2. 将整个 `asmr-sync` 目录放在当前用户可写的位置。
 3. 运行 `asmr_sync.exe`，首次启动会创建用户 SQLite、日志和下载暂存。
 4. 升级前退出应用，只替换程序、DLL 和 Flutter runtime 文件。
-5. 不要删除或整体替换 `data/asmr_sync.sqlite3`、`data/logs/`、`temp/downloads/`。
+5. 不要删除或整体替换 `data/asmr_sync.sqlite3`、`data/logs/`、`temp/RJxxxx/`。
 6. 不要把 `data/` 或 `temp/` 放进 Library Root；媒体库内只应出现 Work Root。
 
 JWT 由当前 Windows 用户的 Credential Manager 保存，不随便携目录复制。移动目录后，自启路径适配的真实注册表/Explorer 行为仍要人工 smoke。

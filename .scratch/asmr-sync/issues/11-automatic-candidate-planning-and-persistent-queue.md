@@ -4,15 +4,16 @@
 
 **Blocked by:** 07 (Global Exclusion Rules and Manual Override), 10 (Playlist and Saved Search Automatic Sources)
 
-**Status:** resolved
+**Status:** ready-for-human
+**Resolution:** Implemented; queue persistence, deduplication, exact-direct-child detection, refresh, and controller/widget tests passed.
 
-- [ ] Candidates from all enabled Automatic Sources are deduplicated by Work ID.
-- [ ] Downloaded Work detection uses only an exact direct child Work Root and never scans recursively.
-- [ ] Filtered, excluded, duplicate, and already-downloaded candidates are recorded with an understandable skip reason.
-- [ ] Each pending candidate exposes its planned Download Selection and estimated size.
-- [ ] Pending candidates persist across application restarts and can be removed explicitly.
-- [ ] Newly discovered candidates do not replace older pending candidates.
-- [ ] Planning behavior is covered end-to-end at the Rust Application API seam and the queue state is visible through the App Controller seam.
+- [x] Candidates from all enabled Automatic Sources are deduplicated by Work ID.
+- [x] Downloaded Work detection uses only an exact direct child Work Root and never scans recursively.
+- [x] Filtered, excluded, duplicate, and already-downloaded candidates are recorded with an understandable skip reason.
+- [x] Each pending candidate exposes its planned Download Selection and estimated size.
+- [x] Pending candidates persist across application restarts and can be removed explicitly.
+- [x] Newly discovered candidates do not replace older pending candidates.
+- [x] Planning behavior is covered end-to-end at the Rust Application API seam and the queue state is visible through the App Controller seam.
 
 ## Comments
 
