@@ -1149,16 +1149,65 @@ pub(crate) fn plan_download_selection(
     })
 }
 
-pub(crate) fn plan_audio_priority_selection(
+pub(crate) fn plan_manual_selection_with_exclusions(
     work: &WorkDetail,
+    rules: &[crate::exclusion::NormalizedExclusionRule],
+) -> Result<crate::api::ManualSelectionPlanView, AppError> {
+    let files = validate_remote_tree(&work.tree)?;
+    let mut selected_paths = Vec::new();
+    let mut excluded_files = Vec::new();
+    let mut selected_size_bytes = 0_i64;
+
+    for file in &files {
+        let matched_rules = crate::exclusion::matching_rules(&file.display_path, rules);
+        if matched_rules.is_empty() {
+            selected_paths.push(file.display_path.clone());
+            selected_size_bytes = selected_size_bytes
+                .checked_add(i64::try_from(file.size_bytes).map_err(|_| {
+                    AppError::new(
+                        "invalid_remote_tree",
+                        "The Remote File Tree size exceeds the supported range.",
+                    )
+                })?)
+                .ok_or_else(|| {
+                    AppError::new(
+                        "invalid_remote_tree",
+                        "The Remote File Tree size exceeds the supported range.",
+                    )
+                })?;
+        } else {
+            excluded_files.push(crate::api::ExcludedFileView {
+                path: file.display_path.clone(),
+                matched_rules,
+            });
+        }
+    }
+
+    let selected_count = i32::try_from(selected_paths.len())
+        .map_err(|_| AppError::new("invalid_remote_tree", "The Remote File Tree is too large."))?;
+    Ok(crate::api::ManualSelectionPlanView {
+        selected_paths,
+        selected_count,
+        selected_size_bytes,
+        excluded_files,
+    })
+}
+
+pub(crate) fn plan_audio_priority_selection_with_exclusions(
+    work: &WorkDetail,
+    rules: &[crate::exclusion::NormalizedExclusionRule],
 ) -> Result<crate::api::DownloadSelectionPlan, AppError> {
     const AUDIO_FORMATS: [&str; 3] = ["mp3", "wav", "flac"];
 
     let files = validate_remote_tree(&work.tree)?;
+    let allowed_files = files
+        .iter()
+        .filter(|file| crate::exclusion::matching_rules(&file.display_path, rules).is_empty())
+        .collect::<Vec<_>>();
     let selected_format = AUDIO_FORMATS
         .into_iter()
         .find(|format| {
-            files.iter().any(|file| {
+            allowed_files.iter().any(|file| {
                 Path::new(&file.display_path)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case(format))
@@ -1171,7 +1220,7 @@ pub(crate) fn plan_audio_priority_selection(
             )
         })?;
 
-    let selected_paths = files
+    let selected_paths = allowed_files
         .iter()
         .filter(|file| {
             let extension = Path::new(&file.display_path).extension();

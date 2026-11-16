@@ -8,17 +8,27 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
+  Future<List<ExclusionRuleView>> addExclusionRule({
+    required ExclusionRuleInput rule,
+  });
+
   Future<DownloadTaskView> cancelDownload({required String taskId});
 
   Future<DownloadTaskView> cleanupDownloadStaging({required String taskId});
 
+  Future<List<ExclusionRuleView>> deleteExclusionRule({
+    required PlatformInt64 id,
+  });
+
   Future<DownloadTaskView?> downloadTask({required String taskId});
 
   Future<List<DownloadTaskView>> downloadTasks();
+
+  Future<List<ExclusionRuleView>> exclusionRules();
 
   static Future<ApplicationApi> initialize({
     required String programDirectory,
@@ -36,9 +46,19 @@ abstract class ApplicationApi implements RustOpaqueInterface {
     required WorkDetail work,
   });
 
+  Future<DownloadSelectionPlan> planAudioPriorityDownloadWithSupplementalRules({
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
+  });
+
   Future<DownloadSelectionPlan> planManualDownload({
     required WorkDetail work,
     required List<String> selectedPaths,
+  });
+
+  Future<ManualSelectionPlanView> planManualDownloadDefaults({
+    required WorkDetail work,
+    required List<ExclusionRuleInput> supplementalRules,
   });
 
   Future<WorkDetail> resolveWork({required String input});
@@ -68,6 +88,11 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   });
 
   Future<Stream<DownloadTaskView>> subscribeDownloadTasks();
+
+  Future<List<ExclusionRuleView>> updateExclusionRule({
+    required PlatformInt64 id,
+    required ExclusionRuleInput rule,
+  });
 }
 
 enum AccountStatus { loggedOut, authenticated, loginExpired }
@@ -297,6 +322,117 @@ class DownloadTaskView {
           stagingPath == other.stagingPath &&
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage;
+}
+
+class ExcludedFileView {
+  final String path;
+  final List<ExclusionRuleMatch> matchedRules;
+
+  const ExcludedFileView({required this.path, required this.matchedRules});
+
+  @override
+  int get hashCode => path.hashCode ^ matchedRules.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExcludedFileView &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          matchedRules == other.matchedRules;
+}
+
+class ExclusionRuleInput {
+  final ExclusionRuleKind kind;
+  final String value;
+
+  const ExclusionRuleInput({required this.kind, required this.value});
+
+  @override
+  int get hashCode => kind.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExclusionRuleInput &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          value == other.value;
+}
+
+enum ExclusionRuleKind { fileExtension, folderPrefix }
+
+class ExclusionRuleMatch {
+  final ExclusionRuleKind kind;
+  final String value;
+
+  const ExclusionRuleMatch({required this.kind, required this.value});
+
+  @override
+  int get hashCode => kind.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExclusionRuleMatch &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          value == other.value;
+}
+
+class ExclusionRuleView {
+  final PlatformInt64 id;
+  final ExclusionRuleKind kind;
+  final String value;
+
+  const ExclusionRuleView({
+    required this.id,
+    required this.kind,
+    required this.value,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ kind.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExclusionRuleView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          value == other.value;
+}
+
+class ManualSelectionPlanView {
+  final List<String> selectedPaths;
+  final int selectedCount;
+  final PlatformInt64 selectedSizeBytes;
+  final List<ExcludedFileView> excludedFiles;
+
+  const ManualSelectionPlanView({
+    required this.selectedPaths,
+    required this.selectedCount,
+    required this.selectedSizeBytes,
+    required this.excludedFiles,
+  });
+
+  @override
+  int get hashCode =>
+      selectedPaths.hashCode ^
+      selectedCount.hashCode ^
+      selectedSizeBytes.hashCode ^
+      excludedFiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ManualSelectionPlanView &&
+          runtimeType == other.runtimeType &&
+          selectedPaths == other.selectedPaths &&
+          selectedCount == other.selectedCount &&
+          selectedSizeBytes == other.selectedSizeBytes &&
+          excludedFiles == other.excludedFiles;
 }
 
 class RemoteFileEntry {

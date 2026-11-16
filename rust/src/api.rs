@@ -66,6 +66,45 @@ pub struct DownloadSelectionPlan {
     pub selected_size_bytes: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExclusionRuleKind {
+    FileExtension,
+    FolderPrefix,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExclusionRuleInput {
+    pub kind: ExclusionRuleKind,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExclusionRuleView {
+    pub id: i64,
+    pub kind: ExclusionRuleKind,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExclusionRuleMatch {
+    pub kind: ExclusionRuleKind,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExcludedFileView {
+    pub path: String,
+    pub matched_rules: Vec<ExclusionRuleMatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManualSelectionPlanView {
+    pub selected_paths: Vec<String>,
+    pub selected_count: i32,
+    pub selected_size_bytes: i64,
+    pub excluded_files: Vec<ExcludedFileView>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadSettingsView {
     pub max_concurrent_works: i32,
@@ -272,7 +311,48 @@ impl ApplicationApi {
         &self,
         work: WorkDetail,
     ) -> Result<DownloadSelectionPlan, AppError> {
-        crate::download::plan_audio_priority_selection(&work)
+        self.inner.plan_audio_priority_download(work, Vec::new())
+    }
+
+    pub fn plan_audio_priority_download_with_supplemental_rules(
+        &self,
+        work: WorkDetail,
+        supplemental_rules: Vec<ExclusionRuleInput>,
+    ) -> Result<DownloadSelectionPlan, AppError> {
+        self.inner
+            .plan_audio_priority_download(work, supplemental_rules)
+    }
+
+    pub fn exclusion_rules(&self) -> Result<Vec<ExclusionRuleView>, AppError> {
+        self.inner.exclusion_rules()
+    }
+
+    pub fn add_exclusion_rule(
+        &self,
+        rule: ExclusionRuleInput,
+    ) -> Result<Vec<ExclusionRuleView>, AppError> {
+        self.inner.add_exclusion_rule(rule)
+    }
+
+    pub fn update_exclusion_rule(
+        &self,
+        id: i64,
+        rule: ExclusionRuleInput,
+    ) -> Result<Vec<ExclusionRuleView>, AppError> {
+        self.inner.update_exclusion_rule(id, rule)
+    }
+
+    pub fn delete_exclusion_rule(&self, id: i64) -> Result<Vec<ExclusionRuleView>, AppError> {
+        self.inner.delete_exclusion_rule(id)
+    }
+
+    pub fn plan_manual_download_defaults(
+        &self,
+        work: WorkDetail,
+        supplemental_rules: Vec<ExclusionRuleInput>,
+    ) -> Result<ManualSelectionPlanView, AppError> {
+        self.inner
+            .plan_manual_download_defaults(work, supplemental_rules)
     }
 
     pub fn start_selected_manual_download(
@@ -325,6 +405,9 @@ mod download_api_tests;
 
 #[cfg(test)]
 mod catalog_api_tests;
+
+#[cfg(test)]
+mod exclusion_api_tests;
 
 #[cfg(test)]
 mod tests {

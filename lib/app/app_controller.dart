@@ -74,6 +74,62 @@ class DownloadSelectionPlanView {
   final int selectedSizeBytes;
 }
 
+enum ExclusionRuleKind { fileExtension, folderPrefix }
+
+@immutable
+class ExclusionRuleView {
+  const ExclusionRuleView({
+    required this.id,
+    required this.kind,
+    required this.value,
+  });
+
+  final String id;
+  final ExclusionRuleKind kind;
+  final String value;
+}
+
+@immutable
+class ExclusionRuleMatchView {
+  const ExclusionRuleMatchView({required this.kind, required this.value});
+
+  final ExclusionRuleKind kind;
+  final String value;
+
+  @override
+  bool operator ==(Object other) {
+    return other is ExclusionRuleMatchView &&
+        other.kind == kind &&
+        other.value == value;
+  }
+
+  @override
+  int get hashCode => Object.hash(kind, value);
+}
+
+@immutable
+class ExcludedFileView {
+  const ExcludedFileView({required this.path, required this.matchedRules});
+
+  final String path;
+  final List<ExclusionRuleMatchView> matchedRules;
+}
+
+@immutable
+class ManualSelectionPlanView {
+  const ManualSelectionPlanView({
+    required this.selectedPaths,
+    required this.selectedCount,
+    required this.selectedSizeBytes,
+    required this.excludedFiles,
+  });
+
+  final List<String> selectedPaths;
+  final int selectedCount;
+  final int selectedSizeBytes;
+  final List<ExcludedFileView> excludedFiles;
+}
+
 enum DownloadTaskState {
   queued,
   preparing,
@@ -177,6 +233,10 @@ class AppState {
     this.discoveryError,
     this.discoverySearchPerformed = false,
     this.searchResults = const [],
+    this.exclusionRules = const <ExclusionRuleView>[],
+    this.excludedFileRules = const <String, List<ExclusionRuleMatchView>>{},
+    this.rulesBusy = false,
+    this.rulesError,
     this.selectedWork,
     this.selectedPaths = const <String>{},
     this.selectionReady = false,
@@ -212,6 +272,10 @@ class AppState {
   final String? discoveryError;
   final bool discoverySearchPerformed;
   final List<WorkSummaryView> searchResults;
+  final List<ExclusionRuleView> exclusionRules;
+  final Map<String, List<ExclusionRuleMatchView>> excludedFileRules;
+  final bool rulesBusy;
+  final String? rulesError;
   final WorkDetailView? selectedWork;
   final Set<String> selectedPaths;
   final bool selectionReady;
@@ -222,6 +286,11 @@ class AppState {
   final bool downloadStarting;
   final DownloadTaskView? downloadTask;
   final String? downloadError;
+
+  List<ExclusionRuleMatchView> excludedRulesFor(String path) {
+    return excludedFileRules[path.replaceAll('\\', '/').toLowerCase()] ??
+        const <ExclusionRuleMatchView>[];
+  }
 
   AppState copyWith({
     bool? initialized,
@@ -247,6 +316,10 @@ class AppState {
     String? discoveryError,
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
+    List<ExclusionRuleView>? exclusionRules,
+    Map<String, List<ExclusionRuleMatchView>>? excludedFileRules,
+    bool? rulesBusy,
+    String? rulesError,
     WorkDetailView? selectedWork,
     Set<String>? selectedPaths,
     bool? selectionReady,
@@ -261,6 +334,7 @@ class AppState {
     bool clearAccountError = false,
     bool clearMessages = false,
     bool clearDiscoveryError = false,
+    bool clearRulesError = false,
     bool clearSelectedWork = false,
     bool clearSelection = false,
     bool clearSelectionError = false,
@@ -299,6 +373,12 @@ class AppState {
       discoverySearchPerformed:
           discoverySearchPerformed ?? this.discoverySearchPerformed,
       searchResults: searchResults ?? this.searchResults,
+      exclusionRules: exclusionRules ?? this.exclusionRules,
+      excludedFileRules: clearSelectedWork
+          ? const <String, List<ExclusionRuleMatchView>>{}
+          : excludedFileRules ?? this.excludedFileRules,
+      rulesBusy: rulesBusy ?? this.rulesBusy,
+      rulesError: clearRulesError ? null : rulesError ?? this.rulesError,
       selectedWork: clearSelectedWork
           ? null
           : selectedWork ?? this.selectedWork,
@@ -383,4 +463,17 @@ abstract class AppController extends ChangeNotifier {
   Future<void> cancelActiveDownload();
 
   Future<void> cleanupActiveDownloadStaging() async {}
+
+  Future<void> addExclusionRule({
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {}
+
+  Future<void> updateExclusionRule({
+    required String id,
+    required ExclusionRuleKind kind,
+    required String value,
+  }) async {}
+
+  Future<void> deleteExclusionRule(String id) async {}
 }

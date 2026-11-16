@@ -80,6 +80,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadTaskView dco_decode_box_autoadd_download_task_view(dynamic raw);
 
   @protected
+  ExclusionRuleInput dco_decode_box_autoadd_exclusion_rule_input(dynamic raw);
+
+  @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw);
 
   @protected
@@ -95,6 +98,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadTaskView dco_decode_download_task_view(dynamic raw);
 
   @protected
+  ExcludedFileView dco_decode_excluded_file_view(dynamic raw);
+
+  @protected
+  ExclusionRuleInput dco_decode_exclusion_rule_input(dynamic raw);
+
+  @protected
+  ExclusionRuleKind dco_decode_exclusion_rule_kind(dynamic raw);
+
+  @protected
+  ExclusionRuleMatch dco_decode_exclusion_rule_match(dynamic raw);
+
+  @protected
+  ExclusionRuleView dco_decode_exclusion_rule_view(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -107,6 +125,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DownloadTaskView> dco_decode_list_download_task_view(dynamic raw);
 
   @protected
+  List<ExcludedFileView> dco_decode_list_excluded_file_view(dynamic raw);
+
+  @protected
+  List<ExclusionRuleInput> dco_decode_list_exclusion_rule_input(dynamic raw);
+
+  @protected
+  List<ExclusionRuleMatch> dco_decode_list_exclusion_rule_match(dynamic raw);
+
+  @protected
+  List<ExclusionRuleView> dco_decode_list_exclusion_rule_view(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -114,6 +144,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WorkSummary> dco_decode_list_work_summary(dynamic raw);
+
+  @protected
+  ManualSelectionPlanView dco_decode_manual_selection_plan_view(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -197,6 +230,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ExclusionRuleInput sse_decode_box_autoadd_exclusion_rule_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer);
 
   @protected
@@ -218,6 +256,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadTaskView sse_decode_download_task_view(SseDeserializer deserializer);
 
   @protected
+  ExcludedFileView sse_decode_excluded_file_view(SseDeserializer deserializer);
+
+  @protected
+  ExclusionRuleInput sse_decode_exclusion_rule_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExclusionRuleKind sse_decode_exclusion_rule_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExclusionRuleMatch sse_decode_exclusion_rule_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ExclusionRuleView sse_decode_exclusion_rule_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -232,6 +293,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ExcludedFileView> sse_decode_list_excluded_file_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExclusionRuleInput> sse_decode_list_exclusion_rule_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExclusionRuleMatch> sse_decode_list_exclusion_rule_match(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExclusionRuleView> sse_decode_list_exclusion_rule_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -241,6 +322,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WorkSummary> sse_decode_list_work_summary(SseDeserializer deserializer);
+
+  @protected
+  ManualSelectionPlanView sse_decode_manual_selection_plan_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -335,6 +421,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_exclusion_rule_input(
+    ExclusionRuleInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_work_detail(
     WorkDetail self,
     SseSerializer serializer,
@@ -365,6 +457,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_excluded_file_view(
+    ExcludedFileView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_exclusion_rule_input(
+    ExclusionRuleInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_exclusion_rule_kind(
+    ExclusionRuleKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_exclusion_rule_match(
+    ExclusionRuleMatch self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_exclusion_rule_view(
+    ExclusionRuleView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -376,6 +498,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_download_task_view(
     List<DownloadTaskView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_excluded_file_view(
+    List<ExcludedFileView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_exclusion_rule_input(
+    List<ExclusionRuleInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_exclusion_rule_match(
+    List<ExclusionRuleMatch> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_exclusion_rule_view(
+    List<ExclusionRuleView> self,
     SseSerializer serializer,
   );
 
@@ -394,6 +540,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_work_summary(
     List<WorkSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_manual_selection_plan_view(
+    ManualSelectionPlanView self,
     SseSerializer serializer,
   );
 
