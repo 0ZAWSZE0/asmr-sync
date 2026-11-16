@@ -4,7 +4,7 @@
 
 **Blocked by:** 07 (Global Exclusion Rules and Manual Override), 10 (Playlist and Saved Search Automatic Sources)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Candidates from all enabled Automatic Sources are deduplicated by Work ID.
 - [ ] Downloaded Work detection uses only an exact direct child Work Root and never scans recursively.
@@ -13,3 +13,9 @@
 - [ ] Pending candidates persist across application restarts and can be removed explicitly.
 - [ ] Newly discovered candidates do not replace older pending candidates.
 - [ ] Planning behavior is covered end-to-end at the Rust Application API seam and the queue state is visible through the App Controller seam.
+
+## Comments
+
+- Merged `ticket/11-candidate-queue` in `0dff483` (implementation `c0f6e4c`) on `feature/asmr-sync`.
+- Verified on Windows: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (92 passed), `flutter test` (48 passed), `flutter analyze`, and `flutter build windows --debug`.
+- Pending candidates persist in stable queue-ID order; skipped reasons are exposed for the most recent refresh. Existing pending payloads are never overwritten by later refreshes.
