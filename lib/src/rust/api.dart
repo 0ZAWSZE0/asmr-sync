@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -112,6 +112,10 @@ abstract class ApplicationApi implements RustOpaqueInterface {
   });
 
   Future<AppSnapshot> snapshot();
+
+  Future<AutomaticCandidateExecutionView> startAutomaticCandidate({
+    required PlatformInt64 queueId,
+  });
 
   Future<DownloadTaskView> startManualDownload({required WorkDetail work});
 
@@ -218,12 +222,31 @@ class AppSnapshot {
           savedSearchRules == other.savedSearchRules;
 }
 
+class AutomaticCandidateExecutionView {
+  final AutomaticCandidateQueueItemView candidate;
+  final DownloadTaskView? task;
+
+  const AutomaticCandidateExecutionView({required this.candidate, this.task});
+
+  @override
+  int get hashCode => candidate.hashCode ^ task.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticCandidateExecutionView &&
+          runtimeType == other.runtimeType &&
+          candidate == other.candidate &&
+          task == other.task;
+}
+
 class AutomaticCandidateQueueItemView {
   final PlatformInt64 queueId;
   final AutomaticCandidateView candidate;
   final AutomaticCandidateQueueStatus status;
   final String? reason;
   final DownloadSelectionPlan plannedSelection;
+  final String? taskId;
 
   const AutomaticCandidateQueueItemView({
     required this.queueId,
@@ -231,6 +254,7 @@ class AutomaticCandidateQueueItemView {
     required this.status,
     this.reason,
     required this.plannedSelection,
+    this.taskId,
   });
 
   @override
@@ -239,7 +263,8 @@ class AutomaticCandidateQueueItemView {
       candidate.hashCode ^
       status.hashCode ^
       reason.hashCode ^
-      plannedSelection.hashCode;
+      plannedSelection.hashCode ^
+      taskId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -250,10 +275,18 @@ class AutomaticCandidateQueueItemView {
           candidate == other.candidate &&
           status == other.status &&
           reason == other.reason &&
-          plannedSelection == other.plannedSelection;
+          plannedSelection == other.plannedSelection &&
+          taskId == other.taskId;
 }
 
-enum AutomaticCandidateQueueStatus { pending }
+enum AutomaticCandidateQueueStatus {
+  pending,
+  active,
+  finalizing,
+  completed,
+  failed,
+  skipped,
+}
 
 class AutomaticCandidateRefreshView {
   final List<AutomaticCandidateQueueItemView> pending;

@@ -342,7 +342,14 @@ class AutomaticSourcePreview {
   final String? accountUserName;
 }
 
-enum AutomaticCandidateQueueStatus { pending }
+enum AutomaticCandidateQueueStatus {
+  pending,
+  active,
+  finalizing,
+  completed,
+  failed,
+  skipped,
+}
 
 enum AutomaticCandidateSkipKind {
   filtered,
@@ -364,6 +371,7 @@ class AutomaticCandidateQueueItem {
     required this.plannedCount,
     required this.plannedSizeBytes,
     this.reason,
+    this.taskId,
   });
 
   final int queueId;
@@ -373,6 +381,25 @@ class AutomaticCandidateQueueItem {
   final int plannedCount;
   final int plannedSizeBytes;
   final String? reason;
+  final String? taskId;
+
+  AutomaticCandidateQueueItem copyWith({
+    AutomaticCandidateQueueStatus? status,
+    String? reason,
+    bool clearReason = false,
+    String? taskId,
+  }) {
+    return AutomaticCandidateQueueItem(
+      queueId: queueId,
+      candidate: candidate,
+      status: status ?? this.status,
+      plannedPaths: plannedPaths,
+      plannedCount: plannedCount,
+      plannedSizeBytes: plannedSizeBytes,
+      reason: clearReason ? null : reason ?? this.reason,
+      taskId: taskId ?? this.taskId,
+    );
+  }
 
   @override
   bool operator ==(Object other) {
@@ -383,7 +410,8 @@ class AutomaticCandidateQueueItem {
         _sameList(other.plannedPaths, plannedPaths) &&
         other.plannedCount == plannedCount &&
         other.plannedSizeBytes == plannedSizeBytes &&
-        other.reason == reason;
+        other.reason == reason &&
+        other.taskId == taskId;
   }
 
   @override
@@ -395,7 +423,16 @@ class AutomaticCandidateQueueItem {
     plannedCount,
     plannedSizeBytes,
     reason,
+    taskId,
   );
+}
+
+@immutable
+class AutomaticCandidateExecution {
+  const AutomaticCandidateExecution({required this.candidate, this.task});
+
+  final AutomaticCandidateQueueItem candidate;
+  final DownloadTaskView? task;
 }
 
 @immutable
@@ -1172,6 +1209,8 @@ abstract class AppController extends ChangeNotifier {
   Future<void> refreshAutomaticCandidates() async {}
 
   Future<void> deletePendingCandidate(String queueId) async {}
+
+  Future<void> downloadAutomaticCandidate(String queueId) async {}
 
   Future<void> loadPlaylists() async {}
 

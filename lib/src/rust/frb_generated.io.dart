@@ -67,6 +67,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
 
   @protected
+  AutomaticCandidateExecutionView dco_decode_automatic_candidate_execution_view(
+    dynamic raw,
+  );
+
+  @protected
   AutomaticCandidateQueueItemView
   dco_decode_automatic_candidate_queue_item_view(dynamic raw);
 
@@ -368,6 +373,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
+
+  @protected
+  AutomaticCandidateExecutionView sse_decode_automatic_candidate_execution_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AutomaticCandidateQueueItemView
@@ -736,6 +746,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_automatic_candidate_execution_view(
+    AutomaticCandidateExecutionView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_automatic_candidate_queue_item_view(

@@ -288,6 +288,11 @@ pub struct AutomaticSourcePreviewView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutomaticCandidateQueueStatus {
     Pending,
+    Active,
+    Finalizing,
+    Completed,
+    Failed,
+    Skipped,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,6 +313,14 @@ pub struct AutomaticCandidateQueueItemView {
     pub status: AutomaticCandidateQueueStatus,
     pub reason: Option<String>,
     pub planned_selection: DownloadSelectionPlan,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomaticCandidateExecutionView {
+    pub candidate: AutomaticCandidateQueueItemView,
+    pub task: Option<DownloadTaskView>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -548,6 +561,13 @@ impl ApplicationApi {
         self.inner.delete_pending_candidate(queue_id)
     }
 
+    pub async fn start_automatic_candidate(
+        &self,
+        queue_id: i64,
+    ) -> Result<AutomaticCandidateExecutionView, AppError> {
+        self.inner.start_automatic_candidate(queue_id).await
+    }
+
     pub fn save_playlist_sources(
         &self,
         sources: Vec<PlaylistSourceConfigView>,
@@ -736,6 +756,9 @@ mod automatic_source_api_tests;
 
 #[cfg(test)]
 mod candidate_queue_api_tests;
+
+#[cfg(test)]
+mod automatic_execution_api_tests;
 
 #[cfg(test)]
 mod tests {

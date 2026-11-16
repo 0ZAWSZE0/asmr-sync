@@ -5,18 +5,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::account_session::AccountSession;
 use crate::api::{
-    AccountView, AppError, AppSnapshot, AutomaticCandidateQueueItemView,
-    AutomaticCandidateQueueStatus, AutomaticCandidateRefreshView, AutomaticCandidateSkipKind,
-    AutomaticCandidateSkipView, AutomaticCandidateStatus, AutomaticCandidateView,
-    AutomaticSourceConfigView, AutomaticSourceFilterView, AutomaticSourceKind,
-    AutomaticSourcePreviewState, AutomaticSourcePreviewView, AutomaticSourceResultView,
-    CandidateExcludedFileView, CandidateFilterKind, CandidateFilterReasonView, CandidateSizeBasis,
-    DownloadSettingsView, DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind,
-    ExclusionRuleView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
-    SavedSearchRuleInputView, SavedSearchRuleView, SettingsView, WorkDetail, WorkSummary,
+    AccountView, AppError, AppSnapshot, AutomaticCandidateExecutionView,
+    AutomaticCandidateQueueItemView, AutomaticCandidateQueueStatus, AutomaticCandidateRefreshView,
+    AutomaticCandidateSkipKind, AutomaticCandidateSkipView, AutomaticCandidateStatus,
+    AutomaticCandidateView, AutomaticSourceConfigView, AutomaticSourceFilterView,
+    AutomaticSourceKind, AutomaticSourcePreviewState, AutomaticSourcePreviewView,
+    AutomaticSourceResultView, CandidateExcludedFileView, CandidateFilterKind,
+    CandidateFilterReasonView, CandidateSizeBasis, DownloadSettingsView, DownloadTaskView,
+    ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, PlaylistOptionView,
+    PlaylistSourceConfigView, RemoteFileEntry, SavedSearchRuleInputView, SavedSearchRuleView,
+    SettingsView, WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::automatic_source::{
@@ -25,7 +27,7 @@ use crate::automatic_source::{
 };
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
-use crate::download::DownloadManager;
+use crate::download::{DownloadLifecycleObserver, DownloadManager};
 use crate::exclusion::{
     NormalizedExclusionRule, append_supplemental_rules, matching_rules, normalize_exclusion_rule,
     normalized_rule_from_view,
@@ -42,6 +44,34 @@ struct PlanningObservation {
     rules: Vec<NormalizedExclusionRule>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct StoredAutomaticCandidateQueueItem {
+    internal_work_id: i64,
+    item: AutomaticCandidateQueueItemView,
+    #[serde(default)]
+    tree_fingerprint: Vec<AutomaticCandidateTreeEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct AutomaticCandidateTreeEntry {
+    path: String,
+    size_bytes: i64,
+    is_directory: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredAutomaticCandidatePayload {
+    Current(StoredAutomaticCandidateQueueItem),
+    Legacy(AutomaticCandidateQueueItemView),
+}
+
+struct LoadedAutomaticCandidate {
+    internal_work_id: Option<i64>,
+    item: AutomaticCandidateQueueItemView,
+    tree_fingerprint: Vec<AutomaticCandidateTreeEntry>,
+}
+
 pub(crate) trait VolumeResolver: Send + Sync {
     fn volume_key(&self, path: &Path) -> Result<String, AppError>;
 }
@@ -51,6 +81,55 @@ pub(crate) struct PlatformVolumeResolver;
 impl VolumeResolver for PlatformVolumeResolver {
     fn volume_key(&self, path: &Path) -> Result<String, AppError> {
         platform_volume_key(path)
+    }
+}
+
+struct AutomaticCandidateLifecycleObserver {
+    database_path: PathBuf,
+}
+
+impl DownloadLifecycleObserver for AutomaticCandidateLifecycleObserver {
+    fn started(&self, queue_id: i64, task: &DownloadTaskView) -> Result<(), AppError> {
+        update_automatic_candidate_state(
+            &self.database_path,
+            queue_id,
+            AutomaticCandidateQueueStatus::Active,
+            None,
+            Some(task.task_id.clone()),
+        )
+        .map(|_| ())
+    }
+
+    fn observe(&self, queue_id: i64, task: &DownloadTaskView) {
+        let (status, reason) = match task.state {
+            crate::api::DownloadTaskState::Queued
+            | crate::api::DownloadTaskState::Preparing
+            | crate::api::DownloadTaskState::Downloading
+            | crate::api::DownloadTaskState::Cancelling => {
+                (AutomaticCandidateQueueStatus::Active, None)
+            }
+            crate::api::DownloadTaskState::Paused => (
+                AutomaticCandidateQueueStatus::Active,
+                task.error_message.clone(),
+            ),
+            crate::api::DownloadTaskState::Finalizing => {
+                (AutomaticCandidateQueueStatus::Finalizing, None)
+            }
+            crate::api::DownloadTaskState::Completed => {
+                (AutomaticCandidateQueueStatus::Completed, None)
+            }
+            crate::api::DownloadTaskState::Failed | crate::api::DownloadTaskState::Cancelled => (
+                AutomaticCandidateQueueStatus::Failed,
+                task.error_message.clone(),
+            ),
+        };
+        let _ = update_automatic_candidate_state(
+            &self.database_path,
+            queue_id,
+            status,
+            reason,
+            Some(task.task_id.clone()),
+        );
     }
 }
 
@@ -146,6 +225,9 @@ impl ApplicationCore {
         let saved_search_rules = load_saved_search_rules(&connection)?;
         let download_settings = Arc::new(Mutex::new(settings.download.clone()));
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
+        let lifecycle_observer = Arc::new(AutomaticCandidateLifecycleObserver {
+            database_path: database_path.clone(),
+        });
 
         Ok(Self {
             data_directory,
@@ -161,7 +243,11 @@ impl ApplicationCore {
             catalog,
             automatic_source_service,
             candidate_tree_cache: Mutex::new(HashMap::new()),
-            downloads: DownloadManager::new(download_settings, database_path.clone())?,
+            downloads: DownloadManager::new(
+                download_settings,
+                database_path.clone(),
+                Some(lifecycle_observer),
+            )?,
         })
     }
 
@@ -302,7 +388,10 @@ impl ApplicationCore {
         &self,
     ) -> Result<AutomaticCandidateRefreshView, AppError> {
         let (observations, source_results) = self.scan_automatic_sources_for_planning().await?;
-        let pending_before = self.automatic_candidate_queue()?;
+        let pending_before = {
+            let connection = open_database(&self.database_path)?;
+            load_pending_candidates(&connection)?
+        };
         let pending_work_ids = pending_before
             .iter()
             .map(|item| item.candidate.work_id.clone())
@@ -410,8 +499,12 @@ impl ApplicationCore {
                         status: AutomaticCandidateQueueStatus::Pending,
                         reason: None,
                         planned_selection,
+                        task_id: None,
                     };
-                    if self.persist_pending_candidate(queue_item)?.is_none() {
+                    if self
+                        .persist_pending_candidate(queue_item, internal_work_id, &tree)?
+                        .is_none()
+                    {
                         skipped.push(AutomaticCandidateSkipView {
                             reason: "持久化队列已存在同一 Work ID，按重复记录。".to_owned(),
                             candidate: skipped_candidate,
@@ -437,7 +530,10 @@ impl ApplicationCore {
             }
         }
 
-        let pending = self.automatic_candidate_queue()?;
+        let pending = {
+            let connection = open_database(&self.database_path)?;
+            load_pending_candidates(&connection)?
+        };
         self.candidate_tree_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -454,7 +550,7 @@ impl ApplicationCore {
         &self,
     ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
         let connection = open_database(&self.database_path)?;
-        load_pending_candidates(&connection)
+        load_all_candidates(&connection)
     }
 
     pub(crate) fn delete_pending_candidate(
@@ -462,6 +558,18 @@ impl ApplicationCore {
         queue_id: i64,
     ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
         let connection = open_database(&self.database_path)?;
+        let candidate = load_loaded_candidate(&connection, queue_id)?.ok_or_else(|| {
+            AppError::new(
+                "pending_candidate_not_found",
+                "The pending candidate no longer exists.",
+            )
+        })?;
+        if candidate.item.status != AutomaticCandidateQueueStatus::Pending {
+            return Err(AppError::new(
+                "pending_candidate_not_found",
+                "Only a pending candidate can be deleted.",
+            ));
+        }
         let deleted = connection
             .execute(
                 "DELETE FROM automatic_candidate_queue WHERE queue_id = ?1",
@@ -474,18 +582,242 @@ impl ApplicationCore {
                 "The pending candidate no longer exists.",
             ));
         }
-        load_pending_candidates(&connection)
+        load_all_candidates(&connection)
+    }
+
+    pub(crate) async fn start_automatic_candidate(
+        &self,
+        queue_id: i64,
+    ) -> Result<AutomaticCandidateExecutionView, AppError> {
+        let connection = open_database(&self.database_path)?;
+        let candidate = load_loaded_candidate(&connection, queue_id)?
+            .filter(|candidate| candidate.item.status == AutomaticCandidateQueueStatus::Pending)
+            .ok_or_else(|| {
+                AppError::new(
+                    "pending_candidate_not_found",
+                    "The pending candidate no longer exists.",
+                )
+            })?;
+        drop(connection);
+
+        let settings = self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let library_root = settings.library_root.as_deref().ok_or_else(|| {
+            AppError::new(
+                "invalid_download_settings",
+                "Save a valid Library Root and finalize directory before downloading.",
+            )
+        })?;
+        let library_path = validate_existing_writable_directory(library_root, "Library Root")
+            .map_err(download_settings_error)?;
+        let target_work_root = library_path.join(&candidate.item.candidate.work_id);
+        match fs::symlink_metadata(&target_work_root) {
+            Ok(metadata) => {
+                let reason = if metadata.is_dir() {
+                    format!(
+                        "媒体库根目录的直接子目录 {} 已存在，自动任务按已下载作品跳过；不会进入 Overlay Download。",
+                        candidate.item.candidate.work_id
+                    )
+                } else {
+                    format!(
+                        "媒体库根目录中的精确路径 {} 已存在但不是普通目录，自动任务不会覆盖或进入 Overlay Download。",
+                        candidate.item.candidate.work_id
+                    )
+                };
+                return self.automatic_candidate_outcome(
+                    queue_id,
+                    AutomaticCandidateQueueStatus::Skipped,
+                    Some(reason),
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => Err(AppError::new(
+                "library_unavailable",
+                format!(
+                    "Cannot inspect the target Work Root {}: {error}",
+                    target_work_root.display()
+                ),
+            ))?,
+        }
+
+        let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
+            AppError::new(
+                "invalid_download_settings",
+                "Save a valid Library Root and finalize directory before downloading.",
+            )
+        })?;
+        let finalize_path =
+            validate_existing_writable_directory(finalize_directory, "finalize directory")
+                .map_err(download_settings_error)?;
+        if finalize_path.starts_with(&library_path) {
+            return Err(AppError::new(
+                "invalid_finalize_directory",
+                "The finalize directory must be outside the Library Root.",
+            ));
+        }
+        let library_volume = self.volume_resolver.volume_key(&library_path)?;
+        let finalize_volume = self.volume_resolver.volume_key(&finalize_path)?;
+        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
+            return Err(AppError::new(
+                "different_volumes",
+                "The Library Root and finalize directory must be on the same volume.",
+            ));
+        }
+
+        let Some(internal_work_id) = candidate.internal_work_id else {
+            return self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Skipped,
+                Some(
+                    "候选缺少来源内部 Work ID，无法重新读取 Remote File Tree；请删除后重新刷新候选。"
+                        .to_owned(),
+                ),
+            );
+        };
+        let tree = match self.catalog.candidate_remote_tree(internal_work_id).await {
+            Ok(tree) => tree,
+            Err(error) => {
+                return self.automatic_candidate_outcome(
+                    queue_id,
+                    AutomaticCandidateQueueStatus::Failed,
+                    Some(format!("重新读取 Remote File Tree 失败：{}", error.message)),
+                );
+            }
+        };
+        if !tree
+            .iter()
+            .any(|entry| !entry.is_directory && is_audio_path(&entry.path))
+        {
+            return self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Skipped,
+                Some(
+                    "Remote File Tree 中已没有可用的 MP3、WAV 或 FLAC 音频，自动任务已跳过且未创建 Work Root。"
+                        .to_owned(),
+                ),
+            );
+        }
+        if candidate.tree_fingerprint != candidate_tree_fingerprint(&tree) {
+            return self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Skipped,
+                Some(
+                    "候选规划后 Remote File Tree 已变化，持久化 Download Selection 不再一致；已跳过且未创建 Work Root。"
+                        .to_owned(),
+                ),
+            );
+        }
+        if !candidate
+            .item
+            .planned_selection
+            .selected_paths
+            .iter()
+            .any(|path| is_audio_path(path))
+        {
+            return self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Skipped,
+                Some(
+                    "持久化 Download Selection 中没有 MP3、WAV 或 FLAC 音频，自动任务已跳过且未创建 Work Root。"
+                        .to_owned(),
+                ),
+            );
+        }
+
+        let work = work_detail_from_candidate(&candidate.item.candidate, tree);
+        let planned_selection = match crate::download::plan_download_selection(
+            &work,
+            &candidate.item.planned_selection.selected_paths,
+        ) {
+            Ok(selection) => selection,
+            Err(error) => {
+                return self.automatic_candidate_outcome(
+                    queue_id,
+                    AutomaticCandidateQueueStatus::Skipped,
+                    Some(format!(
+                        "持久化 Download Selection 与最新 Remote File Tree 不一致：{}；未创建 Work Root。",
+                        error.message
+                    )),
+                );
+            }
+        };
+        if planned_selection != candidate.item.planned_selection {
+            return self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Skipped,
+                Some(
+                    "持久化 Download Selection 的文件数量或大小与最新 Remote File Tree 不一致；已跳过且未创建 Work Root。"
+                        .to_owned(),
+                ),
+            );
+        }
+        let selected_work = crate::download::work_detail_for_selection(
+            &work,
+            &candidate.item.planned_selection.selected_paths,
+        )?;
+        match self.downloads.start(
+            selected_work,
+            &self.temp_directory,
+            &library_path,
+            &finalize_path,
+            false,
+            Some(queue_id),
+        ) {
+            Ok(task) => {
+                let item = load_loaded_candidate(&open_database(&self.database_path)?, queue_id)?
+                    .map(|candidate| candidate.item)
+                    .ok_or_else(|| {
+                        AppError::new(
+                            "pending_candidate_not_found",
+                            "The pending candidate no longer exists.",
+                        )
+                    })?;
+                Ok(AutomaticCandidateExecutionView {
+                    candidate: item,
+                    task: Some(task),
+                })
+            }
+            Err(error) => self.automatic_candidate_outcome(
+                queue_id,
+                AutomaticCandidateQueueStatus::Failed,
+                Some(format!("无法启动自动下载：{}", error.message)),
+            ),
+        }
+    }
+
+    fn automatic_candidate_outcome(
+        &self,
+        queue_id: i64,
+        status: AutomaticCandidateQueueStatus,
+        reason: Option<String>,
+    ) -> Result<AutomaticCandidateExecutionView, AppError> {
+        let candidate = self.update_automatic_candidate_state(queue_id, status, reason, None)?;
+        Ok(AutomaticCandidateExecutionView {
+            candidate,
+            task: None,
+        })
     }
 
     fn persist_pending_candidate(
         &self,
         mut item: AutomaticCandidateQueueItemView,
+        internal_work_id: i64,
+        tree: &[RemoteFileEntry],
     ) -> Result<Option<AutomaticCandidateQueueItemView>, AppError> {
+        let tree_fingerprint = candidate_tree_fingerprint(tree);
         let mut connection = open_database(&self.database_path)?;
         let transaction = connection
             .transaction()
             .map_err(candidate_queue_storage_error)?;
-        let placeholder = serde_json::to_string(&item).map_err(|error| {
+        let placeholder = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
+            internal_work_id,
+            item: item.clone(),
+            tree_fingerprint: tree_fingerprint.clone(),
+        })
+        .map_err(|error| {
             AppError::new(
                 "database_unavailable",
                 format!("Cannot serialize a pending candidate: {error}"),
@@ -500,13 +832,51 @@ impl ApplicationCore {
             )
             .map_err(candidate_queue_storage_error)?;
         if inserted == 0 {
+            let existing = load_loaded_candidates(&transaction)?
+                .into_iter()
+                .find(|candidate| candidate.item.candidate.work_id == item.candidate.work_id)
+                .ok_or_else(|| {
+                    AppError::new(
+                        "database_unavailable",
+                        "The duplicate automatic candidate could not be loaded.",
+                    )
+                })?;
+            if existing.item.status == AutomaticCandidateQueueStatus::Pending {
+                transaction
+                    .commit()
+                    .map_err(candidate_queue_storage_error)?;
+                return Ok(None);
+            }
+            item.queue_id = existing.item.queue_id;
+            let payload = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
+                internal_work_id,
+                item: item.clone(),
+                tree_fingerprint,
+            })
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot serialize a pending candidate: {error}"),
+                )
+            })?;
+            transaction
+                .execute(
+                    "UPDATE automatic_candidate_queue SET payload_json = ?1 WHERE queue_id = ?2",
+                    rusqlite::params![payload, item.queue_id],
+                )
+                .map_err(candidate_queue_storage_error)?;
             transaction
                 .commit()
                 .map_err(candidate_queue_storage_error)?;
-            return Ok(None);
+            return Ok(Some(item));
         }
         item.queue_id = transaction.last_insert_rowid();
-        let payload = serde_json::to_string(&item).map_err(|error| {
+        let payload = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
+            internal_work_id,
+            item: item.clone(),
+            tree_fingerprint,
+        })
+        .map_err(|error| {
             AppError::new(
                 "database_unavailable",
                 format!("Cannot serialize a pending candidate: {error}"),
@@ -522,6 +892,16 @@ impl ApplicationCore {
             .commit()
             .map_err(candidate_queue_storage_error)?;
         Ok(Some(item))
+    }
+
+    fn update_automatic_candidate_state(
+        &self,
+        queue_id: i64,
+        status: AutomaticCandidateQueueStatus,
+        reason: Option<String>,
+        task_id: Option<String>,
+    ) -> Result<AutomaticCandidateQueueItemView, AppError> {
+        update_automatic_candidate_state(&self.database_path, queue_id, status, reason, task_id)
     }
 
     async fn scan_automatic_sources_for_planning(
@@ -1074,6 +1454,7 @@ impl ApplicationCore {
             &library_path,
             &finalize_path,
             true,
+            None,
         )
     }
 
@@ -1400,12 +1781,21 @@ fn ensure_writable_directory(path: &Path) -> Result<(), AppError> {
 }
 
 fn open_database(path: &Path) -> Result<Connection, AppError> {
-    Connection::open(path).map_err(|error| {
+    let connection = Connection::open(path).map_err(|error| {
         AppError::new(
             "database_unavailable",
             format!("Cannot open the application database: {error}"),
         )
-    })
+    })?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot configure the application database: {error}"),
+            )
+        })?;
+    Ok(connection)
 }
 
 fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
@@ -1640,6 +2030,16 @@ fn is_audio_path(path: &str) -> bool {
 fn load_pending_candidates(
     connection: &Connection,
 ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+    Ok(load_loaded_candidates(connection)?
+        .into_iter()
+        .filter(|candidate| candidate.item.status == AutomaticCandidateQueueStatus::Pending)
+        .map(|candidate| candidate.item)
+        .collect())
+}
+
+fn load_loaded_candidates(
+    connection: &Connection,
+) -> Result<Vec<LoadedAutomaticCandidate>, AppError> {
     let mut statement = connection
         .prepare(
             "SELECT queue_id, payload_json
@@ -1655,17 +2055,122 @@ fn load_pending_candidates(
     let mut candidates = Vec::new();
     for row in rows {
         let (queue_id, payload_json) = row.map_err(candidate_queue_storage_error)?;
-        let mut candidate = serde_json::from_str::<AutomaticCandidateQueueItemView>(&payload_json)
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Stored pending candidate is invalid: {error}"),
-                )
-            })?;
-        candidate.queue_id = queue_id;
-        candidates.push(candidate);
+        candidates.push(decode_loaded_candidate(queue_id, &payload_json)?);
     }
     Ok(candidates)
+}
+
+fn load_loaded_candidate(
+    connection: &Connection,
+    queue_id: i64,
+) -> Result<Option<LoadedAutomaticCandidate>, AppError> {
+    let payload_json = connection
+        .query_row(
+            "SELECT payload_json FROM automatic_candidate_queue WHERE queue_id = ?1",
+            [queue_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(candidate_queue_storage_error)?;
+    payload_json
+        .as_deref()
+        .map(|payload| decode_loaded_candidate(queue_id, payload))
+        .transpose()
+}
+
+fn decode_loaded_candidate(
+    queue_id: i64,
+    payload_json: &str,
+) -> Result<LoadedAutomaticCandidate, AppError> {
+    let payload =
+        serde_json::from_str::<StoredAutomaticCandidatePayload>(payload_json).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Stored pending candidate is invalid: {error}"),
+            )
+        })?;
+    let (internal_work_id, tree_fingerprint, mut item) = match payload {
+        StoredAutomaticCandidatePayload::Current(stored) => (
+            Some(stored.internal_work_id),
+            stored.tree_fingerprint,
+            stored.item,
+        ),
+        StoredAutomaticCandidatePayload::Legacy(item) => (None, Vec::new(), item),
+    };
+    item.queue_id = queue_id;
+    Ok(LoadedAutomaticCandidate {
+        internal_work_id,
+        item,
+        tree_fingerprint,
+    })
+}
+
+fn load_all_candidates(
+    connection: &Connection,
+) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
+    Ok(load_loaded_candidates(connection)?
+        .into_iter()
+        .map(|candidate| candidate.item)
+        .collect())
+}
+
+fn candidate_tree_fingerprint(tree: &[RemoteFileEntry]) -> Vec<AutomaticCandidateTreeEntry> {
+    tree.iter()
+        .map(|entry| AutomaticCandidateTreeEntry {
+            path: entry.path.clone(),
+            size_bytes: entry.size_bytes,
+            is_directory: entry.is_directory,
+        })
+        .collect()
+}
+
+fn update_automatic_candidate_state(
+    database_path: &Path,
+    queue_id: i64,
+    status: AutomaticCandidateQueueStatus,
+    reason: Option<String>,
+    task_id: Option<String>,
+) -> Result<AutomaticCandidateQueueItemView, AppError> {
+    let connection = open_database(database_path)?;
+    let mut candidate = load_loaded_candidate(&connection, queue_id)?.ok_or_else(|| {
+        AppError::new(
+            "pending_candidate_not_found",
+            "The pending candidate no longer exists.",
+        )
+    })?;
+    if candidate.item.status == status
+        && candidate.item.reason == reason
+        && candidate.item.task_id == task_id
+    {
+        return Ok(candidate.item);
+    }
+    candidate.item.status = status;
+    candidate.item.reason = reason;
+    candidate.item.task_id = task_id;
+    let payload = serde_json::to_string(&StoredAutomaticCandidateQueueItem {
+        internal_work_id: candidate.internal_work_id.unwrap_or_default(),
+        item: candidate.item.clone(),
+        tree_fingerprint: candidate.tree_fingerprint,
+    })
+    .map_err(|error| {
+        AppError::new(
+            "database_unavailable",
+            format!("Cannot serialize the candidate state: {error}"),
+        )
+    })?;
+    let updated = connection
+        .execute(
+            "UPDATE automatic_candidate_queue SET payload_json = ?1 WHERE queue_id = ?2",
+            rusqlite::params![payload, queue_id],
+        )
+        .map_err(candidate_queue_storage_error)?;
+    if updated == 0 {
+        return Err(AppError::new(
+            "pending_candidate_not_found",
+            "The pending candidate no longer exists.",
+        ));
+    }
+    Ok(candidate.item)
 }
 
 fn candidate_queue_storage_error(error: rusqlite::Error) -> AppError {

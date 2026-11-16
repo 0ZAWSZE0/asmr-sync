@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1343054926;
+  int get rustContentHash => -101458492;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -242,6 +242,12 @@ abstract class RustLibApi extends BaseApi {
 
   Future<AppSnapshot> crateApiApplicationApiSnapshot({
     required ApplicationApi that,
+  });
+
+  Future<AutomaticCandidateExecutionView>
+  crateApiApplicationApiStartAutomaticCandidate({
+    required ApplicationApi that,
+    required PlatformInt64 queueId,
   });
 
   Future<DownloadTaskView> crateApiApplicationApiStartManualDownload({
@@ -1526,6 +1532,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<AutomaticCandidateExecutionView>
+  crateApiApplicationApiStartAutomaticCandidate({
+    required ApplicationApi that,
+    required PlatformInt64 queueId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(queueId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_automatic_candidate_execution_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiStartAutomaticCandidateConstMeta,
+        argValues: [that, queueId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiStartAutomaticCandidateConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_start_automatic_candidate",
+        argNames: ["that", "queueId"],
+      );
+
+  @override
   Future<DownloadTaskView> crateApiApplicationApiStartManualDownload({
     required ApplicationApi that,
     required WorkDetail work,
@@ -1542,7 +1587,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1582,7 +1627,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1622,7 +1667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1663,7 +1708,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1707,7 +1752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1737,7 +1782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1767,7 +1812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1892,18 +1937,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AutomaticCandidateExecutionView dco_decode_automatic_candidate_execution_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return AutomaticCandidateExecutionView(
+      candidate: dco_decode_automatic_candidate_queue_item_view(arr[0]),
+      task: dco_decode_opt_box_autoadd_download_task_view(arr[1]),
+    );
+  }
+
+  @protected
   AutomaticCandidateQueueItemView
   dco_decode_automatic_candidate_queue_item_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AutomaticCandidateQueueItemView(
       queueId: dco_decode_i_64(arr[0]),
       candidate: dco_decode_automatic_candidate_view(arr[1]),
       status: dco_decode_automatic_candidate_queue_status(arr[2]),
       reason: dco_decode_opt_String(arr[3]),
       plannedSelection: dco_decode_download_selection_plan(arr[4]),
+      taskId: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -2765,6 +2825,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AutomaticCandidateExecutionView sse_decode_automatic_candidate_execution_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_candidate = sse_decode_automatic_candidate_queue_item_view(
+      deserializer,
+    );
+    var var_task = sse_decode_opt_box_autoadd_download_task_view(deserializer);
+    return AutomaticCandidateExecutionView(
+      candidate: var_candidate,
+      task: var_task,
+    );
+  }
+
+  @protected
   AutomaticCandidateQueueItemView
   sse_decode_automatic_candidate_queue_item_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2773,12 +2848,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_status = sse_decode_automatic_candidate_queue_status(deserializer);
     var var_reason = sse_decode_opt_String(deserializer);
     var var_plannedSelection = sse_decode_download_selection_plan(deserializer);
+    var var_taskId = sse_decode_opt_String(deserializer);
     return AutomaticCandidateQueueItemView(
       queueId: var_queueId,
       candidate: var_candidate,
       status: var_status,
       reason: var_reason,
       plannedSelection: var_plannedSelection,
+      taskId: var_taskId,
     );
   }
 
@@ -3885,6 +3962,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_automatic_candidate_execution_view(
+    AutomaticCandidateExecutionView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_candidate_queue_item_view(self.candidate, serializer);
+    sse_encode_opt_box_autoadd_download_task_view(self.task, serializer);
+  }
+
+  @protected
   void sse_encode_automatic_candidate_queue_item_view(
     AutomaticCandidateQueueItemView self,
     SseSerializer serializer,
@@ -3895,6 +3982,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_automatic_candidate_queue_status(self.status, serializer);
     sse_encode_opt_String(self.reason, serializer);
     sse_encode_download_selection_plan(self.plannedSelection, serializer);
+    sse_encode_opt_String(self.taskId, serializer);
   }
 
   @protected
@@ -4914,6 +5002,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
 
   Future<AppSnapshot> snapshot() =>
       RustLib.instance.api.crateApiApplicationApiSnapshot(that: this);
+
+  Future<AutomaticCandidateExecutionView> startAutomaticCandidate({
+    required PlatformInt64 queueId,
+  }) => RustLib.instance.api.crateApiApplicationApiStartAutomaticCandidate(
+    that: this,
+    queueId: queueId,
+  );
 
   Future<DownloadTaskView> startManualDownload({required WorkDetail work}) =>
       RustLib.instance.api.crateApiApplicationApiStartManualDownload(

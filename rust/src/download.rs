@@ -34,6 +34,8 @@ struct DownloadRequest {
     task_id: String,
     work_id: String,
     #[serde(default)]
+    automatic_candidate_queue_id: Option<i64>,
+    #[serde(default)]
     overlay_download: bool,
     files: Vec<DownloadFile>,
     total_bytes: u64,
@@ -46,6 +48,11 @@ struct DownloadRequest {
 struct PersistedDownloadTask {
     request: DownloadRequest,
     task: DownloadTaskView,
+}
+
+pub(crate) trait DownloadLifecycleObserver: Send + Sync {
+    fn started(&self, queue_id: i64, task: &DownloadTaskView) -> Result<(), AppError>;
+    fn observe(&self, queue_id: i64, task: &DownloadTaskView);
 }
 
 pub(crate) struct DownloadManager {
@@ -62,6 +69,7 @@ struct DownloadManagerState {
     settings: Arc<Mutex<DownloadSettingsView>>,
     rate_limiter: RateLimiter,
     database_path: PathBuf,
+    lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
     sequence: AtomicU64,
 }
 
@@ -69,12 +77,33 @@ impl DownloadManager {
     pub(crate) fn new(
         settings: Arc<Mutex<DownloadSettingsView>>,
         database_path: PathBuf,
+        lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
     ) -> Result<Self, AppError> {
         let mut records = load_download_tasks(&database_path)?;
         let mut tasks = HashMap::new();
         let mut requests = HashMap::new();
         let mut sequence = 1_u64;
         for record in &mut records {
+            if record.request.automatic_candidate_queue_id.is_some()
+                && record.task.state == DownloadTaskState::Finalizing
+                && record
+                    .request
+                    .library_root
+                    .join(&record.request.work_id)
+                    .is_dir()
+            {
+                record.task.state = DownloadTaskState::Completed;
+                record.task.current_file_path = None;
+                record.task.current_file_bytes = 0;
+                record.task.current_file_size_bytes = 0;
+                record.task.active_files = 0;
+                record.task.transferred_bytes = record.task.total_bytes;
+                record.task.completed_files = record.task.total_files;
+                record.task.staging_path = None;
+                record.task.error_code = None;
+                record.task.error_message = None;
+                save_download_task(&database_path, record)?;
+            }
             if !is_terminal(record.task.state) && record.task.state != DownloadTaskState::Paused {
                 record.task.state = DownloadTaskState::Paused;
                 record.task.active_files = 0;
@@ -93,6 +122,13 @@ impl DownloadManager {
                 Arc::new(record.request.clone()),
             );
         }
+        if let Some(observer) = lifecycle_observer.as_deref() {
+            for record in &records {
+                if let Some(queue_id) = record.request.automatic_candidate_queue_id {
+                    observer.observe(queue_id, &record.task);
+                }
+            }
+        }
         Ok(Self {
             state: Arc::new(DownloadManagerState {
                 tasks: Mutex::new(tasks),
@@ -104,6 +140,7 @@ impl DownloadManager {
                 settings,
                 rate_limiter: RateLimiter::default(),
                 database_path,
+                lifecycle_observer,
                 sequence: AtomicU64::new(sequence),
             }),
         })
@@ -164,6 +201,7 @@ impl DownloadManager {
         library_root: &Path,
         finalize_directory: &Path,
         allow_overlay_download: bool,
+        automatic_candidate_queue_id: Option<i64>,
     ) -> Result<DownloadTaskView, AppError> {
         let request = Arc::new(prepare_request(
             work,
@@ -171,6 +209,7 @@ impl DownloadManager {
             library_root,
             finalize_directory,
             allow_overlay_download,
+            automatic_candidate_queue_id,
             &self.state,
         )?);
         let task = task_view_for_request(
@@ -194,6 +233,24 @@ impl DownloadManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(request.task_id.clone(), request.clone());
         self.state.persist_task(&request.task_id)?;
+        if let (Some(queue_id), Some(observer)) = (
+            request.automatic_candidate_queue_id,
+            self.state.lifecycle_observer.as_deref(),
+        ) {
+            if let Err(error) = observer.started(queue_id, &task) {
+                self.state
+                    .tasks
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&request.task_id);
+                self.state
+                    .requests
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&request.task_id);
+                return Err(error);
+            }
+        }
         self.state.publish(&task);
         self.schedule_queued()?;
         Ok(task)
@@ -566,6 +623,17 @@ impl DownloadManagerState {
             task.clone()
         };
         let _ = self.persist_task(task_id);
+        if let Some(observer) = self.lifecycle_observer.as_deref() {
+            let queue_id = self
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .and_then(|request| request.automatic_candidate_queue_id);
+            if let Some(queue_id) = queue_id {
+                observer.observe(queue_id, &task);
+            }
+        }
         self.publish(&task);
         Some(task)
     }
@@ -851,6 +919,7 @@ fn prepare_request(
     library_root: &Path,
     finalize_directory: &Path,
     allow_overlay_download: bool,
+    automatic_candidate_queue_id: Option<i64>,
     state: &DownloadManagerState,
 ) -> Result<DownloadRequest, AppError> {
     let work_id = normalize_work_id(&work.work_id)?;
@@ -912,6 +981,7 @@ fn prepare_request(
     Ok(DownloadRequest {
         task_id,
         work_id,
+        automatic_candidate_queue_id,
         overlay_download,
         files,
         total_bytes,
