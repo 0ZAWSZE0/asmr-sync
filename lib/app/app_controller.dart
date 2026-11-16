@@ -209,6 +209,216 @@ class DownloadTaskView {
   }
 }
 
+enum AutomaticSourceKind { popular, recommended }
+
+enum AutomaticSourcePreviewState { disabled, ready, loginRequired, unavailable }
+
+enum AutomaticCandidateStatus {
+  included,
+  filtered,
+  excluded,
+  evaluationUnavailable,
+}
+
+enum CandidateSizeBasis { remoteFileTreeTotal, unavailable }
+
+enum CandidateFilterKind {
+  subtitle,
+  age,
+  releaseDate,
+  circle,
+  voiceActor,
+  tag,
+  rating,
+  sales,
+  exclusionEvaluationUnavailable,
+}
+
+@immutable
+class CandidateFilterReasonView {
+  const CandidateFilterReasonView({required this.kind, required this.message});
+
+  final CandidateFilterKind kind;
+  final String message;
+}
+
+@immutable
+class CandidateExcludedFileView {
+  const CandidateExcludedFileView({
+    required this.path,
+    required this.matchedRules,
+  });
+
+  final String path;
+  final List<ExclusionRuleMatchView> matchedRules;
+}
+
+@immutable
+class AutomaticCandidate {
+  const AutomaticCandidate({
+    required this.source,
+    required this.sourceRank,
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+    this.releaseDate,
+    this.createDate,
+    this.ageCategory,
+    this.durationSeconds,
+    this.price,
+    this.downloadCount,
+    this.rating,
+    this.reviewCount,
+    required this.tags,
+    required this.voiceActors,
+    required this.status,
+    required this.filterReasons,
+    required this.excludedFiles,
+    this.estimatedSizeBytes,
+    required this.sizeBasis,
+  });
+
+  final AutomaticSourceKind source;
+  final int sourceRank;
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+  final String? releaseDate;
+  final String? createDate;
+  final String? ageCategory;
+  final int? durationSeconds;
+  final int? price;
+  final int? downloadCount;
+  final double? rating;
+  final int? reviewCount;
+  final List<String> tags;
+  final List<String> voiceActors;
+  final AutomaticCandidateStatus status;
+  final List<CandidateFilterReasonView> filterReasons;
+  final List<CandidateExcludedFileView> excludedFiles;
+  final int? estimatedSizeBytes;
+  final CandidateSizeBasis sizeBasis;
+}
+
+@immutable
+class AutomaticSourceResult {
+  const AutomaticSourceResult({
+    required this.kind,
+    required this.state,
+    required this.candidateCount,
+    this.message,
+  });
+
+  final AutomaticSourceKind kind;
+  final AutomaticSourcePreviewState state;
+  final int candidateCount;
+  final String? message;
+}
+
+@immutable
+class AutomaticSourcePreview {
+  const AutomaticSourcePreview({
+    required this.candidates,
+    required this.sources,
+    required this.accountStatus,
+    required this.accountUserName,
+  });
+
+  final List<AutomaticCandidate> candidates;
+  final List<AutomaticSourceResult> sources;
+  final AccountStatus accountStatus;
+  final String? accountUserName;
+}
+
+@immutable
+class AutomaticSourceConfig {
+  const AutomaticSourceConfig({
+    required this.kind,
+    required this.enabled,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.subtitleOnly,
+    this.ageCategories = const [],
+    this.releaseFrom,
+    this.releaseTo,
+    this.circles = const [],
+    this.voiceActors = const [],
+    this.tags = const [],
+    this.minRating,
+    this.minSales,
+    this.exclusionRules = const [],
+  });
+
+  final AutomaticSourceKind kind;
+  final bool enabled;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final bool subtitleOnly;
+  final List<String> ageCategories;
+  final String? releaseFrom;
+  final String? releaseTo;
+  final List<String> circles;
+  final List<String> voiceActors;
+  final List<String> tags;
+  final double? minRating;
+  final int? minSales;
+  final List<ExclusionRuleInputView> exclusionRules;
+
+  AutomaticSourceConfig copyWith({
+    AutomaticSourceKind? kind,
+    bool? enabled,
+    int? topN,
+    int? pageStart,
+    int? pageEnd,
+    bool? subtitleOnly,
+    List<String>? ageCategories,
+    String? releaseFrom,
+    String? releaseTo,
+    List<String>? circles,
+    List<String>? voiceActors,
+    List<String>? tags,
+    double? minRating,
+    int? minSales,
+    List<ExclusionRuleInputView>? exclusionRules,
+    bool clearReleaseFrom = false,
+    bool clearReleaseTo = false,
+    bool clearMinRating = false,
+    bool clearMinSales = false,
+  }) {
+    return AutomaticSourceConfig(
+      kind: kind ?? this.kind,
+      enabled: enabled ?? this.enabled,
+      topN: topN ?? this.topN,
+      pageStart: pageStart ?? this.pageStart,
+      pageEnd: pageEnd ?? this.pageEnd,
+      subtitleOnly: subtitleOnly ?? this.subtitleOnly,
+      ageCategories: ageCategories ?? this.ageCategories,
+      releaseFrom: clearReleaseFrom ? null : releaseFrom ?? this.releaseFrom,
+      releaseTo: clearReleaseTo ? null : releaseTo ?? this.releaseTo,
+      circles: circles ?? this.circles,
+      voiceActors: voiceActors ?? this.voiceActors,
+      tags: tags ?? this.tags,
+      minRating: clearMinRating ? null : minRating ?? this.minRating,
+      minSales: clearMinSales ? null : minSales ?? this.minSales,
+      exclusionRules: exclusionRules ?? this.exclusionRules,
+    );
+  }
+}
+
+@immutable
+class ExclusionRuleInputView {
+  const ExclusionRuleInputView({required this.kind, required this.value});
+
+  final ExclusionRuleKind kind;
+  final String value;
+}
+
 @immutable
 class AppState {
   const AppState({
@@ -239,6 +449,12 @@ class AppState {
     this.excludedFileRules = const <String, List<ExclusionRuleMatchView>>{},
     this.rulesBusy = false,
     this.rulesError,
+    this.automaticSources = const <AutomaticSourceConfig>[],
+    this.automaticSourcesBusy = false,
+    this.automaticSourcesError,
+    this.automaticPreviewBusy = false,
+    this.automaticPreviewError,
+    this.automaticPreview,
     this.selectedWork,
     this.selectedPaths = const <String>{},
     this.selectionReady = false,
@@ -278,6 +494,12 @@ class AppState {
   final Map<String, List<ExclusionRuleMatchView>> excludedFileRules;
   final bool rulesBusy;
   final String? rulesError;
+  final List<AutomaticSourceConfig> automaticSources;
+  final bool automaticSourcesBusy;
+  final String? automaticSourcesError;
+  final bool automaticPreviewBusy;
+  final String? automaticPreviewError;
+  final AutomaticSourcePreview? automaticPreview;
   final WorkDetailView? selectedWork;
   final Set<String> selectedPaths;
   final bool selectionReady;
@@ -288,6 +510,15 @@ class AppState {
   final bool downloadStarting;
   final DownloadTaskView? downloadTask;
   final String? downloadError;
+
+  AutomaticSourceConfig? automaticSource(AutomaticSourceKind kind) {
+    for (final source in automaticSources) {
+      if (source.kind == kind) {
+        return source;
+      }
+    }
+    return null;
+  }
 
   List<ExclusionRuleMatchView> excludedRulesFor(String path) {
     return excludedFileRules[path.replaceAll('\\', '/').toLowerCase()] ??
@@ -322,6 +553,12 @@ class AppState {
     Map<String, List<ExclusionRuleMatchView>>? excludedFileRules,
     bool? rulesBusy,
     String? rulesError,
+    List<AutomaticSourceConfig>? automaticSources,
+    bool? automaticSourcesBusy,
+    String? automaticSourcesError,
+    bool? automaticPreviewBusy,
+    String? automaticPreviewError,
+    AutomaticSourcePreview? automaticPreview,
     WorkDetailView? selectedWork,
     Set<String>? selectedPaths,
     bool? selectionReady,
@@ -337,6 +574,9 @@ class AppState {
     bool clearMessages = false,
     bool clearDiscoveryError = false,
     bool clearRulesError = false,
+    bool clearAutomaticSourcesError = false,
+    bool clearAutomaticPreviewError = false,
+    bool clearAutomaticPreview = false,
     bool clearSelectedWork = false,
     bool clearSelection = false,
     bool clearSelectionError = false,
@@ -381,6 +621,18 @@ class AppState {
           : excludedFileRules ?? this.excludedFileRules,
       rulesBusy: rulesBusy ?? this.rulesBusy,
       rulesError: clearRulesError ? null : rulesError ?? this.rulesError,
+      automaticSources: automaticSources ?? this.automaticSources,
+      automaticSourcesBusy: automaticSourcesBusy ?? this.automaticSourcesBusy,
+      automaticSourcesError: clearAutomaticSourcesError
+          ? null
+          : automaticSourcesError ?? this.automaticSourcesError,
+      automaticPreviewBusy: automaticPreviewBusy ?? this.automaticPreviewBusy,
+      automaticPreviewError: clearAutomaticPreviewError
+          ? null
+          : automaticPreviewError ?? this.automaticPreviewError,
+      automaticPreview: clearAutomaticPreview
+          ? null
+          : automaticPreview ?? this.automaticPreview,
       selectedWork: clearSelectedWork
           ? null
           : selectedWork ?? this.selectedWork,
@@ -478,4 +730,8 @@ abstract class AppController extends ChangeNotifier {
   }) async {}
 
   Future<void> deleteExclusionRule(String id) async {}
+
+  Future<void> saveAutomaticSource(AutomaticSourceConfig config) async {}
+
+  Future<void> previewAutomaticSources() async {}
 }

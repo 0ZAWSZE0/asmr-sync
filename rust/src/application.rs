@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -7,15 +8,24 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::account_session::AccountSession;
 use crate::api::{
-    AccountView, AppError, AppSnapshot, DownloadSettingsView, DownloadTaskView, ExclusionRuleInput,
-    ExclusionRuleKind, ExclusionRuleView, SettingsView, WorkDetail, WorkSummary,
+    AccountView, AppError, AppSnapshot, AutomaticCandidateStatus, AutomaticCandidateView,
+    AutomaticSourceConfigView, AutomaticSourceKind, AutomaticSourcePreviewState,
+    AutomaticSourcePreviewView, AutomaticSourceResultView, CandidateExcludedFileView,
+    CandidateFilterKind, CandidateFilterReasonView, CandidateSizeBasis, DownloadSettingsView,
+    DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, SettingsView,
+    WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
+use crate::automatic_source::{
+    AutomaticSourceErrorKind, AutomaticSourceService, DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
+    HttpAutomaticSourceService, SourceCandidate,
+};
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
 use crate::download::DownloadManager;
 use crate::exclusion::{
-    append_supplemental_rules, normalize_exclusion_rule, normalized_rule_from_view,
+    NormalizedExclusionRule, append_supplemental_rules, matching_rules, normalize_exclusion_rule,
+    normalized_rule_from_view,
 };
 use crate::frb_generated::StreamSink;
 
@@ -38,10 +48,12 @@ pub(crate) struct ApplicationCore {
     temp_directory: PathBuf,
     database_path: PathBuf,
     settings: Mutex<SettingsView>,
+    automatic_sources: Mutex<Vec<AutomaticSourceConfigView>>,
     download_settings: Arc<Mutex<DownloadSettingsView>>,
     account: AccountSession,
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
+    automatic_source_service: Arc<dyn AutomaticSourceService>,
     downloads: DownloadManager,
 }
 
@@ -69,6 +81,27 @@ impl ApplicationCore {
         credential_vault: Arc<dyn CredentialVault>,
         catalog: Arc<dyn CatalogService>,
     ) -> Result<Self, AppError> {
+        let automatic_source_service = Arc::new(HttpAutomaticSourceService::new(
+            DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
+        ));
+        Self::initialize_with_services(
+            program_directory,
+            volume_resolver,
+            asmr_one_api,
+            credential_vault,
+            catalog,
+            automatic_source_service,
+        )
+    }
+
+    pub(crate) fn initialize_with_services(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn CatalogService>,
+        automatic_source_service: Arc<dyn AutomaticSourceService>,
+    ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
             return Err(AppError::new(
@@ -93,6 +126,7 @@ impl ApplicationCore {
         let connection = open_database(&database_path)?;
         initialize_schema(&connection)?;
         let settings = load_settings(&connection)?;
+        let automatic_sources = load_automatic_sources(&connection)?;
         let download_settings = Arc::new(Mutex::new(settings.download.clone()));
         let account = AccountSession::restore(asmr_one_api, credential_vault)?;
 
@@ -101,10 +135,12 @@ impl ApplicationCore {
             temp_directory,
             database_path: database_path.clone(),
             settings: Mutex::new(settings),
+            automatic_sources: Mutex::new(automatic_sources),
             download_settings: download_settings.clone(),
             account,
             volume_resolver,
             catalog,
+            automatic_source_service,
             downloads: DownloadManager::new(download_settings, database_path.clone())?,
         })
     }
@@ -120,7 +156,142 @@ impl ApplicationCore {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
             account: self.account.view(),
+            automatic_sources: self
+                .automatic_sources
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
         }
+    }
+
+    pub(crate) fn save_automatic_source(
+        &self,
+        config: AutomaticSourceConfigView,
+    ) -> Result<Vec<AutomaticSourceConfigView>, AppError> {
+        let config = normalize_automatic_source_config(config)?;
+        let config_json = serde_json::to_string(&config).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot serialize the Automatic Source configuration: {error}"),
+            )
+        })?;
+        let connection = open_database(&self.database_path)?;
+        connection
+            .execute(
+                "INSERT INTO automatic_sources (source_kind, config_json)
+                 VALUES (?1, ?2)
+                 ON CONFLICT(source_kind) DO UPDATE SET config_json = excluded.config_json",
+                [automatic_source_kind_storage(config.kind), &config_json],
+            )
+            .map_err(automatic_source_storage_error)?;
+        let mut sources = self
+            .automatic_sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = sources.iter_mut().find(|source| source.kind == config.kind) {
+            *existing = config;
+        } else {
+            sources.push(config);
+            sources.sort_by_key(|source| automatic_source_sort_key(source.kind));
+        }
+        Ok(sources.clone())
+    }
+
+    pub(crate) async fn preview_automatic_sources(
+        &self,
+    ) -> Result<AutomaticSourcePreviewView, AppError> {
+        let configs = self
+            .automatic_sources
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let credentials = self.account.credentials();
+        let connection = open_database(&self.database_path)?;
+        let global_rules = load_exclusion_rules(&connection)?
+            .iter()
+            .map(normalized_rule_from_view)
+            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
+        let mut source_results = Vec::new();
+        for config in configs {
+            if !config.enabled {
+                source_results.push(AutomaticSourceResultView {
+                    kind: config.kind,
+                    state: AutomaticSourcePreviewState::Disabled,
+                    message: None,
+                    candidate_count: 0,
+                });
+                continue;
+            }
+            let mut source_rules = global_rules.clone();
+            append_supplemental_rules(&mut source_rules, config.exclusion_rules.clone())?;
+
+            let scan = match config.kind {
+                AutomaticSourceKind::Popular => {
+                    self.automatic_source_service.scan_popular(&config).await
+                }
+                AutomaticSourceKind::Recommended => {
+                    let Some(credentials) = credentials.as_ref() else {
+                        source_results.push(AutomaticSourceResultView {
+                            kind: config.kind,
+                            state: AutomaticSourcePreviewState::LoginRequired,
+                            message: Some("个性化推荐需要有效的 ASMR.one 登录会话。".to_owned()),
+                            candidate_count: 0,
+                        });
+                        continue;
+                    };
+                    self.automatic_source_service
+                        .scan_recommended(&config, credentials)
+                        .await
+                }
+            };
+
+            match scan {
+                Ok(scanned) => {
+                    let candidate_count = i32::try_from(scanned.len()).unwrap_or(i32::MAX);
+                    for candidate in scanned {
+                        candidates.push(
+                            self.preview_candidate(config.kind, candidate, &source_rules)
+                                .await,
+                        );
+                    }
+                    source_results.push(AutomaticSourceResultView {
+                        kind: config.kind,
+                        state: AutomaticSourcePreviewState::Ready,
+                        message: None,
+                        candidate_count,
+                    });
+                }
+                Err(error) => {
+                    let mut message = error.detail;
+                    if config.kind == AutomaticSourceKind::Recommended
+                        && error.kind == AutomaticSourceErrorKind::LoginRequired
+                    {
+                        if let Err(cleanup_error) = self.account.mark_login_expired() {
+                            message.push_str(&format!(
+                                "；会话已暂停，但无法清除本地凭据：{}",
+                                cleanup_error.message
+                            ));
+                        }
+                    }
+                    source_results.push(AutomaticSourceResultView {
+                        kind: config.kind,
+                        state: if error.kind == AutomaticSourceErrorKind::LoginRequired {
+                            AutomaticSourcePreviewState::LoginRequired
+                        } else {
+                            AutomaticSourcePreviewState::Unavailable
+                        },
+                        message: Some(message),
+                        candidate_count: 0,
+                    });
+                }
+            }
+        }
+        Ok(AutomaticSourcePreviewView {
+            candidates,
+            sources: source_results,
+            account: self.account.view(),
+        })
     }
 
     pub(crate) fn exclusion_rules(&self) -> Result<Vec<ExclusionRuleView>, AppError> {
@@ -316,6 +487,52 @@ impl ApplicationCore {
         task_id: &str,
     ) -> Result<DownloadTaskView, AppError> {
         self.downloads.cleanup_staging(task_id)
+    }
+
+    async fn preview_candidate(
+        &self,
+        source: AutomaticSourceKind,
+        candidate: SourceCandidate,
+        rules: &[NormalizedExclusionRule],
+    ) -> AutomaticCandidateView {
+        let internal_work_id = candidate.internal_work_id;
+        let mut view = candidate_view(source, candidate);
+        if view.status != AutomaticCandidateStatus::Included || rules.is_empty() {
+            return view;
+        }
+
+        match self.catalog.candidate_file_tree(internal_work_id).await {
+            Ok(tree) => {
+                view.estimated_size_bytes = Some(tree.total_size_bytes);
+                view.size_basis = CandidateSizeBasis::RemoteFileTreeTotal;
+                view.excluded_files = tree
+                    .file_paths
+                    .iter()
+                    .filter_map(|path| {
+                        let matched_rules = matching_rules(path, rules);
+                        if matched_rules.is_empty() {
+                            None
+                        } else {
+                            Some(CandidateExcludedFileView {
+                                path: path.clone(),
+                                matched_rules,
+                            })
+                        }
+                    })
+                    .collect();
+                if !view.excluded_files.is_empty() {
+                    view.status = AutomaticCandidateStatus::Excluded;
+                }
+            }
+            Err(error) => {
+                view.status = AutomaticCandidateStatus::EvaluationUnavailable;
+                view.filter_reasons.push(CandidateFilterReasonView {
+                    kind: CandidateFilterKind::ExclusionEvaluationUnavailable,
+                    message: format!("无法读取远程文件树，排除规则尚未判断：{}", error.message),
+                });
+            }
+        }
+        view
     }
 
     pub(crate) fn save_settings(
@@ -548,6 +765,11 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  rule_kind TEXT NOT NULL CHECK (rule_kind IN ('extension', 'folder_prefix')),
                  value TEXT NOT NULL,
                  UNIQUE(rule_kind, value)
+             );
+             CREATE TABLE IF NOT EXISTS automatic_sources (
+                 source_kind TEXT PRIMARY KEY NOT NULL
+                     CHECK (source_kind IN ('popular', 'recommended')),
+                 config_json TEXT NOT NULL
              );",
         )
         .map_err(|error| {
@@ -556,6 +778,251 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                 format!("Cannot initialize the application database: {error}"),
             )
         })
+}
+
+fn candidate_view(
+    source: AutomaticSourceKind,
+    candidate: SourceCandidate,
+) -> AutomaticCandidateView {
+    AutomaticCandidateView {
+        source,
+        source_rank: candidate.source_rank,
+        work_id: candidate.work_id,
+        title: candidate.title,
+        circle: candidate.circle,
+        cover_url: candidate.cover_url,
+        has_subtitle: candidate.has_subtitle,
+        release_date: candidate.release_date,
+        create_date: candidate.create_date,
+        age_category: candidate.age_category,
+        duration_seconds: candidate.duration_seconds,
+        price: candidate.price,
+        download_count: candidate.download_count,
+        rating: candidate.rating,
+        review_count: candidate.review_count,
+        tags: candidate.tags,
+        voice_actors: candidate.voice_actors,
+        status: if candidate.included {
+            AutomaticCandidateStatus::Included
+        } else {
+            AutomaticCandidateStatus::Filtered
+        },
+        filter_reasons: candidate.filter_reasons,
+        excluded_files: Vec::new(),
+        estimated_size_bytes: None,
+        size_basis: CandidateSizeBasis::Unavailable,
+    }
+}
+
+fn default_automatic_source(kind: AutomaticSourceKind) -> AutomaticSourceConfigView {
+    AutomaticSourceConfigView {
+        kind,
+        enabled: false,
+        top_n: 100,
+        page_start: 1,
+        page_end: 1,
+        subtitle_only: true,
+        age_categories: Vec::new(),
+        release_from: None,
+        release_to: None,
+        circles: Vec::new(),
+        voice_actors: Vec::new(),
+        tags: Vec::new(),
+        min_rating: None,
+        min_sales: None,
+        exclusion_rules: Vec::new(),
+    }
+}
+
+fn load_automatic_sources(
+    connection: &Connection,
+) -> Result<Vec<AutomaticSourceConfigView>, AppError> {
+    let mut sources = vec![
+        default_automatic_source(AutomaticSourceKind::Popular),
+        default_automatic_source(AutomaticSourceKind::Recommended),
+    ];
+    let mut statement = connection
+        .prepare("SELECT source_kind, config_json FROM automatic_sources")
+        .map_err(automatic_source_storage_error)?;
+    let rows = statement
+        .query_map([], |row| {
+            let kind: String = row.get(0)?;
+            let config_json: String = row.get(1)?;
+            Ok((kind, config_json))
+        })
+        .map_err(automatic_source_storage_error)?;
+    for row in rows {
+        let (kind, config_json) = row.map_err(automatic_source_storage_error)?;
+        let config =
+            serde_json::from_str::<AutomaticSourceConfigView>(&config_json).map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Stored Automatic Source configuration is invalid: {error}"),
+                )
+            })?;
+        let expected_kind = match kind.as_str() {
+            "popular" => AutomaticSourceKind::Popular,
+            "recommended" => AutomaticSourceKind::Recommended,
+            _ => {
+                return Err(AppError::new(
+                    "database_unavailable",
+                    "Stored Automatic Source kind is invalid.",
+                ));
+            }
+        };
+        if config.kind != expected_kind {
+            return Err(AppError::new(
+                "database_unavailable",
+                "Stored Automatic Source kind does not match its configuration.",
+            ));
+        }
+        let config = normalize_automatic_source_config(config)?;
+        if let Some(existing) = sources.iter_mut().find(|source| source.kind == config.kind) {
+            *existing = config;
+        }
+    }
+    sources.sort_by_key(|source| automatic_source_sort_key(source.kind));
+    Ok(sources)
+}
+
+fn normalize_automatic_source_config(
+    mut config: AutomaticSourceConfigView,
+) -> Result<AutomaticSourceConfigView, AppError> {
+    if !(1..=1_000).contains(&config.top_n) {
+        return Err(invalid_automatic_source(
+            "Top N must be between 1 and 1000.",
+        ));
+    }
+    if !(1..=1_000).contains(&config.page_start)
+        || !(1..=1_000).contains(&config.page_end)
+        || config.page_start > config.page_end
+    {
+        return Err(invalid_automatic_source(
+            "The page range must be positive and its start must not exceed its end.",
+        ));
+    }
+    if let Some(value) = config.min_rating {
+        if !value.is_finite() || !(0.0..=5.0).contains(&value) {
+            return Err(invalid_automatic_source(
+                "The minimum rating must be between 0 and 5.",
+            ));
+        }
+    }
+    if config.min_sales.is_some_and(|value| value < 0) {
+        return Err(invalid_automatic_source(
+            "The minimum sales threshold cannot be negative.",
+        ));
+    }
+    config.age_categories = normalize_source_values(config.age_categories);
+    config.circles = normalize_source_values(config.circles);
+    config.voice_actors = normalize_source_values(config.voice_actors);
+    config.tags = normalize_source_values(config.tags);
+    config.release_from = normalize_optional_date(config.release_from, "release start")?;
+    config.release_to = normalize_optional_date(config.release_to, "release end")?;
+    if let (Some(from), Some(to)) = (&config.release_from, &config.release_to) {
+        if from > to {
+            return Err(invalid_automatic_source(
+                "The release-date start must not be after its end.",
+            ));
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut normalized_rules = Vec::new();
+    for rule in config.exclusion_rules {
+        let rule = normalize_exclusion_rule(&rule)?;
+        if seen.insert((rule.kind, rule.value.clone())) {
+            normalized_rules.push(ExclusionRuleInput {
+                kind: rule.kind,
+                value: rule.value,
+            });
+        }
+    }
+    config.exclusion_rules = normalized_rules;
+    Ok(config)
+}
+
+fn normalize_source_values(values: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .filter(|value| seen.insert(value.to_lowercase()))
+        .collect()
+}
+
+fn normalize_optional_date(value: Option<String>, label: &str) -> Result<Option<String>, AppError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if !is_valid_iso_date(value) {
+        return Err(invalid_automatic_source(format!(
+            "The {label} must be a valid YYYY-MM-DD date."
+        )));
+    }
+    Ok(Some(value.to_owned()))
+}
+
+fn is_valid_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(year) = value[0..4].parse::<i32>() else {
+        return false;
+    };
+    let Ok(month) = value[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = value[8..10].parse::<u32>() else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
+fn automatic_source_kind_storage(kind: AutomaticSourceKind) -> &'static str {
+    match kind {
+        AutomaticSourceKind::Popular => "popular",
+        AutomaticSourceKind::Recommended => "recommended",
+    }
+}
+
+fn automatic_source_sort_key(kind: AutomaticSourceKind) -> u8 {
+    match kind {
+        AutomaticSourceKind::Popular => 0,
+        AutomaticSourceKind::Recommended => 1,
+    }
+}
+
+fn invalid_automatic_source(message: impl Into<String>) -> AppError {
+    AppError::new("invalid_automatic_source", message)
+}
+
+fn automatic_source_storage_error(error: rusqlite::Error) -> AppError {
+    AppError::new(
+        "database_unavailable",
+        format!("Cannot access Automatic Source configuration: {error}"),
+    )
 }
 
 fn load_exclusion_rules(connection: &Connection) -> Result<Vec<ExclusionRuleView>, AppError> {

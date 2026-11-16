@@ -67,7 +67,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot dco_decode_app_snapshot(dynamic raw);
 
   @protected
+  AutomaticCandidateStatus dco_decode_automatic_candidate_status(dynamic raw);
+
+  @protected
+  AutomaticCandidateView dco_decode_automatic_candidate_view(dynamic raw);
+
+  @protected
+  AutomaticSourceConfigView dco_decode_automatic_source_config_view(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticSourceKind dco_decode_automatic_source_kind(dynamic raw);
+
+  @protected
+  AutomaticSourcePreviewState dco_decode_automatic_source_preview_state(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticSourcePreviewView dco_decode_automatic_source_preview_view(
+    dynamic raw,
+  );
+
+  @protected
+  AutomaticSourceResultView dco_decode_automatic_source_result_view(
+    dynamic raw,
+  );
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AutomaticSourceConfigView dco_decode_box_autoadd_automatic_source_config_view(
+    dynamic raw,
+  );
 
   @protected
   DownloadSettingsView dco_decode_box_autoadd_download_settings_view(
@@ -81,7 +115,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExclusionRuleInput dco_decode_box_autoadd_exclusion_rule_input(dynamic raw);
 
   @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw);
+
+  @protected
+  CandidateExcludedFileView dco_decode_candidate_excluded_file_view(
+    dynamic raw,
+  );
+
+  @protected
+  CandidateFilterKind dco_decode_candidate_filter_kind(dynamic raw);
+
+  @protected
+  CandidateFilterReasonView dco_decode_candidate_filter_reason_view(
+    dynamic raw,
+  );
+
+  @protected
+  CandidateSizeBasis dco_decode_candidate_size_basis(dynamic raw);
 
   @protected
   DownloadSelectionPlan dco_decode_download_selection_plan(dynamic raw);
@@ -111,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExclusionRuleView dco_decode_exclusion_rule_view(dynamic raw);
 
   @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -118,6 +177,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AutomaticCandidateView> dco_decode_list_automatic_candidate_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<AutomaticSourceConfigView> dco_decode_list_automatic_source_config_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<AutomaticSourceResultView> dco_decode_list_automatic_source_result_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<CandidateExcludedFileView> dco_decode_list_candidate_excluded_file_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<CandidateFilterReasonView> dco_decode_list_candidate_filter_reason_view(
+    dynamic raw,
+  );
 
   @protected
   List<DownloadTaskView> dco_decode_list_download_task_view(dynamic raw);
@@ -151,6 +235,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DownloadTaskView? dco_decode_opt_box_autoadd_download_task_view(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   RemoteFileEntry dco_decode_remote_file_entry(dynamic raw);
@@ -215,7 +305,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
 
   @protected
+  AutomaticCandidateStatus sse_decode_automatic_candidate_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticCandidateView sse_decode_automatic_candidate_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSourceConfigView sse_decode_automatic_source_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSourceKind sse_decode_automatic_source_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSourcePreviewState sse_decode_automatic_source_preview_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSourcePreviewView sse_decode_automatic_source_preview_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AutomaticSourceResultView sse_decode_automatic_source_result_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AutomaticSourceConfigView sse_decode_box_autoadd_automatic_source_config_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DownloadSettingsView sse_decode_box_autoadd_download_settings_view(
@@ -233,7 +363,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer);
+
+  @protected
+  CandidateExcludedFileView sse_decode_candidate_excluded_file_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CandidateFilterKind sse_decode_candidate_filter_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CandidateFilterReasonView sse_decode_candidate_filter_reason_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CandidateSizeBasis sse_decode_candidate_size_basis(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DownloadSelectionPlan sse_decode_download_selection_plan(
@@ -277,6 +433,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -284,6 +443,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AutomaticCandidateView> sse_decode_list_automatic_candidate_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AutomaticSourceConfigView> sse_decode_list_automatic_source_config_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AutomaticSourceResultView> sse_decode_list_automatic_source_result_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CandidateExcludedFileView> sse_decode_list_candidate_excluded_file_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CandidateFilterReasonView> sse_decode_list_candidate_filter_reason_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DownloadTaskView> sse_decode_list_download_task_view(
@@ -333,6 +517,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadTaskView? sse_decode_opt_box_autoadd_download_task_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   RemoteFileEntry sse_decode_remote_file_entry(SseDeserializer deserializer);
@@ -404,7 +594,55 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
 
   @protected
+  void sse_encode_automatic_candidate_status(
+    AutomaticCandidateStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_candidate_view(
+    AutomaticCandidateView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_source_config_view(
+    AutomaticSourceConfigView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_source_kind(
+    AutomaticSourceKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_source_preview_state(
+    AutomaticSourcePreviewState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_source_preview_view(
+    AutomaticSourcePreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_automatic_source_result_view(
+    AutomaticSourceResultView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_automatic_source_config_view(
+    AutomaticSourceConfigView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_download_settings_view(
@@ -425,8 +663,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_work_detail(
     WorkDetail self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_candidate_excluded_file_view(
+    CandidateExcludedFileView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_candidate_filter_kind(
+    CandidateFilterKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_candidate_filter_reason_view(
+    CandidateFilterReasonView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_candidate_size_basis(
+    CandidateSizeBasis self,
     SseSerializer serializer,
   );
 
@@ -485,6 +756,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -492,6 +766,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_automatic_candidate_view(
+    List<AutomaticCandidateView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_automatic_source_config_view(
+    List<AutomaticSourceConfigView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_automatic_source_result_view(
+    List<AutomaticSourceResultView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_candidate_excluded_file_view(
+    List<CandidateExcludedFileView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_candidate_filter_reason_view(
+    List<CandidateFilterReasonView> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_download_task_view(
@@ -553,6 +857,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_download_task_view(
     DownloadTaskView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 

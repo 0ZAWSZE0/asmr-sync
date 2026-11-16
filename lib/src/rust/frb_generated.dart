@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1233825467;
+  int get rustContentHash => -166534949;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -157,6 +157,9 @@ abstract class RustLibApi extends BaseApi {
     required List<ExclusionRuleInput> supplementalRules,
   });
 
+  Future<AutomaticSourcePreviewView>
+  crateApiApplicationApiPreviewAutomaticSources({required ApplicationApi that});
+
   Future<WorkDetail> crateApiApplicationApiResolveWork({
     required ApplicationApi that,
     required String input,
@@ -170,6 +173,12 @@ abstract class RustLibApi extends BaseApi {
   Future<DownloadTaskView> crateApiApplicationApiResumeDownload({
     required ApplicationApi that,
     required String taskId,
+  });
+
+  Future<List<AutomaticSourceConfigView>>
+  crateApiApplicationApiSaveAutomaticSource({
+    required ApplicationApi that,
+    required AutomaticSourceConfigView config,
   });
 
   Future<AppSnapshot> crateApiApplicationApiSaveDownloadSettings({
@@ -807,6 +816,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<AutomaticSourcePreviewView>
+  crateApiApplicationApiPreviewAutomaticSources({
+    required ApplicationApi that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_automatic_source_preview_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiPreviewAutomaticSourcesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiPreviewAutomaticSourcesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_preview_automatic_sources",
+        argNames: ["that"],
+      );
+
+  @override
   Future<WorkDetail> crateApiApplicationApiResolveWork({
     required ApplicationApi that,
     required String input,
@@ -823,7 +869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -861,7 +907,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -899,7 +945,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -921,6 +967,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<AutomaticSourceConfigView>>
+  crateApiApplicationApiSaveAutomaticSource({
+    required ApplicationApi that,
+    required AutomaticSourceConfigView config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_automatic_source_config_view(
+            config,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_automatic_source_config_view,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiSaveAutomaticSourceConstMeta,
+        argValues: [that, config],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiSaveAutomaticSourceConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_save_automatic_source",
+        argNames: ["that", "config"],
+      );
+
+  @override
   Future<AppSnapshot> crateApiApplicationApiSaveDownloadSettings({
     required ApplicationApi that,
     required DownloadSettingsView settings,
@@ -937,7 +1025,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -977,7 +1065,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1015,7 +1103,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1051,7 +1139,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1089,7 +1177,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1129,7 +1217,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1169,7 +1257,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1210,7 +1298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1240,7 +1328,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1350,14 +1438,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSnapshot dco_decode_app_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AppSnapshot(
       dataDirectory: dco_decode_String(arr[0]),
       tempDirectory: dco_decode_String(arr[1]),
       databasePath: dco_decode_String(arr[2]),
       settings: dco_decode_settings_view(arr[3]),
       account: dco_decode_account_view(arr[4]),
+      automaticSources: dco_decode_list_automatic_source_config_view(arr[5]),
+    );
+  }
+
+  @protected
+  AutomaticCandidateStatus dco_decode_automatic_candidate_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AutomaticCandidateStatus.values[raw as int];
+  }
+
+  @protected
+  AutomaticCandidateView dco_decode_automatic_candidate_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 22)
+      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    return AutomaticCandidateView(
+      source: dco_decode_automatic_source_kind(arr[0]),
+      sourceRank: dco_decode_i_32(arr[1]),
+      workId: dco_decode_String(arr[2]),
+      title: dco_decode_String(arr[3]),
+      circle: dco_decode_String(arr[4]),
+      coverUrl: dco_decode_String(arr[5]),
+      hasSubtitle: dco_decode_bool(arr[6]),
+      releaseDate: dco_decode_opt_String(arr[7]),
+      createDate: dco_decode_opt_String(arr[8]),
+      ageCategory: dco_decode_opt_String(arr[9]),
+      durationSeconds: dco_decode_opt_box_autoadd_i_64(arr[10]),
+      price: dco_decode_opt_box_autoadd_i_64(arr[11]),
+      downloadCount: dco_decode_opt_box_autoadd_i_64(arr[12]),
+      rating: dco_decode_opt_box_autoadd_f_64(arr[13]),
+      reviewCount: dco_decode_opt_box_autoadd_i_64(arr[14]),
+      tags: dco_decode_list_String(arr[15]),
+      voiceActors: dco_decode_list_String(arr[16]),
+      status: dco_decode_automatic_candidate_status(arr[17]),
+      filterReasons: dco_decode_list_candidate_filter_reason_view(arr[18]),
+      excludedFiles: dco_decode_list_candidate_excluded_file_view(arr[19]),
+      estimatedSizeBytes: dco_decode_opt_box_autoadd_i_64(arr[20]),
+      sizeBasis: dco_decode_candidate_size_basis(arr[21]),
+    );
+  }
+
+  @protected
+  AutomaticSourceConfigView dco_decode_automatic_source_config_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    return AutomaticSourceConfigView(
+      kind: dco_decode_automatic_source_kind(arr[0]),
+      enabled: dco_decode_bool(arr[1]),
+      topN: dco_decode_i_32(arr[2]),
+      pageStart: dco_decode_i_32(arr[3]),
+      pageEnd: dco_decode_i_32(arr[4]),
+      subtitleOnly: dco_decode_bool(arr[5]),
+      ageCategories: dco_decode_list_String(arr[6]),
+      releaseFrom: dco_decode_opt_String(arr[7]),
+      releaseTo: dco_decode_opt_String(arr[8]),
+      circles: dco_decode_list_String(arr[9]),
+      voiceActors: dco_decode_list_String(arr[10]),
+      tags: dco_decode_list_String(arr[11]),
+      minRating: dco_decode_opt_box_autoadd_f_64(arr[12]),
+      minSales: dco_decode_opt_box_autoadd_i_64(arr[13]),
+      exclusionRules: dco_decode_list_exclusion_rule_input(arr[14]),
+    );
+  }
+
+  @protected
+  AutomaticSourceKind dco_decode_automatic_source_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AutomaticSourceKind.values[raw as int];
+  }
+
+  @protected
+  AutomaticSourcePreviewState dco_decode_automatic_source_preview_state(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AutomaticSourcePreviewState.values[raw as int];
+  }
+
+  @protected
+  AutomaticSourcePreviewView dco_decode_automatic_source_preview_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return AutomaticSourcePreviewView(
+      candidates: dco_decode_list_automatic_candidate_view(arr[0]),
+      sources: dco_decode_list_automatic_source_result_view(arr[1]),
+      account: dco_decode_account_view(arr[2]),
+    );
+  }
+
+  @protected
+  AutomaticSourceResultView dco_decode_automatic_source_result_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AutomaticSourceResultView(
+      kind: dco_decode_automatic_source_kind(arr[0]),
+      state: dco_decode_automatic_source_preview_state(arr[1]),
+      message: dco_decode_opt_String(arr[2]),
+      candidateCount: dco_decode_i_32(arr[3]),
     );
   }
 
@@ -1365,6 +1564,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  AutomaticSourceConfigView dco_decode_box_autoadd_automatic_source_config_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_automatic_source_config_view(raw);
   }
 
   @protected
@@ -1388,9 +1595,61 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
   WorkDetail dco_decode_box_autoadd_work_detail(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_work_detail(raw);
+  }
+
+  @protected
+  CandidateExcludedFileView dco_decode_candidate_excluded_file_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CandidateExcludedFileView(
+      path: dco_decode_String(arr[0]),
+      matchedRules: dco_decode_list_exclusion_rule_match(arr[1]),
+    );
+  }
+
+  @protected
+  CandidateFilterKind dco_decode_candidate_filter_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CandidateFilterKind.values[raw as int];
+  }
+
+  @protected
+  CandidateFilterReasonView dco_decode_candidate_filter_reason_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CandidateFilterReasonView(
+      kind: dco_decode_candidate_filter_kind(arr[0]),
+      message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  CandidateSizeBasis dco_decode_candidate_size_basis(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CandidateSizeBasis.values[raw as int];
   }
 
   @protected
@@ -1510,6 +1769,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double dco_decode_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -1525,6 +1790,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<AutomaticCandidateView> dco_decode_list_automatic_candidate_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_automatic_candidate_view)
+        .toList();
+  }
+
+  @protected
+  List<AutomaticSourceConfigView> dco_decode_list_automatic_source_config_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_automatic_source_config_view)
+        .toList();
+  }
+
+  @protected
+  List<AutomaticSourceResultView> dco_decode_list_automatic_source_result_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_automatic_source_result_view)
+        .toList();
+  }
+
+  @protected
+  List<CandidateExcludedFileView> dco_decode_list_candidate_excluded_file_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_candidate_excluded_file_view)
+        .toList();
+  }
+
+  @protected
+  List<CandidateFilterReasonView> dco_decode_list_candidate_filter_reason_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_candidate_filter_reason_view)
+        .toList();
   }
 
   @protected
@@ -1599,6 +1914,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DownloadTaskView? dco_decode_opt_box_autoadd_download_task_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_download_task_view(raw);
+  }
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_64(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
   }
 
   @protected
@@ -1770,12 +2097,173 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_databasePath = sse_decode_String(deserializer);
     var var_settings = sse_decode_settings_view(deserializer);
     var var_account = sse_decode_account_view(deserializer);
+    var var_automaticSources = sse_decode_list_automatic_source_config_view(
+      deserializer,
+    );
     return AppSnapshot(
       dataDirectory: var_dataDirectory,
       tempDirectory: var_tempDirectory,
       databasePath: var_databasePath,
       settings: var_settings,
       account: var_account,
+      automaticSources: var_automaticSources,
+    );
+  }
+
+  @protected
+  AutomaticCandidateStatus sse_decode_automatic_candidate_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AutomaticCandidateStatus.values[inner];
+  }
+
+  @protected
+  AutomaticCandidateView sse_decode_automatic_candidate_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_automatic_source_kind(deserializer);
+    var var_sourceRank = sse_decode_i_32(deserializer);
+    var var_workId = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_circle = sse_decode_String(deserializer);
+    var var_coverUrl = sse_decode_String(deserializer);
+    var var_hasSubtitle = sse_decode_bool(deserializer);
+    var var_releaseDate = sse_decode_opt_String(deserializer);
+    var var_createDate = sse_decode_opt_String(deserializer);
+    var var_ageCategory = sse_decode_opt_String(deserializer);
+    var var_durationSeconds = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_price = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_downloadCount = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_rating = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_reviewCount = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_voiceActors = sse_decode_list_String(deserializer);
+    var var_status = sse_decode_automatic_candidate_status(deserializer);
+    var var_filterReasons = sse_decode_list_candidate_filter_reason_view(
+      deserializer,
+    );
+    var var_excludedFiles = sse_decode_list_candidate_excluded_file_view(
+      deserializer,
+    );
+    var var_estimatedSizeBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sizeBasis = sse_decode_candidate_size_basis(deserializer);
+    return AutomaticCandidateView(
+      source: var_source,
+      sourceRank: var_sourceRank,
+      workId: var_workId,
+      title: var_title,
+      circle: var_circle,
+      coverUrl: var_coverUrl,
+      hasSubtitle: var_hasSubtitle,
+      releaseDate: var_releaseDate,
+      createDate: var_createDate,
+      ageCategory: var_ageCategory,
+      durationSeconds: var_durationSeconds,
+      price: var_price,
+      downloadCount: var_downloadCount,
+      rating: var_rating,
+      reviewCount: var_reviewCount,
+      tags: var_tags,
+      voiceActors: var_voiceActors,
+      status: var_status,
+      filterReasons: var_filterReasons,
+      excludedFiles: var_excludedFiles,
+      estimatedSizeBytes: var_estimatedSizeBytes,
+      sizeBasis: var_sizeBasis,
+    );
+  }
+
+  @protected
+  AutomaticSourceConfigView sse_decode_automatic_source_config_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_automatic_source_kind(deserializer);
+    var var_enabled = sse_decode_bool(deserializer);
+    var var_topN = sse_decode_i_32(deserializer);
+    var var_pageStart = sse_decode_i_32(deserializer);
+    var var_pageEnd = sse_decode_i_32(deserializer);
+    var var_subtitleOnly = sse_decode_bool(deserializer);
+    var var_ageCategories = sse_decode_list_String(deserializer);
+    var var_releaseFrom = sse_decode_opt_String(deserializer);
+    var var_releaseTo = sse_decode_opt_String(deserializer);
+    var var_circles = sse_decode_list_String(deserializer);
+    var var_voiceActors = sse_decode_list_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_minRating = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_minSales = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_exclusionRules = sse_decode_list_exclusion_rule_input(deserializer);
+    return AutomaticSourceConfigView(
+      kind: var_kind,
+      enabled: var_enabled,
+      topN: var_topN,
+      pageStart: var_pageStart,
+      pageEnd: var_pageEnd,
+      subtitleOnly: var_subtitleOnly,
+      ageCategories: var_ageCategories,
+      releaseFrom: var_releaseFrom,
+      releaseTo: var_releaseTo,
+      circles: var_circles,
+      voiceActors: var_voiceActors,
+      tags: var_tags,
+      minRating: var_minRating,
+      minSales: var_minSales,
+      exclusionRules: var_exclusionRules,
+    );
+  }
+
+  @protected
+  AutomaticSourceKind sse_decode_automatic_source_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AutomaticSourceKind.values[inner];
+  }
+
+  @protected
+  AutomaticSourcePreviewState sse_decode_automatic_source_preview_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AutomaticSourcePreviewState.values[inner];
+  }
+
+  @protected
+  AutomaticSourcePreviewView sse_decode_automatic_source_preview_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_candidates = sse_decode_list_automatic_candidate_view(deserializer);
+    var var_sources = sse_decode_list_automatic_source_result_view(
+      deserializer,
+    );
+    var var_account = sse_decode_account_view(deserializer);
+    return AutomaticSourcePreviewView(
+      candidates: var_candidates,
+      sources: var_sources,
+      account: var_account,
+    );
+  }
+
+  @protected
+  AutomaticSourceResultView sse_decode_automatic_source_result_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_automatic_source_kind(deserializer);
+    var var_state = sse_decode_automatic_source_preview_state(deserializer);
+    var var_message = sse_decode_opt_String(deserializer);
+    var var_candidateCount = sse_decode_i_32(deserializer);
+    return AutomaticSourceResultView(
+      kind: var_kind,
+      state: var_state,
+      message: var_message,
+      candidateCount: var_candidateCount,
     );
   }
 
@@ -1783,6 +2271,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  AutomaticSourceConfigView sse_decode_box_autoadd_automatic_source_config_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_automatic_source_config_view(deserializer));
   }
 
   @protected
@@ -1810,9 +2306,62 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_64(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
   WorkDetail sse_decode_box_autoadd_work_detail(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_work_detail(deserializer));
+  }
+
+  @protected
+  CandidateExcludedFileView sse_decode_candidate_excluded_file_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_matchedRules = sse_decode_list_exclusion_rule_match(deserializer);
+    return CandidateExcludedFileView(
+      path: var_path,
+      matchedRules: var_matchedRules,
+    );
+  }
+
+  @protected
+  CandidateFilterKind sse_decode_candidate_filter_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CandidateFilterKind.values[inner];
+  }
+
+  @protected
+  CandidateFilterReasonView sse_decode_candidate_filter_reason_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_candidate_filter_kind(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return CandidateFilterReasonView(kind: var_kind, message: var_message);
+  }
+
+  @protected
+  CandidateSizeBasis sse_decode_candidate_size_basis(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CandidateSizeBasis.values[inner];
   }
 
   @protected
@@ -1948,6 +2497,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
+  }
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
@@ -1967,6 +2522,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutomaticCandidateView> sse_decode_list_automatic_candidate_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutomaticCandidateView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_automatic_candidate_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutomaticSourceConfigView> sse_decode_list_automatic_source_config_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutomaticSourceConfigView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_automatic_source_config_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AutomaticSourceResultView> sse_decode_list_automatic_source_result_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AutomaticSourceResultView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_automatic_source_result_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CandidateExcludedFileView> sse_decode_list_candidate_excluded_file_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CandidateExcludedFileView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_candidate_excluded_file_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CandidateFilterReasonView> sse_decode_list_candidate_filter_reason_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CandidateFilterReasonView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_candidate_filter_reason_view(deserializer));
     }
     return ans_;
   }
@@ -2110,6 +2735,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_download_task_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
     } else {
       return null;
     }
@@ -2303,12 +2950,134 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.databasePath, serializer);
     sse_encode_settings_view(self.settings, serializer);
     sse_encode_account_view(self.account, serializer);
+    sse_encode_list_automatic_source_config_view(
+      self.automaticSources,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_status(
+    AutomaticCandidateStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_candidate_view(
+    AutomaticCandidateView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_source_kind(self.source, serializer);
+    sse_encode_i_32(self.sourceRank, serializer);
+    sse_encode_String(self.workId, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.circle, serializer);
+    sse_encode_String(self.coverUrl, serializer);
+    sse_encode_bool(self.hasSubtitle, serializer);
+    sse_encode_opt_String(self.releaseDate, serializer);
+    sse_encode_opt_String(self.createDate, serializer);
+    sse_encode_opt_String(self.ageCategory, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.durationSeconds, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.price, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.downloadCount, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.rating, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.reviewCount, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_list_String(self.voiceActors, serializer);
+    sse_encode_automatic_candidate_status(self.status, serializer);
+    sse_encode_list_candidate_filter_reason_view(
+      self.filterReasons,
+      serializer,
+    );
+    sse_encode_list_candidate_excluded_file_view(
+      self.excludedFiles,
+      serializer,
+    );
+    sse_encode_opt_box_autoadd_i_64(self.estimatedSizeBytes, serializer);
+    sse_encode_candidate_size_basis(self.sizeBasis, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_source_config_view(
+    AutomaticSourceConfigView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_source_kind(self.kind, serializer);
+    sse_encode_bool(self.enabled, serializer);
+    sse_encode_i_32(self.topN, serializer);
+    sse_encode_i_32(self.pageStart, serializer);
+    sse_encode_i_32(self.pageEnd, serializer);
+    sse_encode_bool(self.subtitleOnly, serializer);
+    sse_encode_list_String(self.ageCategories, serializer);
+    sse_encode_opt_String(self.releaseFrom, serializer);
+    sse_encode_opt_String(self.releaseTo, serializer);
+    sse_encode_list_String(self.circles, serializer);
+    sse_encode_list_String(self.voiceActors, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.minRating, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.minSales, serializer);
+    sse_encode_list_exclusion_rule_input(self.exclusionRules, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_source_kind(
+    AutomaticSourceKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_source_preview_state(
+    AutomaticSourcePreviewState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_source_preview_view(
+    AutomaticSourcePreviewView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_automatic_candidate_view(self.candidates, serializer);
+    sse_encode_list_automatic_source_result_view(self.sources, serializer);
+    sse_encode_account_view(self.account, serializer);
+  }
+
+  @protected
+  void sse_encode_automatic_source_result_view(
+    AutomaticSourceResultView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_source_kind(self.kind, serializer);
+    sse_encode_automatic_source_preview_state(self.state, serializer);
+    sse_encode_opt_String(self.message, serializer);
+    sse_encode_i_32(self.candidateCount, serializer);
   }
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_automatic_source_config_view(
+    AutomaticSourceConfigView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_automatic_source_config_view(self, serializer);
   }
 
   @protected
@@ -2339,12 +3108,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_work_detail(
     WorkDetail self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_work_detail(self, serializer);
+  }
+
+  @protected
+  void sse_encode_candidate_excluded_file_view(
+    CandidateExcludedFileView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_list_exclusion_rule_match(self.matchedRules, serializer);
+  }
+
+  @protected
+  void sse_encode_candidate_filter_kind(
+    CandidateFilterKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_candidate_filter_reason_view(
+    CandidateFilterReasonView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_candidate_filter_kind(self.kind, serializer);
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_candidate_size_basis(
+    CandidateSizeBasis self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -2456,6 +3278,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
@@ -2473,6 +3301,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_automatic_candidate_view(
+    List<AutomaticCandidateView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_automatic_candidate_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_automatic_source_config_view(
+    List<AutomaticSourceConfigView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_automatic_source_config_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_automatic_source_result_view(
+    List<AutomaticSourceResultView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_automatic_source_result_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_candidate_excluded_file_view(
+    List<CandidateExcludedFileView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_candidate_excluded_file_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_candidate_filter_reason_view(
+    List<CandidateFilterReasonView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_candidate_filter_reason_view(item, serializer);
     }
   }
 
@@ -2602,6 +3490,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_download_task_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
     }
   }
 
@@ -2773,6 +3684,11 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
     supplementalRules: supplementalRules,
   );
 
+  Future<AutomaticSourcePreviewView> previewAutomaticSources() => RustLib
+      .instance
+      .api
+      .crateApiApplicationApiPreviewAutomaticSources(that: this);
+
   Future<WorkDetail> resolveWork({required String input}) => RustLib
       .instance
       .api
@@ -2787,6 +3703,13 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
       .instance
       .api
       .crateApiApplicationApiResumeDownload(that: this, taskId: taskId);
+
+  Future<List<AutomaticSourceConfigView>> saveAutomaticSource({
+    required AutomaticSourceConfigView config,
+  }) => RustLib.instance.api.crateApiApplicationApiSaveAutomaticSource(
+    that: this,
+    config: config,
+  );
 
   Future<AppSnapshot> saveDownloadSettings({
     required DownloadSettingsView settings,

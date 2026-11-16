@@ -1,0 +1,37 @@
+{
+  "works": [
+    {
+      "id": 1700554,
+      "source_id": "RJ01700554",
+      "source_type": "DLSITE",
+      "title": "Fixture popular work",
+      "name": "Fixture circle fallback",
+      "circle_id": 1004347,
+      "circle": {
+        "id": 1004347,
+        "name": "Fixture circle",
+        "source_id": "RG01004347",
+        "source_type": "DLSITE"
+      },
+      "release": "2026-08-29",
+      "create_date": "2026-10-11",
+      "nsfw": false,
+      "age_category_string": "r15",
+      "has_subtitle": true,
+      "duration": 603,
+      "price": 1320,
+      "dl_count": 7960,
+      "rate_average_2dp": 4.87,
+      "rate_count": 252,
+      "review_count": 6,
+      "mainCoverUrl": "https://fixture.invalid/api/cover/1700554.jpg?type=main",
+      "tags": [{ "id": 222, "name": "耳舐め" }],
+      "vas": [{ "id": "00000000-0000-0000-0000-000000000002", "name": "Fixture VA" }]
+    }
+  ],
+  "pagination": {
+    "currentPage": 1,
+    "pageSize": 20,
+    "totalCount": 100
+  }
+}

@@ -8,7 +8,7 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `authenticated`, `initialize_with_dependencies`, `logged_out`, `login_expired`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`, `hash`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>>
 abstract class ApplicationApi implements RustOpaqueInterface {
@@ -61,11 +61,17 @@ abstract class ApplicationApi implements RustOpaqueInterface {
     required List<ExclusionRuleInput> supplementalRules,
   });
 
+  Future<AutomaticSourcePreviewView> previewAutomaticSources();
+
   Future<WorkDetail> resolveWork({required String input});
 
   Future<DownloadTaskView> restartDownload({required String taskId});
 
   Future<DownloadTaskView> resumeDownload({required String taskId});
+
+  Future<List<AutomaticSourceConfigView>> saveAutomaticSource({
+    required AutomaticSourceConfigView config,
+  });
 
   Future<AppSnapshot> saveDownloadSettings({
     required DownloadSettingsView settings,
@@ -139,6 +145,7 @@ class AppSnapshot {
   final String databasePath;
   final SettingsView settings;
   final AccountView account;
+  final List<AutomaticSourceConfigView> automaticSources;
 
   const AppSnapshot({
     required this.dataDirectory,
@@ -146,6 +153,7 @@ class AppSnapshot {
     required this.databasePath,
     required this.settings,
     required this.account,
+    required this.automaticSources,
   });
 
   @override
@@ -154,7 +162,8 @@ class AppSnapshot {
       tempDirectory.hashCode ^
       databasePath.hashCode ^
       settings.hashCode ^
-      account.hashCode;
+      account.hashCode ^
+      automaticSources.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -165,8 +174,306 @@ class AppSnapshot {
           tempDirectory == other.tempDirectory &&
           databasePath == other.databasePath &&
           settings == other.settings &&
+          account == other.account &&
+          automaticSources == other.automaticSources;
+}
+
+enum AutomaticCandidateStatus {
+  included,
+  filtered,
+  excluded,
+  evaluationUnavailable,
+}
+
+class AutomaticCandidateView {
+  final AutomaticSourceKind source;
+  final int sourceRank;
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+  final String? releaseDate;
+  final String? createDate;
+  final String? ageCategory;
+  final PlatformInt64? durationSeconds;
+  final PlatformInt64? price;
+  final PlatformInt64? downloadCount;
+  final double? rating;
+  final PlatformInt64? reviewCount;
+  final List<String> tags;
+  final List<String> voiceActors;
+  final AutomaticCandidateStatus status;
+  final List<CandidateFilterReasonView> filterReasons;
+  final List<CandidateExcludedFileView> excludedFiles;
+  final PlatformInt64? estimatedSizeBytes;
+  final CandidateSizeBasis sizeBasis;
+
+  const AutomaticCandidateView({
+    required this.source,
+    required this.sourceRank,
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+    this.releaseDate,
+    this.createDate,
+    this.ageCategory,
+    this.durationSeconds,
+    this.price,
+    this.downloadCount,
+    this.rating,
+    this.reviewCount,
+    required this.tags,
+    required this.voiceActors,
+    required this.status,
+    required this.filterReasons,
+    required this.excludedFiles,
+    this.estimatedSizeBytes,
+    required this.sizeBasis,
+  });
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      sourceRank.hashCode ^
+      workId.hashCode ^
+      title.hashCode ^
+      circle.hashCode ^
+      coverUrl.hashCode ^
+      hasSubtitle.hashCode ^
+      releaseDate.hashCode ^
+      createDate.hashCode ^
+      ageCategory.hashCode ^
+      durationSeconds.hashCode ^
+      price.hashCode ^
+      downloadCount.hashCode ^
+      rating.hashCode ^
+      reviewCount.hashCode ^
+      tags.hashCode ^
+      voiceActors.hashCode ^
+      status.hashCode ^
+      filterReasons.hashCode ^
+      excludedFiles.hashCode ^
+      estimatedSizeBytes.hashCode ^
+      sizeBasis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticCandidateView &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          sourceRank == other.sourceRank &&
+          workId == other.workId &&
+          title == other.title &&
+          circle == other.circle &&
+          coverUrl == other.coverUrl &&
+          hasSubtitle == other.hasSubtitle &&
+          releaseDate == other.releaseDate &&
+          createDate == other.createDate &&
+          ageCategory == other.ageCategory &&
+          durationSeconds == other.durationSeconds &&
+          price == other.price &&
+          downloadCount == other.downloadCount &&
+          rating == other.rating &&
+          reviewCount == other.reviewCount &&
+          tags == other.tags &&
+          voiceActors == other.voiceActors &&
+          status == other.status &&
+          filterReasons == other.filterReasons &&
+          excludedFiles == other.excludedFiles &&
+          estimatedSizeBytes == other.estimatedSizeBytes &&
+          sizeBasis == other.sizeBasis;
+}
+
+class AutomaticSourceConfigView {
+  final AutomaticSourceKind kind;
+  final bool enabled;
+  final int topN;
+  final int pageStart;
+  final int pageEnd;
+  final bool subtitleOnly;
+  final List<String> ageCategories;
+  final String? releaseFrom;
+  final String? releaseTo;
+  final List<String> circles;
+  final List<String> voiceActors;
+  final List<String> tags;
+  final double? minRating;
+  final PlatformInt64? minSales;
+  final List<ExclusionRuleInput> exclusionRules;
+
+  const AutomaticSourceConfigView({
+    required this.kind,
+    required this.enabled,
+    required this.topN,
+    required this.pageStart,
+    required this.pageEnd,
+    required this.subtitleOnly,
+    required this.ageCategories,
+    this.releaseFrom,
+    this.releaseTo,
+    required this.circles,
+    required this.voiceActors,
+    required this.tags,
+    this.minRating,
+    this.minSales,
+    required this.exclusionRules,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      enabled.hashCode ^
+      topN.hashCode ^
+      pageStart.hashCode ^
+      pageEnd.hashCode ^
+      subtitleOnly.hashCode ^
+      ageCategories.hashCode ^
+      releaseFrom.hashCode ^
+      releaseTo.hashCode ^
+      circles.hashCode ^
+      voiceActors.hashCode ^
+      tags.hashCode ^
+      minRating.hashCode ^
+      minSales.hashCode ^
+      exclusionRules.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticSourceConfigView &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          enabled == other.enabled &&
+          topN == other.topN &&
+          pageStart == other.pageStart &&
+          pageEnd == other.pageEnd &&
+          subtitleOnly == other.subtitleOnly &&
+          ageCategories == other.ageCategories &&
+          releaseFrom == other.releaseFrom &&
+          releaseTo == other.releaseTo &&
+          circles == other.circles &&
+          voiceActors == other.voiceActors &&
+          tags == other.tags &&
+          minRating == other.minRating &&
+          minSales == other.minSales &&
+          exclusionRules == other.exclusionRules;
+}
+
+enum AutomaticSourceKind { popular, recommended }
+
+enum AutomaticSourcePreviewState { disabled, ready, loginRequired, unavailable }
+
+class AutomaticSourcePreviewView {
+  final List<AutomaticCandidateView> candidates;
+  final List<AutomaticSourceResultView> sources;
+  final AccountView account;
+
+  const AutomaticSourcePreviewView({
+    required this.candidates,
+    required this.sources,
+    required this.account,
+  });
+
+  @override
+  int get hashCode => candidates.hashCode ^ sources.hashCode ^ account.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticSourcePreviewView &&
+          runtimeType == other.runtimeType &&
+          candidates == other.candidates &&
+          sources == other.sources &&
           account == other.account;
 }
+
+class AutomaticSourceResultView {
+  final AutomaticSourceKind kind;
+  final AutomaticSourcePreviewState state;
+  final String? message;
+  final int candidateCount;
+
+  const AutomaticSourceResultView({
+    required this.kind,
+    required this.state,
+    this.message,
+    required this.candidateCount,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      state.hashCode ^
+      message.hashCode ^
+      candidateCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AutomaticSourceResultView &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          state == other.state &&
+          message == other.message &&
+          candidateCount == other.candidateCount;
+}
+
+class CandidateExcludedFileView {
+  final String path;
+  final List<ExclusionRuleMatch> matchedRules;
+
+  const CandidateExcludedFileView({
+    required this.path,
+    required this.matchedRules,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ matchedRules.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CandidateExcludedFileView &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          matchedRules == other.matchedRules;
+}
+
+enum CandidateFilterKind {
+  subtitle,
+  age,
+  releaseDate,
+  circle,
+  voiceActor,
+  tag,
+  rating,
+  sales,
+  exclusionEvaluationUnavailable,
+}
+
+class CandidateFilterReasonView {
+  final CandidateFilterKind kind;
+  final String message;
+
+  const CandidateFilterReasonView({required this.kind, required this.message});
+
+  @override
+  int get hashCode => kind.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CandidateFilterReasonView &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          message == other.message;
+}
+
+enum CandidateSizeBasis { remoteFileTreeTotal, unavailable }
 
 class DownloadSelectionPlan {
   final List<String> selectedPaths;

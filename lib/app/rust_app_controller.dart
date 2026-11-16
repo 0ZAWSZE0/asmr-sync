@@ -30,6 +30,12 @@ abstract interface class DownloadGateway {
   Future<DownloadTaskView> cleanupStaging(String taskId);
 }
 
+abstract interface class AutomaticSourceGateway {
+  Future<List<AutomaticSourceConfig>> save(AutomaticSourceConfig config);
+
+  Future<AutomaticSourcePreview> preview();
+}
+
 abstract interface class ExclusionGateway {
   Future<List<ExclusionRuleView>> rules();
 
@@ -50,12 +56,19 @@ class RustAppController extends AppController {
   RustAppController({
     DownloadGateway? downloadGateway,
     ExclusionGateway? exclusionGateway,
+    AutomaticSourceGateway? automaticSourceGateway,
     AppState initialState = const AppState(),
-  }) : this._(downloadGateway, exclusionGateway, initialState);
+  }) : this._(
+         downloadGateway,
+         exclusionGateway,
+         automaticSourceGateway,
+         initialState,
+       );
 
   RustAppController._(
     this._downloadGateway,
     this._exclusionGateway,
+    this._automaticSourceGateway,
     this._state,
   ) {
     final work = _state.selectedWork;
@@ -68,6 +81,7 @@ class RustAppController extends AppController {
   bridge.ApplicationApi? _application;
   DownloadGateway? _downloadGateway;
   ExclusionGateway? _exclusionGateway;
+  AutomaticSourceGateway? _automaticSourceGateway;
   StreamSubscription<DownloadTaskView>? _downloadEventsSubscription;
   bool _downloadEventsReady = false;
   DownloadTaskView? _latestDownloadTask;
@@ -92,6 +106,7 @@ class RustAppController extends AppController {
       _application = application;
       _downloadGateway ??= RustDownloadGateway(application);
       _exclusionGateway ??= RustExclusionGateway(application);
+      _automaticSourceGateway ??= RustAutomaticSourceGateway(application);
       bridge.DownloadTaskView? restoredTask;
       for (final task in tasks) {
         if (task.state != bridge.DownloadTaskState.completed) {
@@ -190,6 +205,94 @@ class RustAppController extends AppController {
     } catch (error) {
       _setState(
         _state.copyWith(rulesBusy: false, rulesError: _rulesMessageFor(error)),
+      );
+    }
+  }
+
+  @override
+  Future<void> saveAutomaticSource(AutomaticSourceConfig config) async {
+    final gateway = _automaticSourceGateway ??= _application == null
+        ? null
+        : RustAutomaticSourceGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(automaticSourcesError: '应用尚未成功初始化，无法保存自动来源。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticSourcesBusy: true,
+        clearAutomaticSourcesError: true,
+      ),
+    );
+    try {
+      final sources = await gateway.save(config);
+      _setState(
+        _state.copyWith(
+          automaticSources: List.unmodifiable(sources),
+          automaticSourcesBusy: false,
+          notice: '自动来源已保存',
+          clearAutomaticSourcesError: true,
+          clearAutomaticPreviewError: true,
+          clearAutomaticPreview: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticSourcesBusy: false,
+          automaticSourcesError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticSourcesBusy: false,
+          automaticSourcesError: '保存自动来源失败：$error',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> previewAutomaticSources() async {
+    final gateway = _automaticSourceGateway ??= _application == null
+        ? null
+        : RustAutomaticSourceGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(automaticPreviewError: '应用尚未成功初始化，无法预览候选。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        automaticPreviewBusy: true,
+        clearAutomaticPreviewError: true,
+      ),
+    );
+    try {
+      final preview = await gateway.preview();
+      _setState(
+        _state.copyWith(
+          automaticPreview: preview,
+          automaticPreviewBusy: false,
+          accountStatus: preview.accountStatus,
+          accountUserName: preview.accountUserName,
+          clearAccountUserName: preview.accountUserName == null,
+          clearAutomaticPreviewError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticPreviewBusy: false,
+          automaticPreviewError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticPreviewBusy: false,
+          automaticPreviewError: '预览自动来源失败：$error',
+        ),
       );
     }
   }
@@ -986,6 +1089,9 @@ class RustAppController extends AppController {
       speedLimitBytesPerSecond:
           snapshot.settings.download.speedLimitBytesPerSecond,
       maxRetries: snapshot.settings.download.maxRetries,
+      automaticSources: snapshot.automaticSources
+          .map(_mapAutomaticSourceConfig)
+          .toList(growable: false),
       accountStatus: _accountStatus(snapshot.account.status),
       accountUserName: snapshot.account.userName,
       clearAccountUserName: snapshot.account.userName == null,
@@ -1056,6 +1162,18 @@ class RustAppController extends AppController {
       };
     }
     return '保存排除规则失败：$error';
+  }
+
+  String _automaticSourceMessageFor(bridge.AppError error) {
+    return switch (error.code) {
+      'invalid_automatic_source' => '自动来源配置无效，请检查 Top N、页码、日期与筛选值。',
+      'invalid_exclusion_rule' => '来源级排除规则无效，请检查扩展名或相对文件夹路径。',
+      'database_unavailable' => '无法读写本地数据库中的自动来源配置。',
+      'login_required' => '个性化推荐需要重新登录 ASMR.one。',
+      'asmr_one_unavailable' => '无法连接 ASMR.one，请稍后重试。',
+      'asmr_one_invalid_response' => 'ASMR.one 返回了无法识别的来源数据。',
+      _ => error.message,
+    };
   }
 
   String _discoveryMessageFor(bridge.AppError error) {
@@ -1236,6 +1354,93 @@ bridge.WorkDetail _bridgeWork(WorkDetailView work) {
   );
 }
 
+class RustAutomaticSourceGateway implements AutomaticSourceGateway {
+  RustAutomaticSourceGateway(this._application);
+
+  final bridge.ApplicationApi _application;
+
+  @override
+  Future<List<AutomaticSourceConfig>> save(AutomaticSourceConfig config) async {
+    final sources = await _application.saveAutomaticSource(
+      config: _bridgeAutomaticSourceConfig(config),
+    );
+    return sources.map(_mapAutomaticSourceConfig).toList(growable: false);
+  }
+
+  @override
+  Future<AutomaticSourcePreview> preview() async {
+    final preview = await _application.previewAutomaticSources();
+    return AutomaticSourcePreview(
+      candidates: preview.candidates
+          .map(
+            (candidate) => AutomaticCandidate(
+              source: _automaticSourceKind(candidate.source),
+              sourceRank: candidate.sourceRank,
+              workId: candidate.workId,
+              title: candidate.title,
+              circle: candidate.circle,
+              coverUrl: candidate.coverUrl,
+              hasSubtitle: candidate.hasSubtitle,
+              releaseDate: candidate.releaseDate,
+              createDate: candidate.createDate,
+              ageCategory: candidate.ageCategory,
+              durationSeconds: _nullableInt(candidate.durationSeconds),
+              price: _nullableInt(candidate.price),
+              downloadCount: _nullableInt(candidate.downloadCount),
+              rating: candidate.rating,
+              reviewCount: _nullableInt(candidate.reviewCount),
+              tags: candidate.tags,
+              voiceActors: candidate.voiceActors,
+              status: _automaticCandidateStatus(candidate.status),
+              filterReasons: candidate.filterReasons
+                  .map(
+                    (reason) => CandidateFilterReasonView(
+                      kind: _candidateFilterKind(reason.kind),
+                      message: reason.message,
+                    ),
+                  )
+                  .toList(growable: false),
+              excludedFiles: candidate.excludedFiles
+                  .map(
+                    (file) => CandidateExcludedFileView(
+                      path: file.path,
+                      matchedRules: file.matchedRules
+                          .map(
+                            (rule) => ExclusionRuleMatchView(
+                              kind: _exclusionRuleKind(rule.kind),
+                              value: rule.value,
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  )
+                  .toList(growable: false),
+              estimatedSizeBytes: _nullableInt(candidate.estimatedSizeBytes),
+              sizeBasis: switch (candidate.sizeBasis) {
+                bridge.CandidateSizeBasis.remoteFileTreeTotal =>
+                  CandidateSizeBasis.remoteFileTreeTotal,
+                bridge.CandidateSizeBasis.unavailable =>
+                  CandidateSizeBasis.unavailable,
+              },
+            ),
+          )
+          .toList(growable: false),
+      sources: preview.sources
+          .map(
+            (source) => AutomaticSourceResult(
+              kind: _automaticSourceKind(source.kind),
+              state: _automaticSourcePreviewState(source.state),
+              message: source.message,
+              candidateCount: source.candidateCount,
+            ),
+          )
+          .toList(growable: false),
+      accountStatus: _mapAccountStatus(preview.account.status),
+      accountUserName: preview.account.userName,
+    );
+  }
+}
+
 class RustExclusionGateway implements ExclusionGateway {
   RustExclusionGateway(this._application);
 
@@ -1312,6 +1517,137 @@ class RustExclusionGateway implements ExclusionGateway {
           .toList(growable: false),
     );
   }
+}
+
+AccountStatus _mapAccountStatus(bridge.AccountStatus status) {
+  return switch (status) {
+    bridge.AccountStatus.loggedOut => AccountStatus.loggedOut,
+    bridge.AccountStatus.authenticated => AccountStatus.authenticated,
+    bridge.AccountStatus.loginExpired => AccountStatus.loginExpired,
+  };
+}
+
+AutomaticSourceConfig _mapAutomaticSourceConfig(
+  bridge.AutomaticSourceConfigView config,
+) {
+  return AutomaticSourceConfig(
+    kind: _automaticSourceKind(config.kind),
+    enabled: config.enabled,
+    topN: config.topN,
+    pageStart: config.pageStart,
+    pageEnd: config.pageEnd,
+    subtitleOnly: config.subtitleOnly,
+    ageCategories: config.ageCategories,
+    releaseFrom: config.releaseFrom,
+    releaseTo: config.releaseTo,
+    circles: config.circles,
+    voiceActors: config.voiceActors,
+    tags: config.tags,
+    minRating: config.minRating,
+    minSales: _nullableInt(config.minSales),
+    exclusionRules: config.exclusionRules
+        .map(
+          (rule) => ExclusionRuleInputView(
+            kind: _exclusionRuleKind(rule.kind),
+            value: rule.value,
+          ),
+        )
+        .toList(growable: false),
+  );
+}
+
+bridge.AutomaticSourceConfigView _bridgeAutomaticSourceConfig(
+  AutomaticSourceConfig config,
+) {
+  return bridge.AutomaticSourceConfigView(
+    kind: _bridgeAutomaticSourceKind(config.kind),
+    enabled: config.enabled,
+    topN: config.topN,
+    pageStart: config.pageStart,
+    pageEnd: config.pageEnd,
+    subtitleOnly: config.subtitleOnly,
+    ageCategories: config.ageCategories,
+    releaseFrom: config.releaseFrom,
+    releaseTo: config.releaseTo,
+    circles: config.circles,
+    voiceActors: config.voiceActors,
+    tags: config.tags,
+    minRating: config.minRating,
+    minSales: config.minSales,
+    exclusionRules: config.exclusionRules
+        .map(
+          (rule) => bridge.ExclusionRuleInput(
+            kind: _bridgeExclusionRuleKind(rule.kind),
+            value: rule.value,
+          ),
+        )
+        .toList(growable: false),
+  );
+}
+
+AutomaticSourceKind _automaticSourceKind(bridge.AutomaticSourceKind kind) {
+  return switch (kind) {
+    bridge.AutomaticSourceKind.popular => AutomaticSourceKind.popular,
+    bridge.AutomaticSourceKind.recommended => AutomaticSourceKind.recommended,
+  };
+}
+
+bridge.AutomaticSourceKind _bridgeAutomaticSourceKind(
+  AutomaticSourceKind kind,
+) {
+  return switch (kind) {
+    AutomaticSourceKind.popular => bridge.AutomaticSourceKind.popular,
+    AutomaticSourceKind.recommended => bridge.AutomaticSourceKind.recommended,
+  };
+}
+
+AutomaticSourcePreviewState _automaticSourcePreviewState(
+  bridge.AutomaticSourcePreviewState state,
+) {
+  return switch (state) {
+    bridge.AutomaticSourcePreviewState.disabled =>
+      AutomaticSourcePreviewState.disabled,
+    bridge.AutomaticSourcePreviewState.ready =>
+      AutomaticSourcePreviewState.ready,
+    bridge.AutomaticSourcePreviewState.loginRequired =>
+      AutomaticSourcePreviewState.loginRequired,
+    bridge.AutomaticSourcePreviewState.unavailable =>
+      AutomaticSourcePreviewState.unavailable,
+  };
+}
+
+AutomaticCandidateStatus _automaticCandidateStatus(
+  bridge.AutomaticCandidateStatus status,
+) {
+  return switch (status) {
+    bridge.AutomaticCandidateStatus.included =>
+      AutomaticCandidateStatus.included,
+    bridge.AutomaticCandidateStatus.filtered =>
+      AutomaticCandidateStatus.filtered,
+    bridge.AutomaticCandidateStatus.excluded =>
+      AutomaticCandidateStatus.excluded,
+    bridge.AutomaticCandidateStatus.evaluationUnavailable =>
+      AutomaticCandidateStatus.evaluationUnavailable,
+  };
+}
+
+CandidateFilterKind _candidateFilterKind(bridge.CandidateFilterKind kind) {
+  return switch (kind) {
+    bridge.CandidateFilterKind.subtitle => CandidateFilterKind.subtitle,
+    bridge.CandidateFilterKind.age => CandidateFilterKind.age,
+    bridge.CandidateFilterKind.releaseDate => CandidateFilterKind.releaseDate,
+    bridge.CandidateFilterKind.circle => CandidateFilterKind.circle,
+    bridge.CandidateFilterKind.voiceActor => CandidateFilterKind.voiceActor,
+    bridge.CandidateFilterKind.tag => CandidateFilterKind.tag,
+    bridge.CandidateFilterKind.rating => CandidateFilterKind.rating,
+    bridge.CandidateFilterKind.sales => CandidateFilterKind.sales,
+    bridge.CandidateFilterKind.exclusionEvaluationUnavailable =>
+      CandidateFilterKind.exclusionEvaluationUnavailable,
+  };
+}
+
+int? _nullableInt(Object? value) {
+  return value == null ? null : int.parse(value.toString());
 }
 
 ExclusionRuleView _mapExclusionRule(bridge.ExclusionRuleView rule) {

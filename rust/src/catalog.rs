@@ -9,10 +9,26 @@ use crate::api::{AppError, RemoteFileEntry, WorkDetail, WorkSummary};
 
 const DEFAULT_CATALOG_BASE_URL: &str = "https://api.asmr.one/";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CatalogCandidateFiles {
+    pub(crate) file_paths: Vec<String>,
+    pub(crate) total_size_bytes: i64,
+}
+
 #[async_trait]
 pub(crate) trait CatalogService: Send + Sync {
     async fn resolve_work(&self, input: &str) -> Result<WorkDetail, AppError>;
     async fn search_works(&self, query: &str) -> Result<Vec<WorkSummary>, AppError>;
+
+    async fn candidate_file_tree(
+        &self,
+        _internal_work_id: i64,
+    ) -> Result<CatalogCandidateFiles, AppError> {
+        Err(AppError::new(
+            "candidate_file_tree_unavailable",
+            "The catalog adapter does not provide candidate file trees.",
+        ))
+    }
 }
 
 pub(crate) struct CatalogClient {
@@ -113,6 +129,32 @@ impl CatalogService for CatalogClient {
             .into_iter()
             .map(WorkSummary::try_from)
             .collect()
+    }
+
+    async fn candidate_file_tree(
+        &self,
+        internal_work_id: i64,
+    ) -> Result<CatalogCandidateFiles, AppError> {
+        let tracks_url = self.endpoint_url(&format!("api/tracks/{internal_work_id}?v=2"))?;
+        let tracks: Vec<ApiTrack> = self.get_json(tracks_url).await?;
+        let mut tree = Vec::new();
+        let mut file_count = 0_i64;
+        let mut total_size = 0_i64;
+        collect_tracks(&tracks, "", 0, &mut tree, &mut file_count, &mut total_size)?;
+        if tree.is_empty() {
+            return Err(AppError::new(
+                "empty_remote_tree",
+                "ASMR.one returned an empty Remote File Tree.",
+            ));
+        }
+        Ok(CatalogCandidateFiles {
+            file_paths: tree
+                .into_iter()
+                .filter(|entry| !entry.is_directory)
+                .map(|entry| entry.path)
+                .collect(),
+            total_size_bytes: total_size,
+        })
     }
 }
 
