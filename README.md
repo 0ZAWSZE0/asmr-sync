@@ -1,0 +1,109 @@
+# ASMR Sync
+
+Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
+`RJxxxx` Work Roots into an existing Kikoeru media library.
+
+This branch implements ticket 01 only:
+
+- launchable Flutter Windows shell
+- typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
+- app-local `data/` and `temp/` initialization
+- fail-fast startup when application storage is unavailable
+- SQLite settings stored outside the Library Root
+- Library Root and finalize-directory validation in Simplified Chinese UI
+
+ASMR.one login, discovery, queueing, and downloading are intentionally not part
+of this ticket.
+
+## Runtime layout
+
+```text
+asmr_sync.exe
+asmr_sync_core.dll
+data/
+  flutter_assets/   # Flutter runtime bundle shipped with the app
+  asmr_sync.sqlite3
+temp/
+```
+
+The Rust DLL is built by the Windows runner CMake project and copied beside the
+executable. Application data never falls back to AppData or the Library Root.
+Keep the `data/` directory with the executable because it also contains Flutter's
+runtime assets.
+
+## Prerequisites
+
+- Flutter with Windows desktop support (`flutter doctor` must pass for Windows)
+- Rust MSVC toolchain and Cargo
+- Visual Studio 2022 Desktop development with C++
+- `flutter_rust_bridge_codegen` 2.13.0
+- `cargo-expand` for bridge generation
+
+## Commands
+
+From PowerShell with Flutter and Cargo on `PATH`:
+
+```powershell
+flutter pub get
+flutter_rust_bridge_codegen generate
+cargo test --manifest-path rust/Cargo.toml --locked
+flutter test
+flutter analyze
+flutter build windows --debug
+```
+
+The generated DLL and executable are placed under:
+
+```text
+build/windows/x64/runner/Debug/
+```
+
+From this WSL workspace, invoke the Windows tools explicitly:
+
+```bash
+cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat pub get"
+cmd.exe /d /c "set PATH=D:\tools\flutter\bin;C:\Users\ZAWSZE\.cargo\bin;%PATH% && D:\tools\cargo-frb\bin\flutter_rust_bridge_codegen.exe generate"
+cmd.exe /d /c "C:\Users\ZAWSZE\.cargo\bin\cargo.exe test --manifest-path rust\Cargo.toml --locked"
+cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat test"
+cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat analyze"
+cmd.exe /d /c "D:\tools\flutter\bin\flutter.bat build windows --debug"
+```
+
+Alternatively, run `tool/verify.ps1` from a Windows shell with explicit tool
+paths:
+
+```powershell
+.\tool\verify.ps1 `
+  -Flutter 'D:\tools\flutter\bin\flutter.bat' `
+  -Cargo 'C:\Users\ZAWSZE\.cargo\bin\cargo.exe' `
+  -BuildWindows
+```
+
+Regenerate Dart/Rust bindings after changing the public API in `rust/src/api.rs`:
+
+```powershell
+.\tool\generate-bridge.ps1 `
+  -Codegen 'D:\tools\cargo-frb\bin\flutter_rust_bridge_codegen.exe' `
+  -Flutter 'D:\tools\flutter\bin\flutter.bat'
+```
+
+## Validation rules
+
+Saving settings rejects:
+
+- an empty or non-directory configured path
+- a path that cannot be created or written
+- a Library Root containing the app data directory
+- a finalize directory inside the Library Root
+- Library Root and finalize paths on different Windows volumes
+
+Validation write probes are removed immediately, so saving settings leaves the
+Library Root free of application files.
+
+## Tests
+
+- Rust behavior tests exercise `ApplicationApi` initialization, restart
+  persistence, startup refusal, clean Library Root behavior, same-volume
+  rejection, and invalid configured paths.
+- Flutter widget tests exercise the `AppController` settings seam and startup
+  error presentation with Chinese UI copy.
