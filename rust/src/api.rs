@@ -66,13 +66,13 @@ pub struct DownloadSelectionPlan {
     pub selected_size_bytes: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ExclusionRuleKind {
     FileExtension,
     FolderPrefix,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExclusionRuleInput {
     pub kind: ExclusionRuleKind,
     pub value: String,
@@ -95,6 +95,119 @@ pub struct ExclusionRuleMatch {
 pub struct ExcludedFileView {
     pub path: String,
     pub matched_rules: Vec<ExclusionRuleMatch>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutomaticSourceKind {
+    Popular,
+    Recommended,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutomaticSourceConfigView {
+    pub kind: AutomaticSourceKind,
+    pub enabled: bool,
+    pub top_n: i32,
+    pub page_start: i32,
+    pub page_end: i32,
+    pub subtitle_only: bool,
+    pub age_categories: Vec<String>,
+    pub release_from: Option<String>,
+    pub release_to: Option<String>,
+    pub circles: Vec<String>,
+    pub voice_actors: Vec<String>,
+    pub tags: Vec<String>,
+    pub min_rating: Option<f64>,
+    pub min_sales: Option<i64>,
+    pub exclusion_rules: Vec<ExclusionRuleInput>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateFilterKind {
+    Subtitle,
+    Age,
+    ReleaseDate,
+    Circle,
+    VoiceActor,
+    Tag,
+    Rating,
+    Sales,
+    ExclusionEvaluationUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateFilterReasonView {
+    pub kind: CandidateFilterKind,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomaticSourcePreviewState {
+    Disabled,
+    Ready,
+    LoginRequired,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomaticCandidateStatus {
+    Included,
+    Filtered,
+    Excluded,
+    EvaluationUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateSizeBasis {
+    RemoteFileTreeTotal,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateExcludedFileView {
+    pub path: String,
+    pub matched_rules: Vec<ExclusionRuleMatch>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomaticCandidateView {
+    pub source: AutomaticSourceKind,
+    pub source_rank: i32,
+    pub work_id: String,
+    pub title: String,
+    pub circle: String,
+    pub cover_url: String,
+    pub has_subtitle: bool,
+    pub release_date: Option<String>,
+    pub create_date: Option<String>,
+    pub age_category: Option<String>,
+    pub duration_seconds: Option<i64>,
+    pub price: Option<i64>,
+    pub download_count: Option<i64>,
+    pub rating: Option<f64>,
+    pub review_count: Option<i64>,
+    pub tags: Vec<String>,
+    pub voice_actors: Vec<String>,
+    pub status: AutomaticCandidateStatus,
+    pub filter_reasons: Vec<CandidateFilterReasonView>,
+    pub excluded_files: Vec<CandidateExcludedFileView>,
+    pub estimated_size_bytes: Option<i64>,
+    pub size_basis: CandidateSizeBasis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutomaticSourceResultView {
+    pub kind: AutomaticSourceKind,
+    pub state: AutomaticSourcePreviewState,
+    pub message: Option<String>,
+    pub candidate_count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutomaticSourcePreviewView {
+    pub candidates: Vec<AutomaticCandidateView>,
+    pub sources: Vec<AutomaticSourceResultView>,
+    pub account: AccountView,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,13 +310,14 @@ pub struct DownloadTaskView {
     pub error_message: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AppSnapshot {
     pub data_directory: String,
     pub temp_directory: String,
     pub database_path: String,
     pub settings: SettingsView,
     pub account: AccountView,
+    pub automatic_sources: Vec<AutomaticSourceConfigView>,
 }
 
 #[frb(opaque)]
@@ -256,8 +370,40 @@ impl ApplicationApi {
         })
     }
 
+    #[cfg(test)]
+    fn initialize_with_dependencies_services(
+        program_directory: String,
+        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
+        asmr_one_api: Arc<dyn AsmrOneApi>,
+        credential_vault: Arc<dyn CredentialVault>,
+        catalog: Arc<dyn crate::catalog::CatalogService>,
+        automatic_source_service: Arc<dyn crate::automatic_source::AutomaticSourceService>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            inner: ApplicationCore::initialize_with_services(
+                program_directory,
+                volume_resolver,
+                asmr_one_api,
+                credential_vault,
+                catalog,
+                automatic_source_service,
+            )?,
+        })
+    }
+
     pub fn snapshot(&self) -> AppSnapshot {
         self.inner.snapshot()
+    }
+
+    pub fn save_automatic_source(
+        &self,
+        config: AutomaticSourceConfigView,
+    ) -> Result<Vec<AutomaticSourceConfigView>, AppError> {
+        self.inner.save_automatic_source(config)
+    }
+
+    pub async fn preview_automatic_sources(&self) -> Result<AutomaticSourcePreviewView, AppError> {
+        self.inner.preview_automatic_sources().await
     }
 
     pub fn login(&self, name: String, password: String) -> Result<AccountView, AppError> {
@@ -408,6 +554,9 @@ mod catalog_api_tests;
 
 #[cfg(test)]
 mod exclusion_api_tests;
+
+#[cfg(test)]
+mod automatic_source_api_tests;
 
 #[cfg(test)]
 mod tests {

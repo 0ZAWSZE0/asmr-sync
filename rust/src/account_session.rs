@@ -4,10 +4,17 @@ use crate::api::{AccountView, AppError};
 use crate::asmr_one::{AsmrOneApi, AsmrOneError, AsmrOneErrorKind};
 use crate::credential_vault::CredentialVault;
 
+#[derive(Clone)]
+pub(crate) struct AccountCredentials {
+    pub(crate) token: String,
+    pub(crate) recommender_uuid: Option<String>,
+}
+
 pub(crate) struct AccountSession {
     api: Arc<dyn AsmrOneApi>,
     credential_vault: Arc<dyn CredentialVault>,
     view: Mutex<AccountView>,
+    credentials: Mutex<Option<AccountCredentials>>,
 }
 
 impl AccountSession {
@@ -15,17 +22,23 @@ impl AccountSession {
         api: Arc<dyn AsmrOneApi>,
         credential_vault: Arc<dyn CredentialVault>,
     ) -> Result<Self, AppError> {
-        let view = match credential_vault.read_token()? {
-            None => AccountView::logged_out(),
+        let (view, credentials) = match credential_vault.read_token()? {
+            None => (AccountView::logged_out(), None),
             Some(token) => match api.current_user(&token) {
-                Ok(Some(user)) => AccountView::authenticated(user.name),
+                Ok(Some(user)) => {
+                    let credentials = AccountCredentials {
+                        token,
+                        recommender_uuid: user.recommender_uuid.clone(),
+                    };
+                    (AccountView::authenticated(user.name), Some(credentials))
+                }
                 Ok(None)
                 | Err(AsmrOneError {
                     kind: AsmrOneErrorKind::Rejected,
                     ..
                 }) => {
                     credential_vault.delete_token()?;
-                    AccountView::login_expired()
+                    (AccountView::login_expired(), None)
                 }
                 Err(error) => return Err(map_api_error(error)),
             },
@@ -34,6 +47,7 @@ impl AccountSession {
             api,
             credential_vault,
             view: Mutex::new(view),
+            credentials: Mutex::new(credentials),
         })
     }
 
@@ -68,6 +82,13 @@ impl AccountSession {
             .view
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = view.clone();
+        *self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(AccountCredentials {
+            token: session.token,
+            recommender_uuid: session.user.recommender_uuid,
+        });
         Ok(view)
     }
 
@@ -78,7 +99,30 @@ impl AccountSession {
             .view
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = view.clone();
+        *self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         Ok(view)
+    }
+
+    pub(crate) fn credentials(&self) -> Option<AccountCredentials> {
+        self.credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn mark_login_expired(&self) -> Result<(), AppError> {
+        *self
+            .credentials
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *self
+            .view
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = AccountView::login_expired();
+        self.credential_vault.delete_token()
     }
 }
 

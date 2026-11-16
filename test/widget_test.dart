@@ -24,6 +24,9 @@ class FakeAppController extends AppController {
   ExclusionRuleKind? updatedRuleKind;
   String? updatedRuleValue;
   String? deletedRuleId;
+  AutomaticSourceConfig? savedAutomaticSource;
+  AutomaticSourcePreview? automaticPreviewResult;
+  int previewAutomaticSourcesCalls = 0;
 
   @override
   AppState get state => _state;
@@ -188,6 +191,32 @@ class FakeAppController extends AppController {
     );
     notifyListeners();
   }
+
+  @override
+  Future<void> saveAutomaticSource(AutomaticSourceConfig config) async {
+    savedAutomaticSource = config;
+    _state = _state.copyWith(
+      automaticSources: [
+        for (final source in _state.automaticSources)
+          if (source.kind == config.kind) config else source,
+        if (!_state.automaticSources.any(
+          (source) => source.kind == config.kind,
+        ))
+          config,
+      ],
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> previewAutomaticSources() async {
+    previewAutomaticSourcesCalls++;
+    final preview = automaticPreviewResult;
+    if (preview != null) {
+      _state = _state.copyWith(automaticPreview: preview);
+      notifyListeners();
+    }
+  }
 }
 
 void main() {
@@ -250,6 +279,122 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.deletedRuleId, '2');
     expect(find.text('extras/'), findsNothing);
+  });
+
+  testWidgets('rules page configures popular source and previews candidates', (
+    tester,
+  ) async {
+    const popular = AutomaticSourceConfig(
+      kind: AutomaticSourceKind.popular,
+      enabled: true,
+      topN: 100,
+      pageStart: 1,
+      pageEnd: 1,
+      subtitleOnly: true,
+      releaseFrom: '2026-01-01',
+      releaseTo: '2026-12-31',
+      circles: ['Fixture circle'],
+      voiceActors: ['Fixture VA'],
+      tags: ['Fixture tag'],
+      minRating: 4.5,
+      minSales: 1000,
+    );
+    const recommended = AutomaticSourceConfig(
+      kind: AutomaticSourceKind.recommended,
+      enabled: false,
+      topN: 100,
+      pageStart: 1,
+      pageEnd: 1,
+      subtitleOnly: true,
+    );
+    final controller =
+        FakeAppController(
+            const AppState(
+              initialized: true,
+              automaticSources: [popular, recommended],
+            ),
+          )
+          ..automaticPreviewResult = const AutomaticSourcePreview(
+            candidates: [
+              AutomaticCandidate(
+                source: AutomaticSourceKind.popular,
+                sourceRank: 1,
+                workId: 'RJ01700554',
+                title: '候选预览作品',
+                circle: 'Fixture circle',
+                coverUrl: '',
+                hasSubtitle: true,
+                releaseDate: '2026-08-29',
+                ageCategory: 'r15',
+                downloadCount: 7960,
+                rating: 4.87,
+                tags: ['Fixture tag'],
+                voiceActors: ['Fixture VA'],
+                status: AutomaticCandidateStatus.filtered,
+                filterReasons: [
+                  CandidateFilterReasonView(
+                    kind: CandidateFilterKind.sales,
+                    message: '销量低于来源门槛。',
+                  ),
+                ],
+                excludedFiles: [],
+                sizeBasis: CandidateSizeBasis.unavailable,
+              ),
+            ],
+            sources: [
+              AutomaticSourceResult(
+                kind: AutomaticSourceKind.popular,
+                state: AutomaticSourcePreviewState.ready,
+                candidateCount: 1,
+              ),
+              AutomaticSourceResult(
+                kind: AutomaticSourceKind.recommended,
+                state: AutomaticSourcePreviewState.loginRequired,
+                message: '个性化推荐需要有效登录。',
+                candidateCount: 0,
+              ),
+            ],
+            accountStatus: AccountStatus.loggedOut,
+            accountUserName: null,
+          );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('规则'));
+    await tester.pump();
+
+    final sourceCard = find.byKey(const Key('automaticSourcesCard'));
+    await tester.ensureVisible(sourceCard);
+    await tester.pump();
+    expect(find.text('热门与推荐来源'), findsOneWidget);
+    expect(find.byKey(const Key('automaticTopNField')), findsOneWidget);
+    expect(find.byKey(const Key('automaticPageStartField')), findsOneWidget);
+    expect(find.byKey(const Key('automaticPageEndField')), findsOneWidget);
+    expect(find.byKey(const Key('automaticSubtitleSwitch')), findsOneWidget);
+    expect(
+      find.byKey(const Key('addSourceExclusionRuleButton')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('automaticSourceEnabledSwitch')));
+    await tester.pump();
+    expect(controller.savedAutomaticSource?.enabled, isFalse);
+
+    final previewButton = find.byKey(
+      const Key('previewAutomaticSourcesButton'),
+    );
+    await tester.ensureVisible(previewButton);
+    await tester.tap(previewButton);
+    await tester.pump();
+
+    expect(controller.previewAutomaticSourcesCalls, 1);
+    expect(find.text('RJ01700554'), findsOneWidget);
+    expect(find.text('候选预览作品'), findsOneWidget);
+    expect(find.text('销量低于来源门槛。'), findsOneWidget);
+    expect(find.text('大小未知（候选列表无可靠大小）'), findsOneWidget);
+    expect(find.text('个性化推荐需要有效登录。'), findsOneWidget);
+    expect(find.byKey(const Key('candidateDownloadButton')), findsNothing);
   });
 
   testWidgets('user can review and save Library Root and finalize settings', (

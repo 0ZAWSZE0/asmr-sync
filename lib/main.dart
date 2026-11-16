@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app_controller.dart';
 import 'app/rust_app_controller.dart';
 import 'discovery/discovery_page.dart';
+import 'rules/automatic_sources_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -259,91 +260,101 @@ class _RulesPageState extends State<_RulesPage> {
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '全局排除规则',
-                                  style: theme.textTheme.titleLarge,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '扩展名按 Windows 大小写不敏感匹配；文件夹前缀只匹配 Work Root 内的相对路径。手动选择时可临时覆盖。',
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          FilledButton.icon(
-                            key: const Key('addExclusionRuleButton'),
-                            onPressed: state.rulesBusy ? null : _editRule,
-                            icon: const Icon(Icons.add),
-                            label: const Text('新增规则'),
-                          ),
-                        ],
-                      ),
-                      if (state.rulesError != null) ...[
-                        const SizedBox(height: 14),
-                        Text(
-                          state.rulesError!,
-                          key: const Key('rulesError'),
-                          style: TextStyle(
-                            color: theme.colorScheme.error,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      if (state.exclusionRules.isEmpty)
-                        Container(
-                          key: const Key('emptyExclusionRules'),
-                          padding: const EdgeInsets.symmetric(vertical: 36),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            '尚未配置排除规则，默认选择将包含所有文件。',
-                            style: theme.textTheme.bodyMedium,
-                          ),
-                        )
-                      else
-                        Card(
-                          key: const Key('exclusionRulesList'),
-                          clipBehavior: Clip.antiAlias,
-                          child: Column(
+                          Row(
                             children: [
-                              for (
-                                var index = 0;
-                                index < state.exclusionRules.length;
-                                index++
-                              ) ...<Widget>[
-                                if (index > 0) const Divider(height: 1),
-                                _ExclusionRuleRow(
-                                  rule: state.exclusionRules[index],
-                                  busy: state.rulesBusy,
-                                  onEdit: _editRule,
-                                  onDelete:
-                                      widget.controller.deleteExclusionRule,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '全局排除规则',
+                                      style: theme.textTheme.titleLarge,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '扩展名按 Windows 大小写不敏感匹配；文件夹前缀只匹配 Work Root 内的相对路径。手动选择时可临时覆盖。',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
+                              const SizedBox(width: 16),
+                              FilledButton.icon(
+                                key: const Key('addExclusionRuleButton'),
+                                onPressed: state.rulesBusy ? null : _editRule,
+                                icon: const Icon(Icons.add),
+                                label: const Text('新增规则'),
+                              ),
                             ],
                           ),
-                        ),
-                    ],
+                          if (state.rulesError != null) ...[
+                            const SizedBox(height: 14),
+                            Text(
+                              state.rulesError!,
+                              key: const Key('rulesError'),
+                              style: TextStyle(
+                                color: theme.colorScheme.error,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          if (state.exclusionRules.isEmpty)
+                            Container(
+                              key: const Key('emptyExclusionRules'),
+                              padding: const EdgeInsets.symmetric(vertical: 36),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '尚未配置排除规则，默认选择将包含所有文件。',
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            )
+                          else
+                            Card(
+                              key: const Key('exclusionRulesList'),
+                              clipBehavior: Clip.antiAlias,
+                              child: Column(
+                                children: [
+                                  for (
+                                    var index = 0;
+                                    index < state.exclusionRules.length;
+                                    index++
+                                  ) ...<Widget>[
+                                    if (index > 0) const Divider(height: 1),
+                                    _ExclusionRuleRow(
+                                      rule: state.exclusionRules[index],
+                                      busy: state.rulesBusy,
+                                      onEdit: _editRule,
+                                      onDelete:
+                                          widget.controller.deleteExclusionRule,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 24),
+                  AutomaticSourcesCard(
+                    controller: widget.controller,
+                    state: widget.state,
+                  ),
+                ],
               ),
             ),
           ),
