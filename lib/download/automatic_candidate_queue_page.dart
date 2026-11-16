@@ -35,7 +35,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     Text('待处理候选', style: theme.textTheme.headlineSmall),
                     const SizedBox(height: 4),
                     Text(
-                      '刷新会扫描所有已启用自动来源并生成持久化规划。本页只展示候选，不会开始下载。',
+                      '刷新会生成持久化规划。每个按钮只下载一个候选；当前版本不会定时批量执行。',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -76,9 +76,9 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                   const SizedBox(height: 20),
                 ],
                 _SectionTitle(
-                  title: '待处理',
+                  title: '候选',
                   count: state.automaticCandidateQueue.length,
-                  description: '顺序由稳定 queue ID 保留，新候选只追加到末尾。',
+                  description: '队列顺序保持稳定；自动任务只创建新的 Work Root，不执行 Overlay。',
                 ),
                 const SizedBox(height: 10),
                 if (state.automaticCandidateQueue.isEmpty)
@@ -87,6 +87,10 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                   for (final item in state.automaticCandidateQueue) ...[
                     _PendingCandidateCard(
                       item: item,
+                      downloadTask: state.downloadTask,
+                      onDownload: () => controller.downloadAutomaticCandidate(
+                        '${item.queueId}',
+                      ),
                       onDelete: () =>
                           controller.deletePendingCandidate('${item.queueId}'),
                     ),
@@ -116,15 +120,24 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
 }
 
 class _PendingCandidateCard extends StatelessWidget {
-  const _PendingCandidateCard({required this.item, required this.onDelete});
+  const _PendingCandidateCard({
+    required this.item,
+    required this.downloadTask,
+    required this.onDownload,
+    required this.onDelete,
+  });
 
   final AutomaticCandidateQueueItem item;
+  final DownloadTaskView? downloadTask;
+  final VoidCallback onDownload;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final candidate = item.candidate;
+    final task = downloadTask?.taskId == item.taskId ? downloadTask : null;
+    final pending = item.status == AutomaticCandidateQueueStatus.pending;
     return Card(
       key: Key('pendingCandidate-${item.queueId}'),
       color: theme.colorScheme.surfaceContainerLowest,
@@ -154,10 +167,10 @@ class _PendingCandidateCard extends StatelessWidget {
                             ),
                           ),
                           Chip(
-                            label: const Text('待处理'),
+                            label: Text(_candidateStatusLabel(item.status)),
                             visualDensity: VisualDensity.compact,
                             labelStyle: TextStyle(
-                              color: theme.colorScheme.primary,
+                              color: _candidateStatusColor(theme, item.status),
                             ),
                           ),
                           Chip(
@@ -187,14 +200,58 @@ class _PendingCandidateCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                TextButton.icon(
-                  key: Key('deletePendingCandidate-${item.queueId}'),
-                  onPressed: onDelete,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('删除'),
+                Wrap(
+                  spacing: 4,
+                  children: [
+                    if (pending)
+                      FilledButton.icon(
+                        key: Key('downloadAutomaticCandidate-${item.queueId}'),
+                        onPressed: onDownload,
+                        icon: const Icon(Icons.download),
+                        label: const Text('下载此候选'),
+                      ),
+                    if (pending)
+                      TextButton.icon(
+                        key: Key('deletePendingCandidate-${item.queueId}'),
+                        onPressed: onDelete,
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('删除'),
+                      ),
+                  ],
                 ),
               ],
             ),
+            if (item.reason != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                item.reason!,
+                key: Key('candidateReason-${item.queueId}'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: item.status == AutomaticCandidateQueueStatus.failed
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (task != null) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: task.overallProgress),
+              const SizedBox(height: 6),
+              Text(
+                task.currentFilePath ?? '正在准备下载文件',
+                key: Key('candidateCurrentFile-${item.queueId}'),
+                style: theme.textTheme.bodySmall,
+              ),
+              Text(
+                '${_formatBytes(task.transferredBytes)} / ${_formatBytes(task.totalBytes)}'
+                ' · 当前文件 ${_formatBytes(task.currentFileBytes)} / '
+                '${_formatBytes(task.currentFileSizeBytes)}',
+                key: Key('candidateProgressBytes-${item.queueId}'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 18,
@@ -481,6 +538,31 @@ String _skipKindLabel(AutomaticCandidateSkipKind kind) {
     AutomaticCandidateSkipKind.alreadyDownloaded => '已下载',
     AutomaticCandidateSkipKind.libraryUnavailable => '无法检查媒体库',
     AutomaticCandidateSkipKind.planningUnavailable => '规划失败',
+  };
+}
+
+String _candidateStatusLabel(AutomaticCandidateQueueStatus status) {
+  return switch (status) {
+    AutomaticCandidateQueueStatus.pending => '待处理',
+    AutomaticCandidateQueueStatus.active => '下载中',
+    AutomaticCandidateQueueStatus.finalizing => '正在提交',
+    AutomaticCandidateQueueStatus.completed => '已完成',
+    AutomaticCandidateQueueStatus.failed => '失败',
+    AutomaticCandidateQueueStatus.skipped => '已跳过',
+  };
+}
+
+Color _candidateStatusColor(
+  ThemeData theme,
+  AutomaticCandidateQueueStatus status,
+) {
+  return switch (status) {
+    AutomaticCandidateQueueStatus.failed => theme.colorScheme.error,
+    AutomaticCandidateQueueStatus.completed => Colors.green.shade700,
+    AutomaticCandidateQueueStatus.finalizing => Colors.orange.shade800,
+    AutomaticCandidateQueueStatus.skipped => theme.colorScheme.onSurfaceVariant,
+    AutomaticCandidateQueueStatus.pending ||
+    AutomaticCandidateQueueStatus.active => theme.colorScheme.primary,
   };
 }
 

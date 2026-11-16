@@ -29,6 +29,7 @@ class FakeAppController extends AppController {
   int previewAutomaticSourcesCalls = 0;
   int refreshAutomaticCandidatesCalls = 0;
   String? deletedPendingCandidateQueueId;
+  String? downloadedAutomaticCandidateQueueId;
   List<PlaylistOption> playlistOptionsResult = const [];
   List<PlaylistSourceConfig>? savedPlaylistSources;
   SavedSearchRuleInput? createdSavedSearchRule;
@@ -241,6 +242,40 @@ class FakeAppController extends AppController {
       automaticCandidateQueue: _state.automaticCandidateQueue
           .where((item) => '${item.queueId}' != queueId)
           .toList(growable: false),
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> downloadAutomaticCandidate(String queueId) async {
+    downloadedAutomaticCandidateQueueId = queueId;
+    _state = _state.copyWith(
+      automaticCandidateQueue: [
+        for (final item in _state.automaticCandidateQueue)
+          if ('${item.queueId}' == queueId)
+            item.copyWith(
+              status: AutomaticCandidateQueueStatus.active,
+              taskId: 'automatic-task-$queueId',
+            )
+          else
+            item,
+      ],
+      downloadTask: DownloadTaskView(
+        taskId: 'automatic-task-$queueId',
+        workId: 'RJ01700555',
+        state: DownloadTaskState.downloading,
+        currentFilePath: 'track.mp3',
+        completedFiles: 0,
+        totalFiles: 1,
+        transferredBytes: 512,
+        totalBytes: 1024,
+        currentFileBytes: 512,
+        currentFileSizeBytes: 1024,
+        activeFiles: 1,
+        retryAttempt: 0,
+        maxRetries: 3,
+        stagingPath: r'D:\ASMR Sync\temp\downloads\automatic\RJ01700555',
+      ),
     );
     notifyListeners();
   }
@@ -888,7 +923,7 @@ void main() {
   );
 
   testWidgets(
-    'download page shows planned queue, skip reasons, refresh and delete only',
+    'download page shows planned queue, skip reasons, refresh, delete, and per-candidate download',
     (tester) async {
       final candidate = AutomaticCandidate(
         source: AutomaticSourceKind.popular,
@@ -961,6 +996,10 @@ void main() {
       expect(find.text('媒体库根目录已存在该 Work 的直接子目录。'), findsOneWidget);
       expect(find.text('开始下载'), findsNothing);
       expect(find.byKey(const Key('downloadWorkButton')), findsNothing);
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-7')),
+        findsOneWidget,
+      );
 
       await tester.tap(
         find.byKey(const Key('refreshAutomaticCandidatesButton')),
@@ -974,4 +1013,60 @@ void main() {
       expect(find.byKey(const Key('pendingCandidate-7')), findsNothing);
     },
   );
+
+  testWidgets('candidate card starts only the selected automatic Work', (
+    tester,
+  ) async {
+    final candidate = AutomaticCandidate(
+      source: AutomaticSourceKind.popular,
+      sourceKey: 'popular',
+      sourceLabel: '热门',
+      sourceRank: 0,
+      workId: 'RJ01700555',
+      title: '单次执行候选',
+      circle: 'Fixture circle',
+      coverUrl: '',
+      hasSubtitle: true,
+      tags: const [],
+      voiceActors: const [],
+      status: AutomaticCandidateStatus.included,
+      filterReasons: const [],
+      excludedFiles: const [],
+      estimatedSizeBytes: 1024,
+      sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+    );
+    final controller = FakeAppController(
+      AppState(
+        initialized: true,
+        automaticCandidateQueue: [
+          AutomaticCandidateQueueItem(
+            queueId: 8,
+            candidate: candidate,
+            status: AutomaticCandidateQueueStatus.pending,
+            plannedPaths: const ['track.mp3'],
+            plannedCount: 1,
+            plannedSizeBytes: 1024,
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+
+    final button = find.byKey(const Key('downloadAutomaticCandidate-8'));
+    expect(button, findsOneWidget);
+    expect(find.text('下载此候选'), findsOneWidget);
+    await tester.tap(button);
+    await tester.pump();
+
+    expect(controller.downloadedAutomaticCandidateQueueId, '8');
+    expect(find.text('下载中'), findsOneWidget);
+    expect(find.text('track.mp3'), findsOneWidget);
+    expect(find.byKey(const Key('candidateProgressBytes-8')), findsOneWidget);
+    expect(find.byKey(const Key('downloadAutomaticCandidate-8')), findsNothing);
+  });
 }

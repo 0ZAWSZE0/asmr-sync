@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:asmr_sync/app/app_controller.dart';
@@ -16,6 +18,8 @@ class FakeCandidateQueueGateway implements CandidateQueueGateway {
   int queueCalls = 0;
   int refreshCalls = 0;
   String? deletedQueueId;
+  String? executedQueueId;
+  AutomaticCandidateExecution? executeResult;
 
   @override
   Future<List<AutomaticCandidateQueueItem>> queue() async {
@@ -34,6 +38,90 @@ class FakeCandidateQueueGateway implements CandidateQueueGateway {
     deletedQueueId = queueId;
     return deleteResult;
   }
+
+  @override
+  Future<AutomaticCandidateExecution> execute(String queueId) async {
+    executedQueueId = queueId;
+    return executeResult ??
+        (throw StateError('candidate execution result was not configured'));
+  }
+}
+
+class FakeDownloadGateway implements DownloadGateway {
+  final StreamController<DownloadTaskView> eventsController =
+      StreamController<DownloadTaskView>.broadcast();
+
+  @override
+  Future<Stream<DownloadTaskView>> events() async => eventsController.stream;
+
+  @override
+  Future<List<DownloadTaskView>> tasks() async => const [];
+
+  @override
+  Future<DownloadSelectionPlanView> planAudioPriority(WorkDetailView work) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> start(
+    WorkDetailView work,
+    Set<String> selectedPaths,
+  ) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> pause(String taskId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> resume(String taskId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> restart(String taskId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> cancel(String taskId) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<DownloadTaskView> cleanupStaging(String taskId) {
+    throw UnimplementedError();
+  }
+}
+
+DownloadTaskView automaticTask({
+  required DownloadTaskState state,
+  String? currentFilePath,
+  int currentFileBytes = 0,
+  int transferredBytes = 0,
+  String? errorCode,
+  String? errorMessage,
+}) {
+  return DownloadTaskView(
+    taskId: 'task-7',
+    workId: 'RJ01700554',
+    state: state,
+    currentFilePath: currentFilePath,
+    completedFiles: 0,
+    totalFiles: 2,
+    transferredBytes: transferredBytes,
+    totalBytes: 1234,
+    currentFileBytes: currentFileBytes,
+    currentFileSizeBytes: 1000,
+    activeFiles: 1,
+    retryAttempt: 0,
+    maxRetries: 3,
+    stagingPath: '/tmp/staging/RJ01700554',
+    errorCode: errorCode,
+    errorMessage: errorMessage,
+  );
 }
 
 AutomaticCandidate candidate({
@@ -143,4 +231,83 @@ void main() {
       expect(controller.state.automaticCandidateQueue, [refreshed]);
     },
   );
+  test('controller executes one candidate and reflects download progress and failure', () async {
+    final first = pending();
+    final active = AutomaticCandidateQueueItem(
+      queueId: first.queueId,
+      candidate: first.candidate,
+      status: AutomaticCandidateQueueStatus.active,
+      plannedPaths: first.plannedPaths,
+      plannedCount: first.plannedCount,
+      plannedSizeBytes: first.plannedSizeBytes,
+      taskId: 'task-7',
+    );
+    final gateway = FakeCandidateQueueGateway(
+      queueResult: [first],
+      refreshResult: AutomaticCandidateRefresh(
+        pending: [first],
+        skipped: const [],
+        sources: const [],
+        accountStatus: AccountStatus.loggedOut,
+        accountUserName: null,
+      ),
+      deleteResult: const [],
+    );
+    gateway.executeResult = AutomaticCandidateExecution(
+      candidate: active,
+      task: automaticTask(
+        state: DownloadTaskState.downloading,
+        currentFilePath: 'disc/track.mp3',
+        currentFileBytes: 400,
+        transferredBytes: 400,
+      ),
+    );
+    final downloads = FakeDownloadGateway();
+    final controller = RustAppController(
+      candidateQueueGateway: gateway,
+      downloadGateway: downloads,
+      initialState: AppState(
+        initialized: true,
+        automaticCandidateQueue: [first],
+      ),
+    );
+    addTearDown(() async {
+      await downloads.eventsController.close();
+      controller.dispose();
+    });
+
+    await controller.downloadAutomaticCandidate('7');
+    expect(gateway.executedQueueId, '7');
+    expect(
+      controller.state.automaticCandidateQueue.single.status,
+      AutomaticCandidateQueueStatus.active,
+    );
+    expect(controller.state.downloadTask?.currentFilePath, 'disc/track.mp3');
+    expect(controller.state.downloadTask?.currentFileBytes, 400);
+
+    downloads.eventsController.add(
+      automaticTask(
+        state: DownloadTaskState.finalizing,
+        transferredBytes: 1234,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      controller.state.automaticCandidateQueue.single.status,
+      AutomaticCandidateQueueStatus.finalizing,
+    );
+
+    downloads.eventsController.add(
+      automaticTask(
+        state: DownloadTaskState.failed,
+        errorCode: 'download_http_error',
+        errorMessage: 'HTTP 403 for disc/track.mp3',
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final failed = controller.state.automaticCandidateQueue.single;
+    expect(failed.status, AutomaticCandidateQueueStatus.failed);
+    expect(failed.reason, contains('HTTP 403'));
+    expect(controller.state.downloadTask?.errorMessage, contains('HTTP 403'));
+  });
 }

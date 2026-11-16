@@ -42,6 +42,8 @@ abstract interface class CandidateQueueGateway {
   Future<AutomaticCandidateRefresh> refresh();
 
   Future<List<AutomaticCandidateQueueItem>> delete(String queueId);
+
+  Future<AutomaticCandidateExecution> execute(String queueId);
 }
 
 abstract interface class PlaylistSavedSearchGateway {
@@ -412,7 +414,10 @@ class RustAppController extends AppController {
       final refreshed = await gateway.refresh();
       _setState(
         _state.copyWith(
-          automaticCandidateQueue: refreshed.pending,
+          automaticCandidateQueue: _mergeRefreshedAutomaticCandidates(
+            _state.automaticCandidateQueue,
+            refreshed.pending,
+          ),
           automaticCandidateSkipped: refreshed.skipped,
           automaticCandidateSources: refreshed.sources,
           automaticCandidateBusy: false,
@@ -465,6 +470,77 @@ class RustAppController extends AppController {
       );
     } catch (error) {
       _setState(_state.copyWith(automaticCandidateError: '删除待处理候选失败：$error'));
+    }
+  }
+
+  @override
+  Future<void> downloadAutomaticCandidate(String queueId) async {
+    final id = int.tryParse(queueId);
+    final target = _state.automaticCandidateQueue
+        .where((item) => item.queueId == id)
+        .firstOrNull;
+    if (target == null ||
+        target.status != AutomaticCandidateQueueStatus.pending ||
+        _state.automaticCandidateBusy) {
+      return;
+    }
+    final gateway = _candidateQueueGateway ??= _application == null
+        ? null
+        : RustCandidateQueueGateway(_application!);
+    final downloadGateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
+    if (gateway == null || downloadGateway == null) {
+      _setState(_state.copyWith(automaticCandidateError: '应用尚未成功初始化，无法下载此候选。'));
+      return;
+    }
+
+    _setState(
+      _state.copyWith(
+        automaticCandidateBusy: true,
+        clearAutomaticCandidateError: true,
+        clearDownloadError: true,
+      ),
+    );
+    try {
+      await _ensureDownloadEvents(downloadGateway);
+      final execution = await gateway.execute(queueId);
+      final queue = [
+        for (final item in _state.automaticCandidateQueue)
+          if (item.queueId == execution.candidate.queueId)
+            execution.candidate
+          else
+            item,
+      ];
+      final started = execution.task;
+      final latest = _latestDownloadTask;
+      final downloadTask = started == null
+          ? _state.downloadTask
+          : latest?.taskId == started.taskId
+          ? latest
+          : started;
+      _setState(
+        _state.copyWith(
+          automaticCandidateQueue: queue,
+          automaticCandidateBusy: false,
+          downloadTask: downloadTask,
+          clearAutomaticCandidateError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: _automaticSourceMessageFor(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          automaticCandidateBusy: false,
+          automaticCandidateError: '下载此候选失败：$error',
+        ),
+      );
     }
   }
 
@@ -1359,17 +1435,21 @@ class RustAppController extends AppController {
 
   void _onDownloadTask(DownloadTaskView task) {
     _latestDownloadTask = task;
+    final candidateQueue = _applyAutomaticCandidateTask(task);
     final current = _state.downloadTask;
     if (current != null && current.taskId != task.taskId) {
+      _setState(_state.copyWith(automaticCandidateQueue: candidateQueue));
       return;
     }
     final selectedWorkId = _state.selectedWork?.workId;
     if (current == null &&
         selectedWorkId != null &&
         task.workId != selectedWorkId) {
+      _setState(_state.copyWith(automaticCandidateQueue: candidateQueue));
       return;
     }
     _state = _state.copyWith(
+      automaticCandidateQueue: candidateQueue,
       downloadStarting: false,
       downloadTask: task,
       downloadError: task.state == DownloadTaskState.failed
@@ -1389,6 +1469,55 @@ class RustAppController extends AppController {
     } else {
       _setState(_state);
     }
+  }
+
+  List<AutomaticCandidateQueueItem> _applyAutomaticCandidateTask(
+    DownloadTaskView task,
+  ) {
+    final status = switch (task.state) {
+      DownloadTaskState.queued ||
+      DownloadTaskState.preparing ||
+      DownloadTaskState.downloading ||
+      DownloadTaskState.paused ||
+      DownloadTaskState.cancelling => AutomaticCandidateQueueStatus.active,
+      DownloadTaskState.finalizing => AutomaticCandidateQueueStatus.finalizing,
+      DownloadTaskState.completed => AutomaticCandidateQueueStatus.completed,
+      DownloadTaskState.failed ||
+      DownloadTaskState.cancelled => AutomaticCandidateQueueStatus.failed,
+    };
+    final reason = switch (task.state) {
+      DownloadTaskState.paused ||
+      DownloadTaskState.failed ||
+      DownloadTaskState.cancelled => task.errorMessage,
+      _ => null,
+    };
+    return [
+      for (final item in _state.automaticCandidateQueue)
+        if (item.taskId == task.taskId)
+          item.copyWith(
+            status: status,
+            reason: reason,
+            clearReason: reason == null,
+            taskId: task.taskId,
+          )
+        else
+          item,
+    ];
+  }
+
+  List<AutomaticCandidateQueueItem> _mergeRefreshedAutomaticCandidates(
+    List<AutomaticCandidateQueueItem> existing,
+    List<AutomaticCandidateQueueItem> pending,
+  ) {
+    final byId = <int, AutomaticCandidateQueueItem>{
+      for (final item in existing)
+        if (item.status != AutomaticCandidateQueueStatus.pending)
+          item.queueId: item,
+      for (final item in pending) item.queueId: item,
+    };
+    final merged = byId.values.toList(growable: false)
+      ..sort((left, right) => left.queueId.compareTo(right.queueId));
+    return merged;
   }
 
   @override
@@ -1937,6 +2066,17 @@ class RustCandidateQueueGateway implements CandidateQueueGateway {
     );
     return queue.map(_mapAutomaticCandidateQueueItem).toList(growable: false);
   }
+
+  @override
+  Future<AutomaticCandidateExecution> execute(String queueId) async {
+    final execution = await _application.startAutomaticCandidate(
+      queueId: int.parse(queueId),
+    );
+    return AutomaticCandidateExecution(
+      candidate: _mapAutomaticCandidateQueueItem(execution.candidate),
+      task: execution.task == null ? null : _mapDownloadTask(execution.task!),
+    );
+  }
 }
 
 class RustExclusionGateway implements ExclusionGateway {
@@ -2258,12 +2398,23 @@ AutomaticCandidateQueueItem _mapAutomaticCandidateQueueItem(
     status: switch (item.status) {
       bridge.AutomaticCandidateQueueStatus.pending =>
         AutomaticCandidateQueueStatus.pending,
+      bridge.AutomaticCandidateQueueStatus.active =>
+        AutomaticCandidateQueueStatus.active,
+      bridge.AutomaticCandidateQueueStatus.finalizing =>
+        AutomaticCandidateQueueStatus.finalizing,
+      bridge.AutomaticCandidateQueueStatus.completed =>
+        AutomaticCandidateQueueStatus.completed,
+      bridge.AutomaticCandidateQueueStatus.failed =>
+        AutomaticCandidateQueueStatus.failed,
+      bridge.AutomaticCandidateQueueStatus.skipped =>
+        AutomaticCandidateQueueStatus.skipped,
     },
     plannedPaths: item.plannedSelection.selectedPaths,
     plannedCount: _nullableInt(item.plannedSelection.selectedCount) ?? 0,
     plannedSizeBytes:
         _nullableInt(item.plannedSelection.selectedSizeBytes) ?? 0,
     reason: item.reason,
+    taskId: item.taskId,
   );
 }
 
