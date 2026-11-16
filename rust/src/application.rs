@@ -5,7 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::api::{AppError, AppSnapshot, SettingsView};
+use crate::api::{AppError, AppSnapshot, SettingsView, WorkDetail, WorkSummary};
+use crate::catalog::{CatalogClient, CatalogService};
 
 const DATABASE_FILE_NAME: &str = "asmr_sync.sqlite3";
 
@@ -27,12 +28,22 @@ pub(crate) struct ApplicationCore {
     database_path: PathBuf,
     settings: Mutex<SettingsView>,
     volume_resolver: Arc<dyn VolumeResolver>,
+    catalog: Arc<dyn CatalogService>,
 }
 
 impl ApplicationCore {
     pub(crate) fn initialize(
         program_directory: String,
         volume_resolver: Arc<dyn VolumeResolver>,
+    ) -> Result<Self, AppError> {
+        let catalog = Arc::new(CatalogClient::new()?);
+        Self::initialize_with_catalog(program_directory, volume_resolver, catalog)
+    }
+
+    pub(crate) fn initialize_with_catalog(
+        program_directory: String,
+        volume_resolver: Arc<dyn VolumeResolver>,
+        catalog: Arc<dyn CatalogService>,
     ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
@@ -65,6 +76,7 @@ impl ApplicationCore {
             database_path,
             settings: Mutex::new(settings),
             volume_resolver,
+            catalog,
         })
     }
 
@@ -187,6 +199,14 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         Ok(self.snapshot())
+    }
+
+    pub(crate) async fn resolve_work(&self, input: String) -> Result<WorkDetail, AppError> {
+        self.catalog.resolve_work(&input).await
+    }
+
+    pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
+        self.catalog.search_works(&query).await
     }
 }
 

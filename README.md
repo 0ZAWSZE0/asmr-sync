@@ -3,7 +3,7 @@
 Portable Windows desktop synchronizer for ASMR.one works, designed to write flat
 `RJxxxx` Work Roots into an existing Kikoeru media library.
 
-This branch implements ticket 01 only:
+This branch implements tickets 01 and 03:
 
 - launchable Flutter Windows shell
 - typed Rust `ApplicationApi` over `flutter_rust_bridge` 2.13.0
@@ -11,9 +11,12 @@ This branch implements ticket 01 only:
 - fail-fast startup when application storage is unavailable
 - SQLite settings stored outside the Library Root
 - Library Root and finalize-directory validation in Simplified Chinese UI
+- manual Work lookup by RJ/VJ/BJ Work ID, ASMR.one Work URL, or title search
+- Work metadata, subtitle state, file count, total size, and complete Remote File
+  Tree preview in Simplified Chinese
 
-ASMR.one login, discovery, queueing, and downloading are intentionally not part
-of this ticket.
+ASMR.one login, download selection, queueing, and downloading are intentionally
+not part of this branch.
 
 ## Runtime layout
 
@@ -104,6 +107,8 @@ Library Root free of application files.
 
 - Rust behavior tests exercise `ApplicationApi` initialization, restart
   persistence, startup refusal, clean Library Root behavior, same-volume
-  rejection, and invalid configured paths.
-- Flutter widget tests exercise the `AppController` settings seam and startup
-  error presentation with Chinese UI copy.
+  rejection, invalid configured paths, and fixture-backed catalog discovery.
+- Catalog contract tests cover real ASMR.one response shapes, RJ/VJ/BJ lookup,
+  title search, recursive Remote File Tree flattening, and failure states.
+- Flutter widget tests exercise settings, discovery input and results, empty and
+  error states, and Remote File Tree presentation through `AppController`.

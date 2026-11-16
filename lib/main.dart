@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
 import 'app/rust_app_controller.dart';
+import 'discovery/discovery_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,14 +65,21 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
   }
 }
 
-class _AppHome extends StatelessWidget {
+class _AppHome extends StatefulWidget {
   const _AppHome({required this.controller});
 
   final AppController controller;
 
   @override
+  State<_AppHome> createState() => _AppHomeState();
+}
+
+class _AppHomeState extends State<_AppHome> {
+  int _selectedIndex = 1;
+
+  @override
   Widget build(BuildContext context) {
-    final state = controller.state;
+    final state = widget.controller.state;
     if (state.startupError != null) {
       return _StartupError(message: state.startupError!);
     }
@@ -94,7 +102,12 @@ class _AppHome extends StatelessWidget {
       body: Row(
         children: [
           NavigationRail(
-            selectedIndex: 4,
+            selectedIndex: _selectedIndex,
+            onDestinationSelected: (index) {
+              setState(() {
+                _selectedIndex = index;
+              });
+            },
             labelType: NavigationRailLabelType.all,
             destinations: const [
               NavigationRailDestination(
@@ -126,11 +139,27 @@ class _AppHome extends StatelessWidget {
           ),
           const VerticalDivider(width: 1),
           Expanded(
-            child: _SettingsPage(controller: controller, state: state),
+            child: switch (_selectedIndex) {
+              1 => DiscoveryPage(
+                controller: widget.controller,
+                state: state,
+              ),
+              4 => _SettingsPage(controller: widget.controller, state: state),
+              _ => const _PlannedPage(),
+            },
           ),
         ],
       ),
     );
+  }
+}
+
+class _PlannedPage extends StatelessWidget {
+  const _PlannedPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(child: Text('此功能将在后续任务中提供。'));
   }
 }
 

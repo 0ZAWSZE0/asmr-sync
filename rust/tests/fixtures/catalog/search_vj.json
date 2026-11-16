@@ -1,0 +1,23 @@
+{
+  "works": [
+    {
+      "id": 100000039,
+      "title": "喫茶ステラと死神の蝶 音声作品",
+      "circle_id": 100000039,
+      "name": "ゆずソフト",
+      "nsfw": true,
+      "release": "2024-04-01",
+      "has_subtitle": false,
+      "source_type": "DLSITE",
+      "source_id": "VJ01002074",
+      "circle": {
+        "id": 100000039,
+        "name": "ゆずソフト",
+        "source_id": "VG03026",
+        "source_type": "DLSITE"
+      },
+      "mainCoverUrl": "https://api.asmr.one/api/cover/100000039.jpg?type=main"
+    }
+  ],
+  "pagination": {"currentPage": 1, "pageSize": 20, "totalCount": 1}
+}

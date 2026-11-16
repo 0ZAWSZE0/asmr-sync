@@ -36,6 +36,21 @@ class FakeAppController extends AppController {
     _state = _state.copyWith(notice: '设置已保存');
     notifyListeners();
   }
+
+  @override
+  void setDiscoveryQueryDraft(String value) {
+    _state = _state.copyWith(discoveryQuery: value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> submitDiscovery() async {}
+
+  @override
+  Future<void> openWorkResult(String workId) async {}
+
+  @override
+  void closeWorkDetail() {}
 }
 
 void main() {
@@ -52,6 +67,8 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('设置'));
     await tester.pump();
 
     expect(find.text('ASMR Sync'), findsOneWidget);

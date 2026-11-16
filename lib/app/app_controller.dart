@@ -1,6 +1,63 @@
 import 'package:flutter/foundation.dart';
 
 @immutable
+class WorkSummaryView {
+  const WorkSummaryView({
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+  });
+
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+}
+
+@immutable
+class RemoteFileView {
+  const RemoteFileView({
+    required this.path,
+    required this.name,
+    required this.depth,
+    required this.isDirectory,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final String name;
+  final int depth;
+  final bool isDirectory;
+  final int sizeBytes;
+}
+
+@immutable
+class WorkDetailView {
+  const WorkDetailView({
+    required this.workId,
+    required this.title,
+    required this.circle,
+    required this.coverUrl,
+    required this.hasSubtitle,
+    required this.fileCount,
+    required this.totalSizeBytes,
+    required this.tree,
+  });
+
+  final String workId;
+  final String title;
+  final String circle;
+  final String coverUrl;
+  final bool hasSubtitle;
+  final int fileCount;
+  final int totalSizeBytes;
+  final List<RemoteFileView> tree;
+}
+
+@immutable
 class AppState {
   const AppState({
     this.initialized = false,
@@ -13,6 +70,12 @@ class AppState {
     this.dataDirectory = '',
     this.tempDirectory = '',
     this.databasePath = '',
+    this.discoveryQuery = '',
+    this.discoveryBusy = false,
+    this.discoveryError,
+    this.discoverySearchPerformed = false,
+    this.searchResults = const [],
+    this.selectedWork,
   });
 
   final bool initialized;
@@ -25,6 +88,12 @@ class AppState {
   final String dataDirectory;
   final String tempDirectory;
   final String databasePath;
+  final String discoveryQuery;
+  final bool discoveryBusy;
+  final String? discoveryError;
+  final bool discoverySearchPerformed;
+  final List<WorkSummaryView> searchResults;
+  final WorkDetailView? selectedWork;
 
   AppState copyWith({
     bool? initialized,
@@ -37,7 +106,15 @@ class AppState {
     String? dataDirectory,
     String? tempDirectory,
     String? databasePath,
+    String? discoveryQuery,
+    bool? discoveryBusy,
+    String? discoveryError,
+    bool? discoverySearchPerformed,
+    List<WorkSummaryView>? searchResults,
+    WorkDetailView? selectedWork,
     bool clearMessages = false,
+    bool clearDiscoveryError = false,
+    bool clearSelectedWork = false,
   }) {
     return AppState(
       initialized: initialized ?? this.initialized,
@@ -50,6 +127,17 @@ class AppState {
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
       databasePath: databasePath ?? this.databasePath,
+      discoveryQuery: discoveryQuery ?? this.discoveryQuery,
+      discoveryBusy: discoveryBusy ?? this.discoveryBusy,
+      discoveryError: clearDiscoveryError
+          ? null
+          : discoveryError ?? this.discoveryError,
+      discoverySearchPerformed:
+          discoverySearchPerformed ?? this.discoverySearchPerformed,
+      searchResults: searchResults ?? this.searchResults,
+      selectedWork: clearSelectedWork
+          ? null
+          : selectedWork ?? this.selectedWork,
     );
   }
 }
@@ -64,4 +152,12 @@ abstract class AppController extends ChangeNotifier {
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
+
+  void setDiscoveryQueryDraft(String value);
+
+  Future<void> submitDiscovery();
+
+  Future<void> openWorkResult(String workId);
+
+  void closeWorkDetail();
 }

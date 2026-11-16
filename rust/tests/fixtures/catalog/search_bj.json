@@ -1,0 +1,23 @@
+{
+  "works": [
+    {
+      "id": 200000001,
+      "title": "BOOTH 作品",
+      "circle_id": 200000001,
+      "name": "サークル",
+      "nsfw": false,
+      "release": "2025-01-01",
+      "has_subtitle": false,
+      "source_type": "BOOTH",
+      "source_id": "BJ01002074",
+      "circle": {
+        "id": 200000001,
+        "name": "サークル",
+        "source_id": "BG000001",
+        "source_type": "BOOTH"
+      },
+      "mainCoverUrl": "https://api.asmr.one/api/cover/200000001.jpg?type=main"
+    }
+  ],
+  "pagination": {"currentPage": 1, "pageSize": 20, "totalCount": 1}
+}
