@@ -142,10 +142,37 @@ fn saving_valid_settings_persists_and_leaves_library_root_clean() {
 }
 
 #[test]
+fn saving_settings_allows_an_empty_finalize_directory_for_overlay_only_use() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let saved = api
+        .save_settings(library_root.to_string_lossy().into_owned(), String::new())
+        .expect("Library Root only settings should be accepted");
+
+    assert_eq!(
+        saved.settings.library_root.as_deref(),
+        Some(library_root.to_string_lossy().as_ref())
+    );
+    assert_eq!(saved.settings.finalize_directory, None);
+    assert_eq!(
+        std::fs::read_dir(&library_root)
+            .expect("library root")
+            .count(),
+        0,
+        "saving settings without finalize must not write inside the Library Root"
+    );
+
+    let restarted = initialize_test_api(program_dir.path()).expect("application should restart");
+    assert_eq!(restarted.snapshot().settings, saved.settings);
+}
+
+#[test]
 fn saving_settings_rejects_finalize_directory_inside_library_root() {
     let program_dir = TempDir::new().expect("program directory");
     let library_root = program_dir.path().join("library");
-    let finalize_directory = library_root.join("_finalize");
+    let finalize_directory = library_root.join("_finalize/stage");
 
     let api = initialize_test_api(program_dir.path()).expect("application should initialize");
     let error = api
@@ -156,13 +183,50 @@ fn saving_settings_rejects_finalize_directory_inside_library_root() {
         .expect_err("finalize directory inside the Library Root must be rejected");
 
     assert_eq!(error.code, "invalid_finalize_directory");
-    let library_entry_count = std::fs::read_dir(&library_root)
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(
-        library_entry_count, 0,
-        "a rejected finalize directory must not be left inside the Library Root"
+    assert!(
+        !library_root.exists(),
+        "lexical finalize validation must happen before any directory is created"
     );
+
+    std::fs::create_dir(&library_root).expect("library root");
+    std::fs::write(library_root.join("RJ01700554"), b"sentinel").expect("library sentinel");
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect_err("finalize directory inside the Library Root must remain rejected");
+    assert_eq!(error.code, "invalid_finalize_directory");
+    let library_entries = std::fs::read_dir(&library_root)
+        .expect("library root")
+        .map(|entry| entry.expect("library entry").file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        library_entries,
+        vec![std::ffi::OsString::from("RJ01700554")],
+        "a rejected nested finalize path must leave the Library Root unchanged"
+    );
+    assert!(!library_root.join("_finalize").exists());
+}
+
+#[test]
+fn saving_settings_rejects_dotdot_paths_that_resolve_inside_library_root() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir
+        .path()
+        .join("library/../library/_finalize/stage");
+
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    let error = api
+        .save_settings(
+            library_root.to_string_lossy().into_owned(),
+            finalize_directory.to_string_lossy().into_owned(),
+        )
+        .expect_err("a lexically normalized finalize path inside the Library Root must fail");
+
+    assert_eq!(error.code, "invalid_finalize_directory");
+    assert!(!library_root.exists());
 }
 
 #[test]

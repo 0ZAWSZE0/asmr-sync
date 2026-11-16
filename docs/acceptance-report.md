@@ -1,10 +1,10 @@
 # ASMR Sync Ticket 15 验收报告
 
 - **验收日期**: 2026-11-16（Asia/Shanghai）
-- **分支**: `review/final-fixes`
-- **基线**: `71aa52f` (`feature/asmr-sync`)
+- **分支**: `review/rereview-fixes`
+- **基线**: `7738189` (`feature/asmr-sync`)
 - **环境**: Windows 11 `10.0.26100.9711` x64；Flutter 3.50.0 stable / Dart 3.14.0；Rust/Cargo 1.96.0
-- **结论**: 最终 review findings A–H 的修复、自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
+- **结论**: 前次 review findings A–H 与最终 re-review 的五个 material findings 已修复，离线自动验收、release 构建和便携打包通过；真实 Windows 托盘、通知、自启、Credential Manager、SMB/finalize 与 Kikoeru 扫描仍需人工 smoke，不能据此宣称已全部验收。最终修复包尚未重新执行 GUI 启动 smoke。
 
 ## 1. 自动验收结果
 
@@ -13,8 +13,8 @@
 | `flutter pub get` | 通过 |
 | `cargo fmt --manifest-path rust/Cargo.toml -- --check` | 通过，无差异 |
 | `cargo check --manifest-path rust/Cargo.toml --locked` | 通过 |
-| `cargo test --manifest-path rust/Cargo.toml --locked` | **136 passed, 0 failed**；另有 0 个 doc test |
-| `flutter test` | **82 passed, 0 failed** |
+| `cargo test --manifest-path rust/Cargo.toml --locked` | **143 passed, 0 failed**；另有 0 个 doc test |
+| `flutter test` | **85 passed, 0 failed** |
 | `flutter analyze` | `No issues found` |
 | `flutter build windows --release` | 通过，产物 `build/windows/x64/runner/Release/asmr_sync.exe` |
 
@@ -82,6 +82,32 @@ cover.jpg
 `home is the default page and summarizes operational work`、
 `downloads page exposes queue speed progress and task controls`。
 
+## 2.2 最终 Re-review 修复
+
+针对 `7738189` 之后的最终 standards/spec re-review，修复并验证以下五个 material findings：
+
+- **Overlay 可在无 finalize 时通过正常设置流程使用**：`save_settings(library_root, "")` 保存 `finalize_directory=None`，不创建或验证 finalize；设置页显示可选 finalize 和用途说明。已有 Work Root 的 Manual Overlay 可完成；新 Work 在创建任务、写入 staging 或发起网络请求前返回 `invalid_download_settings`。
+- **被拒绝的嵌套 finalize 不污染 Library Root**：finalize 绝对路径与父目录规则在任何目录创建前校验；Library Root 内路径、父目录本身、Library Root parent 外路径均直接拒绝。创建后的 canonical/同卷校验失败时，只移除本次创建且仍为空的目录链。
+- **Overlay 替换暂存移出 Work Root**：替换文件先复制到 `LibraryRoot.parent/.asmr-sync-overlay/<task-id>/`，确认同卷、canonical 路径位于 Library Root 外且大小一致后，再原子替换目标文件。成功、失败、取消、暂停和重启清理外部暂存；清理不递归扫描 Library Root。
+- **跨来源去重只消费 accepted 候选**：来源过滤、既有候选、Library Root/已下载检查和音频规划通过后才写入 `seen_work_ids`。被热门来源过滤的 Work 仍可被保存搜索/播放列表接受；多个 accepted 出现仍按首次来源去重。
+- **Downloads 待处理语义**：保留 pending/active/completed/failed/skipped 候选记录，但“待处理”计数只统计 pending；活动显示“活动 · 状态”，completed/failed/skipped 显示“历史 · 状态”，操作按钮仍只对 pending 可见。
+
+关键回归测试：
+
+```text
+saving_settings_allows_an_empty_finalize_directory_for_overlay_only_use
+saving_settings_rejects_finalize_directory_inside_library_root
+saving_settings_rejects_dotdot_paths_that_resolve_inside_library_root
+overlay_download_starts_without_a_saved_finalize_directory
+new_work_without_finalize_fails_before_task_or_network_access
+overlay_replacement_staging_stays_outside_the_work_root_during_finalize
+restart_cleans_orphaned_overlay_staging_without_touching_library_work_roots
+filtered_source_occurrence_does_not_consume_cross_source_deduplication
+accepted_cross_source_duplicate_keeps_only_the_first_source
+```
+
+Flutter widget 回归覆盖无 finalize 设置保存，以及 pending/active/completed/failed 混合队列的待处理计数与历史标签。
+
 ## 3. 失败恢复覆盖
 
 | 场景 | 自动化测试与结果 |
@@ -133,7 +159,7 @@ D:\code\asmr-worktrees\review-fixes\output\release\asmr-sync-1.0.0-windows-x64.z
 SHA-256：
 
 ```text
-e9dfc5e9c8005fccd57fa9203b14e3b3d37f602c0ad7785615457f9f3a2e4599
+107e22e7ad96ce665b50608c387870d99d44e48593d4df62cd86bb58b7dccb21
 ```
 
 包内已验证存在：

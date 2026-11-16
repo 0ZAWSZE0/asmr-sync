@@ -1420,5 +1420,9 @@ mod tests {
             .expect_err("different volumes must be rejected");
 
         assert_eq!(error.code, "different_volumes");
+        assert!(
+            !finalize_directory.exists(),
+            "a volume-validation failure must remove the finalize directory created by this call"
+        );
     }
 }

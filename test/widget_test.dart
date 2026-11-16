@@ -1089,7 +1089,7 @@ void main() {
 
     expect(find.text('ASMR Sync'), findsOneWidget);
     expect(find.text('媒体库根目录'), findsOneWidget);
-    expect(find.text('网络盘最终目录'), findsOneWidget);
+    expect(find.text('网络盘最终目录（可选）'), findsOneWidget);
     expect(find.text(r'D:\Media\ASMR'), findsOneWidget);
     expect(find.text(r'D:\Media\ASMR-finalize'), findsOneWidget);
 
@@ -1109,6 +1109,37 @@ void main() {
 
     expect(controller.savedLibraryRoot, r'E:\Kikoeru');
     expect(controller.savedFinalizeDirectory, r'E:\Kikoeru-finalize');
+    expect(find.text('设置已保存'), findsOneWidget);
+  });
+
+  testWidgets('Library Root can be saved without finalize for Overlay only', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      const AppState(initialized: true, libraryRoot: r'D:\Media\ASMR'),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
+
+    expect(find.text('网络盘最终目录（可选）'), findsOneWidget);
+    expect(
+      find.text(
+        '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
+      ),
+      findsOneWidget,
+    );
+
+    final saveButton = find.byKey(const Key('saveSettingsButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.tap(saveButton);
+    await tester.pump();
+
+    expect(controller.savedLibraryRoot, r'D:\Media\ASMR');
+    expect(controller.savedFinalizeDirectory, isEmpty);
     expect(find.text('设置已保存'), findsOneWidget);
   });
 
@@ -1561,7 +1592,7 @@ void main() {
       await tester.tap(find.text('下载'));
       await tester.pump();
 
-      expect(find.textContaining('待处理候选'), findsOneWidget);
+      expect(find.textContaining('待处理 1'), findsOneWidget);
       expect(
         find.byKey(const Key('automaticCandidateBudgetStatus')),
         findsOneWidget,
@@ -1652,6 +1683,86 @@ void main() {
     expect(find.byKey(const Key('candidateProgressBytes-8')), findsOneWidget);
     expect(find.byKey(const Key('downloadAutomaticCandidate-8')), findsNothing);
   });
+
+  testWidgets(
+    'download candidate queue counts only pending work as pending while keeping history',
+    (tester) async {
+      AutomaticCandidate candidate(String workId, String title) {
+        return AutomaticCandidate(
+          source: AutomaticSourceKind.popular,
+          sourceKey: 'popular',
+          sourceLabel: '热门',
+          sourceRank: 0,
+          workId: workId,
+          title: title,
+          circle: 'Fixture circle',
+          coverUrl: '',
+          hasSubtitle: true,
+          tags: const [],
+          voiceActors: const [],
+          status: AutomaticCandidateStatus.included,
+          filterReasons: const [],
+          excludedFiles: const [],
+          estimatedSizeBytes: 1024,
+          sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+        );
+      }
+
+      AutomaticCandidateQueueItem item(
+        int queueId,
+        AutomaticCandidateQueueStatus status,
+      ) {
+        return AutomaticCandidateQueueItem(
+          queueId: queueId,
+          candidate: candidate('RJ0170100$queueId', '候选 $queueId'),
+          status: status,
+          plannedPaths: const ['track.mp3'],
+          plannedCount: 1,
+          plannedSizeBytes: 1024,
+        );
+      }
+
+      final controller = FakeAppController(
+        AppState(
+          initialized: true,
+          automaticCandidateQueue: [
+            item(1, AutomaticCandidateQueueStatus.pending),
+            item(2, AutomaticCandidateQueueStatus.active),
+            item(3, AutomaticCandidateQueueStatus.completed),
+            item(4, AutomaticCandidateQueueStatus.failed),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('下载'));
+      await tester.pump();
+
+      expect(find.text('候选队列（4）'), findsOneWidget);
+      expect(find.textContaining('待处理 1'), findsOneWidget);
+      expect(find.text('活动 · 下载中'), findsOneWidget);
+      expect(find.text('历史 · 已完成'), findsOneWidget);
+      expect(find.text('历史 · 失败'), findsOneWidget);
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-2')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-3')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-4')),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets('user can configure and save the daily automatic schedule', (
     tester,

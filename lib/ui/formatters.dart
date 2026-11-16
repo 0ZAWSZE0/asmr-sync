@@ -84,6 +84,20 @@ String automaticCandidateQueueStatusLabel(
   };
 }
 
+String automaticCandidateQueueDisplayLabel(
+  AutomaticCandidateQueueStatus status,
+) {
+  final label = automaticCandidateQueueStatusLabel(status);
+  return switch (status) {
+    AutomaticCandidateQueueStatus.pending => label,
+    AutomaticCandidateQueueStatus.active ||
+    AutomaticCandidateQueueStatus.finalizing => '活动 · $label',
+    AutomaticCandidateQueueStatus.completed ||
+    AutomaticCandidateQueueStatus.failed ||
+    AutomaticCandidateQueueStatus.skipped => '历史 · $label',
+  };
+}
+
 String localizedAutomaticSourceMessage(AutomaticSourceResult source) {
   final message = source.message;
   if (message != null && containsChinese(message)) {

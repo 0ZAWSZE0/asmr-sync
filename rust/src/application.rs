@@ -1797,28 +1797,6 @@ impl ApplicationCore {
             );
             let work_id = view.work_id.clone();
 
-            if !seen_work_ids.insert(work_id.clone()) {
-                skipped.push(AutomaticCandidateSkipView {
-                    reason: format!(
-                        "本作品已由先扫描到的来源加入本次候选，{} 的后续出现按重复记录。",
-                        view.source_label
-                    ),
-                    candidate: view,
-                    kind: AutomaticCandidateSkipKind::Duplicate,
-                });
-                continue;
-            }
-            if let Some(existing) = existing_by_work_id.get(&work_id) {
-                skipped.push(AutomaticCandidateSkipView {
-                    reason: format!(
-                        "该 Work ID 已有{}候选，既有状态、payload 和任务关联保持不变。",
-                        automatic_candidate_queue_status_label(existing.status)
-                    ),
-                    candidate: view,
-                    kind: AutomaticCandidateSkipKind::Duplicate,
-                });
-                continue;
-            }
             if view.status != AutomaticCandidateStatus::Included {
                 let reason = if view.filter_reasons.is_empty() {
                     "该作品未通过来源筛选。".to_owned()
@@ -1833,6 +1811,17 @@ impl ApplicationCore {
                     candidate: view,
                     kind: AutomaticCandidateSkipKind::Filtered,
                     reason,
+                });
+                continue;
+            }
+            if let Some(existing) = existing_by_work_id.get(&work_id) {
+                skipped.push(AutomaticCandidateSkipView {
+                    reason: format!(
+                        "该 Work ID 已有{}候选，既有状态、payload 和任务关联保持不变。",
+                        automatic_candidate_queue_status_label(existing.status)
+                    ),
+                    candidate: view,
+                    kind: AutomaticCandidateSkipKind::Duplicate,
                 });
                 continue;
             }
@@ -1878,6 +1867,17 @@ impl ApplicationCore {
 
             match crate::download::plan_audio_priority_selection_with_exclusions(&work, &rules) {
                 Ok(planned_selection) => {
+                    if !seen_work_ids.insert(work_id.clone()) {
+                        skipped.push(AutomaticCandidateSkipView {
+                            reason: format!(
+                                "本作品已由先扫描到的来源加入本次候选，{} 的后续出现按重复记录。",
+                                view.source_label
+                            ),
+                            candidate: view,
+                            kind: AutomaticCandidateSkipKind::Duplicate,
+                        });
+                        continue;
+                    }
                     view.estimated_size_bytes = Some(planned_selection.selected_size_bytes);
                     view.size_basis = CandidateSizeBasis::PlannedSelection;
                     planned.push(PlannedAutomaticCandidate {
@@ -2292,6 +2292,8 @@ impl ApplicationCore {
         library_root: String,
         finalize_directory: String,
     ) -> Result<AppSnapshot, AppError> {
+        let library_root = library_root.trim().to_owned();
+        let finalize_directory = finalize_directory.trim().to_owned();
         let absolute_library = absolute_configured_path(&library_root, "Library Root")?;
         let absolute_data = std::path::absolute(&self.data_directory).map_err(|error| {
             AppError::new(
@@ -2306,10 +2308,14 @@ impl ApplicationCore {
             ));
         }
 
-        let library_path = validate_configured_directory(&library_root, "Library Root")?;
-        let finalize_existed = Path::new(&finalize_directory).exists();
-        let finalize_path =
-            validate_configured_directory(&finalize_directory, "finalize directory")?;
+        let absolute_finalize = if finalize_directory.is_empty() {
+            None
+        } else {
+            let path = absolute_configured_path(&finalize_directory, "finalize directory")?;
+            validate_finalize_location(&absolute_library, &path)?;
+            Some(path)
+        };
+        let library_path = validate_configured_directory(Path::new(&library_root), "Library Root")?;
         let canonical_data = fs::canonicalize(&self.data_directory).map_err(|error| {
             AppError::new(
                 "storage_unavailable",
@@ -2323,11 +2329,21 @@ impl ApplicationCore {
                 "The Library Root cannot contain the application data directory.",
             ));
         }
-        if let Err(error) = self.validate_finalize_storage(&library_path, &finalize_path) {
-            if !finalize_existed {
-                let _ = fs::remove_dir(&finalize_path);
+
+        if let Some(absolute_finalize) = absolute_finalize {
+            let created_directories = missing_directory_chain(&absolute_finalize);
+            let finalize_path =
+                match validate_configured_directory(&absolute_finalize, "finalize directory") {
+                    Ok(path) => path,
+                    Err(error) => {
+                        cleanup_created_directories(&created_directories);
+                        return Err(error);
+                    }
+                };
+            if let Err(error) = self.validate_finalize_storage(&library_path, &finalize_path) {
+                cleanup_created_directories(&created_directories);
+                return Err(error);
             }
-            return Err(error);
         }
 
         let current_settings = self
@@ -2337,7 +2353,7 @@ impl ApplicationCore {
             .clone();
         let settings = SettingsView {
             library_root: Some(library_root),
-            finalize_directory: Some(finalize_directory),
+            finalize_directory: (!finalize_directory.is_empty()).then_some(finalize_directory),
             download: current_settings.download,
             auto_start_enabled: current_settings.auto_start_enabled,
             notifications_enabled: current_settings.notifications_enabled,
@@ -2388,20 +2404,7 @@ impl ApplicationCore {
         library_path: &Path,
         finalize_path: &Path,
     ) -> Result<(), AppError> {
-        let library_parent = library_path.parent().ok_or_else(|| {
-            AppError::new(
-                "invalid_finalize_directory",
-                "The Library Root must have a parent directory for the finalize directory.",
-            )
-        })?;
-        if path_is_same_or_descendant(finalize_path, library_path)
-            || !path_is_strictly_below(finalize_path, library_parent)
-        {
-            return Err(AppError::new(
-                "invalid_finalize_directory",
-                "The finalize directory must be outside the Library Root and beneath the Library Root parent directory.",
-            ));
-        }
+        validate_finalize_location(library_path, finalize_path)?;
 
         let library_volume = self.volume_resolver.volume_key(library_path)?;
         let finalize_volume = self.volume_resolver.volume_key(finalize_path)?;
@@ -3639,7 +3642,8 @@ fn exclusion_rule_storage_error(error: rusqlite::Error) -> AppError {
 
 fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
     let library_root = read_setting(connection, "library_root")?;
-    let finalize_directory = read_setting(connection, "finalize_directory")?;
+    let finalize_directory =
+        read_setting(connection, "finalize_directory")?.filter(|value| !value.trim().is_empty());
     let defaults = DownloadSettingsView::default();
     let download = DownloadSettingsView {
         max_concurrent_works: read_i32_setting(
@@ -3940,7 +3944,7 @@ fn read_setting(connection: &Connection, key: &str) -> Result<Option<String>, Ap
 }
 
 #[cfg(windows)]
-fn platform_volume_key(path: &Path) -> Result<String, AppError> {
+pub(crate) fn platform_volume_key(path: &Path) -> Result<String, AppError> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
 
@@ -3972,7 +3976,7 @@ fn platform_volume_key(path: &Path) -> Result<String, AppError> {
 }
 
 #[cfg(not(windows))]
-fn platform_volume_key(path: &Path) -> Result<String, AppError> {
+pub(crate) fn platform_volume_key(path: &Path) -> Result<String, AppError> {
     use std::os::unix::fs::MetadataExt;
 
     let metadata = fs::metadata(path).map_err(|error| {
@@ -4029,18 +4033,49 @@ fn path_component_eq(left: Component<'_>, right: Component<'_>) -> bool {
     left == right
 }
 
-fn validate_configured_directory(path: &str, label: &str) -> Result<PathBuf, AppError> {
-    if path.trim().is_empty() {
+fn validate_finalize_location(library_path: &Path, finalize_path: &Path) -> Result<(), AppError> {
+    let library_parent = library_path.parent().ok_or_else(|| {
+        AppError::new(
+            "invalid_finalize_directory",
+            "The Library Root must have a parent directory for the finalize directory.",
+        )
+    })?;
+    if path_is_same_or_descendant(finalize_path, library_path)
+        || !path_is_strictly_below(finalize_path, library_parent)
+    {
         return Err(AppError::new(
-            "invalid_settings",
-            format!("{label} cannot be empty."),
+            "invalid_finalize_directory",
+            "The finalize directory must be outside the Library Root and beneath the Library Root parent directory.",
         ));
     }
-    ensure_writable_directory(Path::new(path))?;
+    Ok(())
+}
+
+fn missing_directory_chain(path: &Path) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut current = Some(path);
+    while let Some(candidate) = current {
+        if candidate.exists() {
+            break;
+        }
+        missing.push(candidate.to_owned());
+        current = candidate.parent();
+    }
+    missing
+}
+
+fn cleanup_created_directories(created_directories: &[PathBuf]) {
+    for directory in created_directories {
+        let _ = fs::remove_dir(directory);
+    }
+}
+
+fn validate_configured_directory(path: &Path, label: &str) -> Result<PathBuf, AppError> {
+    ensure_writable_directory(path)?;
     fs::canonicalize(path).map_err(|error| {
         AppError::new(
             "invalid_settings",
-            format!("Cannot resolve {label} at {path}: {error}"),
+            format!("Cannot resolve {label} at {}: {error}", path.display()),
         )
     })
 }

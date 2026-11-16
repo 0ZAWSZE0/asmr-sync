@@ -1243,7 +1243,10 @@ class _SettingsPageState extends State<_SettingsPage> {
                           onChanged: widget.controller.setLibraryRootDraft,
                         ),
                         const SizedBox(height: 24),
-                        Text('网络盘最终目录', style: theme.textTheme.titleMedium),
+                        Text(
+                          '网络盘最终目录（可选）',
+                          style: theme.textTheme.titleMedium,
+                        ),
                         const SizedBox(height: 8),
                         TextField(
                           key: const Key('finalizeDirectoryField'),
@@ -1252,7 +1255,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                           decoration: const InputDecoration(
                             border: OutlineInputBorder(),
                             hintText: r'例如：Z:\Kikoeru-finalize',
-                            helperText: '必须与媒体库根目录位于同一磁盘卷，并且不能位于媒体库根目录内部。',
+                            helperText:
+                                '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
                           ),
                           onChanged:
                               widget.controller.setFinalizeDirectoryDraft,
