@@ -159,7 +159,7 @@ D:\code\asmr\output\release\asmr-sync-1.0.0-windows-x64.zip.sha256
 SHA-256：
 
 ```text
-a5cb1fb4ce8592642f840fc4cdab425a3d92ca16f7e9d6ab2f7a8b4c2f83656d
+268db1c251fe4970e5d9cd2fe28808eb25850f30deea7e12adfdd00b554c6c25
 ```
 
 包内已验证存在：
