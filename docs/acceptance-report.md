@@ -267,7 +267,8 @@ Overlay 与排除规则：
 - `flutter analyze`：`No issues found`
 - `cargo test --manifest-path rust/Cargo.toml --locked`：**143 passed, 0 failed**
 - `flutter build windows --release`：通过
-- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`、`flow-first-save-fixed-final.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
+- 最终重建的 portable 包从全新数据目录启动并通过首次保存 smoke，4 秒内显示“设置已保存”。
+- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`、`flow-first-save-fixed-final.png`、`flow-final-package-save.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
 
 仍未验证：真实 SMB/Kikoeru、高 DPI、真实托盘/通知/自启注册效果的长期稳定性。
 
