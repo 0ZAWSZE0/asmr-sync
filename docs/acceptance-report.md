@@ -255,8 +255,9 @@ Overlay 与排除规则：
 - 首次复验发现：命中排除规则后打开作品会报“读取作品信息失败”。debug 栈定位为 `Map.unmodifiable` 中 `List.unmodifiable` 被推断为 `List<dynamic>` 并触发运行时类型转换。已改为强类型不可变列表并增加回归测试。
 - 修复后同一作品可正常打开；手动点击 `.png` 扩展名后选择恢复为 17/17，目标文件显示“临时覆盖 · 命中规则：.png”，证明手动任务可临时覆盖全局排除规则。
 
-本轮发现并修复的其他 UI 问题：
+本轮发现并修复的其他 UI/核心问题：
 
+- 全新便携数据首次保存设置时，Library Root 与 finalize 已写入 SQLite，但按钮长期保持忙碌且不显示“设置已保存”。debug 日志定位到 Rust `apply_log_retention` 在同一调用中重复锁定设置互斥量形成自死锁；已改为单次短锁读取两个布尔值，并补充合法保留期成功路径测试。修复后真实 UI 立即显示“设置已保存”。
 - 下载管理中的暂停任务曾显示“操作失败，请稍后重试（错误码：download_paused）”；已增加专用中性文案。
 - 发现页曾显示上一个作品的完成/进度卡；已按当前 Work ID 过滤，并在其他作品活动下载时显示阻塞说明。
 
@@ -264,8 +265,9 @@ Overlay 与排除规则：
 
 - `flutter test`：**90 passed, 0 failed**
 - `flutter analyze`：`No issues found`
+- `cargo test --manifest-path rust/Cargo.toml --locked`：**143 passed, 0 failed**
 - `flutter build windows --release`：通过
-- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
+- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`、`flow-first-save-fixed-final.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
 
 仍未验证：真实 SMB/Kikoeru、高 DPI、真实托盘/通知/自启注册效果的长期稳定性。
 

@@ -2514,17 +2514,15 @@ impl ApplicationCore {
 
     pub(crate) fn apply_log_retention(&self, days: i32) -> Result<AppSnapshot, AppError> {
         validate_retention_days(days)?;
-        let snapshot = self.save_desktop_preferences(
-            self.settings
+        let (auto_start_enabled, notifications_enabled) = {
+            let settings = self
+                .settings
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .auto_start_enabled,
-            self.settings
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .notifications_enabled,
-            days,
-        )?;
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (settings.auto_start_enabled, settings.notifications_enabled)
+        };
+        let snapshot =
+            self.save_desktop_preferences(auto_start_enabled, notifications_enabled, days)?;
         self.logs.apply_retention(days)?;
         Ok(snapshot)
     }

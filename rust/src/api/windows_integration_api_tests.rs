@@ -74,6 +74,11 @@ fn desktop_preferences_persist_and_retention_rejects_values_outside_1_to_365() {
     assert!(!saved.settings.notifications_enabled);
     assert_eq!(saved.settings.log_retention_days, 7);
 
+    let retained = api
+        .apply_log_retention(7)
+        .expect("a valid retention window should complete without deadlocking");
+    assert_eq!(retained.settings.log_retention_days, 7);
+
     let zero = api
         .apply_log_retention(0)
         .expect_err("zero retention must be rejected");
