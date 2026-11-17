@@ -14,7 +14,7 @@
 | `cargo fmt --manifest-path rust/Cargo.toml -- --check` | 通过，无差异 |
 | `cargo check --manifest-path rust/Cargo.toml --locked` | 通过 |
 | `cargo test --manifest-path rust/Cargo.toml --locked` | **143 passed, 0 failed**；另有 0 个 doc test |
-| `flutter test` | **85 passed, 0 failed** |
+| `flutter test` | **90 passed, 0 failed** |
 | `flutter analyze` | `No issues found` |
 | `flutter build windows --release` | 通过，产物 `build/windows/x64/runner/Release/asmr_sync.exe` |
 
@@ -223,6 +223,51 @@ D:\code\asmr\output\visual\05-settings.png
 ```
 
 本轮检查结论：在 1264x681 客户区下，五个页面的中文层级、导航选中态、主要按钮、表单字段和空态没有发现明显重叠、截断或不可读问题。此次截图时账号处于未登录状态，候选/下载/规则均为空态；未验证 live 数据填充、弹窗、极端滚动、高 DPI、深色模式或窗口缩放。截图目录属于本地 ignored 构建产物，不进入 source diff 或 release ZIP。
+
+### 5.2 登录后真实下载流程复验（2026-11-17）
+
+在用户已登录 ASMR.one 的真实 portable 应用上，使用本地同卷测试目录完成以下桌面 UI 流程：
+
+- Library Root：`D:\ASMR-Sync-Test\Library`
+- finalize：`D:\ASMR-Sync-Test\finalize`
+- 本轮使用本地 D 盘验证同卷 finalize，**不代表** SMB/网络盘或 Kikoeru 扫描已验收。
+
+手动下载：
+
+- 搜索并打开真实作品 `RJ01332754`。
+- Remote File Tree 共 6 个文件；使用“按音频优先级选择”后选择 5/6，选中大小 30.8 MiB，WAV 及其关联选择被排除。
+- 下载任务完成后，`Library/RJ01332754` 严格包含 1 个 MP3、2 个 PNG、2 个 TXT；没有 WAV、`.part`、manifest、SQLite、日志或下载器状态文件。
+- `finalize` 与本应用 `temp/` 在完成后为空。
+
+自动来源与恢复：
+
+- Rules 中开启热门来源、Top N=1、仅保留带字幕作品。
+- 刷新后生成候选 `RJ01723457`，来源顺序 #2，33 个文件，预计 674.4 MiB。
+- 实际执行时下载到 6/33 后暂停；暂存目录保留完整文件与 `.part`，媒体库和 finalize 仍无半成品 Work Root。
+- 强制重启应用后，下载管理中恢复为“已暂停”且进度、暂存路径和文件数一致；继续后完成 33/33。
+- 完成目录严格包含 12 个 MP3、12 个 VTT、6 个 TXT、3 个 JPG，没有 WAV、临时文件或下载器元数据；`temp/` 与 `finalize/` 清理完成。
+- Top N=2 再次刷新时生成 1 个新 pending，并将已在队列中的 `RJ01723457` 放入“已跳过”，原因显示为“重复或已在队列”；pending 候选删除操作通过。
+
+Overlay 与排除规则：
+
+- 对已有 `RJ01332754` 执行 5 文件 Overlay；任务状态记录 `overlay=True`，目标文件被直接替换，未选择的 WAV 未出现，外部 Overlay 暂存和程序暂存均清理。
+- 添加 `.png` 全局排除规则后，重启后规则仍存在；作品默认选择为 4/6，两个 PNG 显示“已排除 · 命中规则：.png”。
+- 首次复验发现：命中排除规则后打开作品会报“读取作品信息失败”。debug 栈定位为 `Map.unmodifiable` 中 `List.unmodifiable` 被推断为 `List<dynamic>` 并触发运行时类型转换。已改为强类型不可变列表并增加回归测试。
+- 修复后同一作品可正常打开；手动点击 `.png` 扩展名后选择恢复为 17/17，目标文件显示“临时覆盖 · 命中规则：.png”，证明手动任务可临时覆盖全局排除规则。
+
+本轮发现并修复的其他 UI 问题：
+
+- 下载管理中的暂停任务曾显示“操作失败，请稍后重试（错误码：download_paused）”；已增加专用中性文案。
+- 发现页曾显示上一个作品的完成/进度卡；已按当前 Work ID 过滤，并在其他作品活动下载时显示阻塞说明。
+
+本轮验证结果：
+
+- `flutter test`：**90 passed, 0 failed**
+- `flutter analyze`：`No issues found`
+- `flutter build windows --release`：通过
+- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
+
+仍未验证：真实 SMB/Kikoeru、高 DPI、真实托盘/通知/自启注册效果的长期稳定性。
 
 ## 6. 仍需用户人工 smoke
 
