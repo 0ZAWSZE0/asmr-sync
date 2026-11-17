@@ -258,6 +258,7 @@ Overlay 与排除规则：
 本轮发现并修复的其他 UI/核心问题：
 
 - 全新便携数据首次保存设置时，Library Root 与 finalize 已写入 SQLite，但按钮长期保持忙碌且不显示“设置已保存”。debug 日志定位到 Rust `apply_log_retention` 在同一调用中重复锁定设置互斥量形成自死锁；已改为单次短锁读取两个布尔值，并补充合法保留期成功路径测试。修复后真实 UI 立即显示“设置已保存”。
+- 最终 portable 包在设置页关闭“登录 Windows 后自动启动”并保存后，HKCU Run 条目被删除；重新开启并保存后，条目恢复为 `D:\code\asmr\output\portable\asmr-sync\asmr_sync.exe --autostart`。
 - 下载管理中的暂停任务曾显示“操作失败，请稍后重试（错误码：download_paused）”；已增加专用中性文案。
 - 发现页曾显示上一个作品的完成/进度卡；已按当前 Work ID 过滤，并在其他作品活动下载时显示阻塞说明。
 
@@ -268,9 +269,9 @@ Overlay 与排除规则：
 - `cargo test --manifest-path rust/Cargo.toml --locked`：**143 passed, 0 failed**
 - `flutter build windows --release`：通过
 - 最终重建的 portable 包从全新数据目录启动并通过首次保存 smoke，4 秒内显示“设置已保存”。
-- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`、`flow-first-save-fixed-final.png`、`flow-final-package-save.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
+- 真实 UI 截图保存在 `D:\code\asmr\output\visual\`，包括 `flow-exclusion-fixed.png`、`flow-manual-override-marker.png`、`flow-stale-task-fixed.png`、`flow-first-save-fixed-final.png`、`flow-final-package-save.png`、`flow-autostart-off-state2.png`、`flow-autostart-on-restored.png`；暂停专用文案由 `bridge_error_messages_test` 回归覆盖。
 
-仍未验证：真实 SMB/Kikoeru、高 DPI、真实托盘/通知/自启注册效果的长期稳定性。
+仍未验证：真实注销/登录后的自动启动、真实托盘/通知中心交互、SMB/Kikoeru 与高 DPI。
 
 ## 6. 仍需用户人工 smoke
 
