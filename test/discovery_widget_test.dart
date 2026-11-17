@@ -430,6 +430,86 @@ void main() {
     },
   );
 
+  testWidgets('work detail ignores an unrelated completed download task', (
+    tester,
+  ) async {
+    const unrelatedTask = DownloadTaskView(
+      taskId: 'task-other',
+      workId: 'RJ01723457',
+      state: DownloadTaskState.completed,
+      completedFiles: 33,
+      totalFiles: 33,
+      transferredBytes: 674,
+      totalBytes: 674,
+      currentFileBytes: 0,
+      currentFileSizeBytes: 0,
+      activeFiles: 0,
+      retryAttempt: 0,
+      maxRetries: 3,
+    );
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        selectedWork: detail,
+        downloadTask: unrelatedTask,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.byKey(const Key('downloadOverallProgress')), findsNothing);
+    expect(find.byKey(const Key('downloadCompleted')), findsNothing);
+    expect(find.byKey(const Key('downloadWorkButton')), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('downloadModeTitle'))).data,
+      '下载',
+    );
+  });
+
+  testWidgets(
+    'work detail blocks a second work while another download is active',
+    (tester) async {
+      const unrelatedTask = DownloadTaskView(
+        taskId: 'task-other',
+        workId: 'RJ01723457',
+        state: DownloadTaskState.downloading,
+        completedFiles: 1,
+        totalFiles: 33,
+        transferredBytes: 12,
+        totalBytes: 674,
+        currentFileBytes: 3,
+        currentFileSizeBytes: 5,
+        activeFiles: 1,
+        retryAttempt: 0,
+        maxRetries: 3,
+      );
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          downloadTask: unrelatedTask,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.byKey(const Key('otherWorkDownloadActive')), findsOneWidget);
+      expect(find.byKey(const Key('downloadOverallProgress')), findsNothing);
+      final button = tester.widget<FilledButton>(
+        find.byKey(const Key('downloadWorkButton')),
+      );
+      expect(button.onPressed, isNull);
+    },
+  );
+
   testWidgets(
     'overlay download clearly identifies the existing Work Root and keeps controls',
     (tester) async {

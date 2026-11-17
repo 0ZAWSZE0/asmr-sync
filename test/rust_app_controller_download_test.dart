@@ -298,6 +298,36 @@ DownloadTaskView task({
 }
 
 void main() {
+  test('bridge excluded files keep typed matched-rule lists', () {
+    final rules = excludedFileRulesByPath([
+      const ExcludedFileView(
+        path: 'Notes.TXT',
+        matchedRules: [
+          ExclusionRuleMatchView(
+            kind: ExclusionRuleKind.fileExtension,
+            value: 'txt',
+          ),
+        ],
+      ),
+    ]);
+
+    expect(rules['notes.txt'], [
+      const ExclusionRuleMatchView(
+        kind: ExclusionRuleKind.fileExtension,
+        value: 'txt',
+      ),
+    ]);
+    expect(
+      () => rules['notes.txt']!.add(
+        const ExclusionRuleMatchView(
+          kind: ExclusionRuleKind.folderPrefix,
+          value: 'disc',
+        ),
+      ),
+      throwsUnsupportedError,
+    );
+  });
+
   test('controller applies global exclusions to default manual selection and marks matched files', () {
     final controller = RustAppController(
       initialState: const AppState(

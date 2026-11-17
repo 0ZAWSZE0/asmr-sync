@@ -257,6 +257,7 @@ String downloadFailureMessage(String? code, String rawMessage) {
     'work_root_commit_failed' => '无法原子提交 Work Root，请检查目标目录是否被占用。',
     'download_worker_unavailable' ||
     'internal_download_error' => '下载工作线程失败，请重启应用后重试。',
+    'download_paused' => '下载已暂停，可从暂存文件继续。',
     'download_cancelled' => '下载已取消，已完成的部分保留在应用暂存目录。',
     _ => localizeTaskFailure(code, rawMessage),
   };

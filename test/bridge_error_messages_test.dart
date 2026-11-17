@@ -14,6 +14,16 @@ void main() {
     expect(message, isNot(contains('download task')));
   });
 
+  test('paused downloads use neutral resume copy instead of a failure', () {
+    final message = downloadFailureMessage(
+      'download_paused',
+      '下载已暂停，可从暂存文件继续。',
+    );
+
+    expect(message, '下载已暂停，可从暂存文件继续。');
+    expect(message, isNot(contains('操作失败')));
+  });
+
   test('overlay staging failures use actionable Chinese copy', () {
     final unavailable = downloadFailureMessage(
       'overlay_staging_unavailable',

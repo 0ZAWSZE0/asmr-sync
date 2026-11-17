@@ -505,13 +505,18 @@ class _DownloadPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final task = state.downloadTask;
+    final globalTask = state.downloadTask;
+    final task = globalTask?.workId.toUpperCase() == work.workId.toUpperCase()
+        ? globalTask
+        : null;
     final overlayDownload = task?.overlayDownload ?? false;
     final active = task?.isActive ?? false;
+    final otherWorkActive = globalTask?.isActive == true && task == null;
     final emptySelection = state.selectionReady && state.selectedFileCount == 0;
     final disabled =
         state.downloadStarting ||
         active ||
+        otherWorkActive ||
         state.selectionBusy ||
         emptySelection;
     final statusColor = switch (task?.state) {
@@ -560,6 +565,16 @@ class _DownloadPanel extends StatelessWidget {
               key: const Key('downloadSelectionSize'),
               style: theme.textTheme.bodySmall,
             ),
+            if (otherWorkActive) ...[
+              const SizedBox(height: 10),
+              Text(
+                '其他作品正在下载，暂停或完成该任务后才能下载当前作品。',
+                key: const Key('otherWorkDownloadActive'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.tertiary,
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             FilledButton.icon(
               key: const Key('downloadWorkButton'),

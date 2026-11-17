@@ -1633,9 +1633,8 @@ class RustAppController extends AppController implements DesktopLifecycle {
       if (matchedRules.isEmpty) {
         selectedPaths.add(entry.path);
       } else {
-        excludedFileRules[_remotePathKey(entry.path)] = List.unmodifiable(
-          matchedRules,
-        );
+        excludedFileRules[_remotePathKey(entry.path)] =
+            List<ExclusionRuleMatchView>.unmodifiable(matchedRules);
       }
     }
     return _selectionState(
@@ -2273,10 +2272,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
       selectionReady: true,
       selectedFileCount: plan.selectedCount,
       selectedSizeBytes: plan.selectedSizeBytes,
-      excludedFileRules: Map.unmodifiable({
-        for (final file in plan.excludedFiles)
-          _remotePathKey(file.path): List.unmodifiable(file.matchedRules),
-      }),
+      excludedFileRules: excludedFileRulesByPath(plan.excludedFiles),
       clearSelectionError: true,
     );
   }
@@ -3301,6 +3297,17 @@ DownloadTaskView _mapDownloadTask(bridge.DownloadTaskView task) {
     errorCode: task.errorCode,
     errorMessage: task.errorMessage,
   );
+}
+
+Map<String, List<ExclusionRuleMatchView>> excludedFileRulesByPath(
+  Iterable<ExcludedFileView> files,
+) {
+  return Map<String, List<ExclusionRuleMatchView>>.unmodifiable({
+    for (final file in files)
+      _remotePathKey(file.path): List<ExclusionRuleMatchView>.unmodifiable(
+        file.matchedRules,
+      ),
+  });
 }
 
 String _remotePathKey(String path) {
