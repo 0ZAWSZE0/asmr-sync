@@ -13,6 +13,7 @@ import '../src/rust/frb_generated.dart';
 import '../ui/formatters.dart';
 import 'app_controller.dart';
 import 'bridge_error_messages.dart';
+import 'download_event_shutdown.dart';
 
 abstract interface class DownloadGateway {
   Future<Stream<DownloadTaskView>> events();
@@ -2482,8 +2483,15 @@ class RustAppController extends AppController implements DesktopLifecycle {
     }
     _shuttingDown = true;
     _automaticSchedulePoll?.cancel();
-    await _downloadEventsSubscription?.cancel();
-    await _application?.shutdown();
+    _automaticSchedulePoll = null;
+    final downloadEventsSubscription = _downloadEventsSubscription;
+    _downloadEventsSubscription = null;
+    await shutdownWithoutWaitingForDownloadEvents(
+      subscription: downloadEventsSubscription,
+      shutdownApplication: () async {
+        await _application?.shutdown();
+      },
+    );
   }
 }
 
