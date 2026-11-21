@@ -119,6 +119,7 @@ String _displayRule(ExclusionRuleInputView rule) {
   return switch (rule.kind) {
     ExclusionRuleKind.fileExtension => '.${rule.value}',
     ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    ExclusionRuleKind.pathContains => '包含「${rule.value}」',
   };
 }
 
@@ -173,6 +174,10 @@ class _ExclusionRuleDialogState extends State<_ExclusionRuleDialog> {
                   value: ExclusionRuleKind.folderPrefix,
                   child: Text('文件夹前缀'),
                 ),
+                DropdownMenuItem(
+                  value: ExclusionRuleKind.pathContains,
+                  child: Text('名称/路径包含'),
+                ),
               ],
               onChanged: (value) {
                 if (value != null) {
@@ -188,9 +193,11 @@ class _ExclusionRuleDialogState extends State<_ExclusionRuleDialog> {
               decoration: InputDecoration(
                 border: const OutlineInputBorder(),
                 labelText: '规则值',
-                hintText: _kind == ExclusionRuleKind.fileExtension
-                    ? '例如 .mp3'
-                    : r'例如 特典\CD2',
+                hintText: switch (_kind) {
+                  ExclusionRuleKind.fileExtension => '例如 .mp3',
+                  ExclusionRuleKind.folderPrefix => r'例如 特典\CD2',
+                  ExclusionRuleKind.pathContains => '例如 SEなし、特典、台本',
+                },
               ),
               onSubmitted: (_) => _save(),
             ),

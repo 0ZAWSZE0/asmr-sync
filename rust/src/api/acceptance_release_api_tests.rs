@@ -272,12 +272,11 @@ async fn application_api_acceptance_runs_http_planning_queue_download_and_exact_
 
     let program_dir = TempDir::new().expect("program directory");
     let library_root = program_dir.path().join("library");
-    let finalize_directory = program_dir.path().join("finalize");
     let api = initialize_http_api(program_dir.path(), &server);
     let snapshot = api
         .save_settings(
             library_root.to_string_lossy().into_owned(),
-            finalize_directory.to_string_lossy().into_owned(),
+            String::new(),
         )
         .expect("directory settings should save");
     assert!(!Path::new(&snapshot.database_path).starts_with(&library_root));
@@ -359,12 +358,6 @@ async fn application_api_acceptance_runs_http_planning_queue_download_and_exact_
             .expect("Library Root")
             .count(),
         1
-    );
-    assert_eq!(
-        std::fs::read_dir(&finalize_directory)
-            .expect("finalize directory")
-            .count(),
-        0
     );
 
     popular.assert_calls_async(1).await;

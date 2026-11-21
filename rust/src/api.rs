@@ -70,6 +70,7 @@ pub struct DownloadSelectionPlan {
 pub enum ExclusionRuleKind {
     FileExtension,
     FolderPrefix,
+    PathContains,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -653,25 +654,6 @@ impl ApplicationApi {
     }
 
     #[cfg(test)]
-    fn initialize_with_dependencies_and_finalize_preflight(
-        program_directory: String,
-        volume_resolver: Arc<dyn crate::application::VolumeResolver>,
-        asmr_one_api: Arc<dyn AsmrOneApi>,
-        credential_vault: Arc<dyn CredentialVault>,
-        finalize_preflight: Arc<dyn crate::download::FinalizePreflightProbe>,
-    ) -> Result<Self, AppError> {
-        Ok(Self {
-            inner: Arc::new(ApplicationCore::initialize_with_test_finalize_preflight(
-                program_directory,
-                volume_resolver,
-                asmr_one_api,
-                credential_vault,
-                finalize_preflight,
-            )?),
-        })
-    }
-
-    #[cfg(test)]
     fn initialize_with_dependencies_and_catalog(
         program_directory: String,
         volume_resolver: Arc<dyn crate::application::VolumeResolver>,
@@ -866,6 +848,24 @@ impl ApplicationApi {
 
     pub async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
         self.inner.search_works(query).await
+    }
+
+    pub async fn browse_popular_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.inner.browse_popular_works(page, subtitle_only).await
+    }
+
+    pub async fn browse_recommended_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.inner
+            .browse_recommended_works(page, subtitle_only)
+            .await
     }
 
     #[flutter_rust_bridge::frb(stream_dart_await)]
@@ -1397,32 +1397,5 @@ mod tests {
                 .is_none()
         );
         assert_eq!(api.snapshot().account.status, AccountStatus::LoggedOut);
-    }
-
-    #[test]
-    fn saving_settings_rejects_paths_on_different_volumes() {
-        let program_dir = tempfile::TempDir::new().expect("program directory");
-        let library_root = program_dir.path().join("library");
-        let finalize_directory = program_dir.path().join("finalize");
-        let api = ApplicationApi::initialize_with_dependencies(
-            program_dir.path().to_string_lossy().into_owned(),
-            Arc::new(FakeVolumeResolver),
-            Arc::new(NoopAsmrOneApi),
-            Arc::new(FakeCredentialVault::default()),
-        )
-        .expect("application should initialize");
-
-        let error = api
-            .save_settings(
-                library_root.to_string_lossy().into_owned(),
-                finalize_directory.to_string_lossy().into_owned(),
-            )
-            .expect_err("different volumes must be rejected");
-
-        assert_eq!(error.code, "different_volumes");
-        assert!(
-            !finalize_directory.exists(),
-            "a volume-validation failure must remove the finalize directory created by this call"
-        );
     }
 }

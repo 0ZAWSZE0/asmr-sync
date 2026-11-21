@@ -24,6 +24,12 @@ class FakeDiscoveryController extends AppController {
   String? toggledExtension;
   bool? toggledExtensionValue;
   bool audioPriorityRequested = false;
+  bool resetToGlobalRulesRequested = false;
+  bool selectAllRequested = false;
+  bool clearSelectionRequested = false;
+  int popularLoadCalls = 0;
+  int recommendedLoadCalls = 0;
+  bool lastRefreshFlag = false;
 
   @override
   AppState get state => _state;
@@ -82,6 +88,63 @@ class FakeDiscoveryController extends AppController {
   @override
   Future<void> openWorkResult(String workId) async {
     openedWorkId = workId;
+  }
+
+  @override
+  void clearDiscoverySearch() {
+    _state = _state.copyWith(
+      discoveryQuery: '',
+      discoverySearchPerformed: false,
+      searchResults: const [],
+      clearDiscoveryError: true,
+      clearSelectedWork: true,
+    );
+    notifyListeners();
+  }
+
+  @override
+  void setDiscoveryFeed(DiscoveryFeedKind feed) {
+    _state = _state.copyWith(discoveryFeed: feed);
+    notifyListeners();
+    if (feed == DiscoveryFeedKind.popular && _state.popularWorks.isEmpty) {
+      loadPopularWorks();
+    } else if (feed == DiscoveryFeedKind.recommended &&
+        _state.recommendedWorks.isEmpty) {
+      loadRecommendedWorks();
+    }
+  }
+
+  @override
+  Future<void> setDiscoverySubtitleOnly(bool value) async {
+    _state = _state.copyWith(discoverySubtitleOnly: value);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> loadPopularWorks({bool refresh = false}) async {
+    popularLoadCalls += 1;
+    lastRefreshFlag = refresh;
+  }
+
+  @override
+  Future<void> loadRecommendedWorks({bool refresh = false}) async {
+    recommendedLoadCalls += 1;
+    lastRefreshFlag = refresh;
+  }
+
+  @override
+  void resetSelectionToGlobalRules() {
+    resetToGlobalRulesRequested = true;
+  }
+
+  @override
+  void selectAllFiles() {
+    selectAllRequested = true;
+  }
+
+  @override
+  void clearSelectedFiles() {
+    clearSelectionRequested = true;
   }
 
   @override
@@ -253,6 +316,10 @@ void main() {
   testWidgets(
     'work detail shows metadata, sizes, and an indented Remote File Tree',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final controller = FakeDiscoveryController(
         const AppState(initialized: true, selectedWork: detail),
       );
@@ -286,6 +353,10 @@ void main() {
   testWidgets(
     'manual picker shows selected totals and routes file, folder, extension, and audio actions',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final controller = FakeDiscoveryController(
         const AppState(
           initialized: true,
@@ -333,6 +404,10 @@ void main() {
   testWidgets(
     'manual picker keeps excluded files visible with matching-rule markers',
     (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final controller = FakeDiscoveryController(
         const AppState(
           initialized: true,
@@ -544,7 +619,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('覆盖下载'), findsWidgets);
-      expect(find.textContaining('目标 Work Root 已存在'), findsOneWidget);
+      expect(find.textContaining('本地已有该作品文件夹'), findsOneWidget);
       expect(find.byKey(const Key('pauseDownloadButton')), findsOneWidget);
       expect(find.byKey(const Key('cancelDownloadButton')), findsOneWidget);
     },
@@ -627,7 +702,7 @@ void main() {
 
     expect(find.byKey(const Key('pauseDownloadButton')), findsNothing);
     expect(find.text('覆盖下载'), findsOneWidget);
-    expect(find.textContaining('目标 Work Root 已存在'), findsOneWidget);
+    expect(find.textContaining('本地已有该作品文件夹'), findsOneWidget);
     expect(find.byKey(const Key('resumeDownloadButton')), findsOneWidget);
     expect(
       find.byKey(const Key('cleanupDownloadStagingButton')),
@@ -727,5 +802,224 @@ void main() {
 
     expect(find.byKey(const Key('discoveryError')), findsOneWidget);
     expect(find.text('未找到该作品，请检查作品 ID 或链接。'), findsOneWidget);
+  });
+
+  testWidgets('discovery page displays popular and recommended works', (
+    tester,
+  ) async {
+    const popularWork = WorkSummaryView(
+      workId: 'RJ01000001',
+      title: '热门作品示例',
+      circle: '热门社团',
+      coverUrl: '',
+      hasSubtitle: true,
+    );
+    const recommendedWork = WorkSummaryView(
+      workId: 'RJ02000002',
+      title: '推荐作品示例',
+      circle: '推荐社团',
+      coverUrl: '',
+      hasSubtitle: false,
+    );
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        accountStatus: AccountStatus.authenticated,
+        accountUserName: 'tester',
+        popularWorks: [popularWork],
+        popularPage: 1,
+        popularHasMore: true,
+        recommendedWorks: [recommendedWork],
+        recommendedPage: 1,
+        recommendedHasMore: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.text('热门作品'), findsOneWidget);
+    expect(find.text('推荐作品'), findsOneWidget);
+    expect(find.text('热门作品示例'), findsOneWidget);
+    expect(find.byKey(const Key('discoveryLoadMoreButton')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('discoveryLoadMoreButton')));
+    await tester.pump();
+    expect(controller.popularLoadCalls, 1);
+
+    await tester.tap(find.text('推荐作品'));
+    await tester.pump();
+    expect(find.text('推荐作品示例'), findsOneWidget);
+    expect(find.text('已显示全部 1 个作品'), findsOneWidget);
+  });
+
+  testWidgets(
+    'recommended tab prompts for login when user is not authenticated',
+    (tester) async {
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          discoveryFeed: DiscoveryFeedKind.recommended,
+          recommendedLoginRequired: true,
+          popularWorks: [
+            WorkSummaryView(
+              workId: 'RJ01000001',
+              title: '热门作品示例',
+              circle: '热门社团',
+              coverUrl: '',
+              hasSubtitle: false,
+            ),
+          ],
+          popularPage: 1,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.text('登录后查看个性化推荐'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'manual picker shows global exclusion summary, quick actions, and hide-excluded toggle',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const detail = WorkDetailView(
+        workId: 'RJ01700554',
+        title: '测试作品',
+        circle: '社团',
+        coverUrl: '',
+        hasSubtitle: true,
+        fileCount: 3,
+        totalSizeBytes: 300,
+        tree: [
+          RemoteFileView(
+            path: 'audio',
+            name: 'audio',
+            depth: 0,
+            isDirectory: true,
+            sizeBytes: 0,
+          ),
+          RemoteFileView(
+            path: 'audio/track.mp3',
+            name: 'track.mp3',
+            depth: 1,
+            isDirectory: false,
+            sizeBytes: 100,
+          ),
+          RemoteFileView(
+            path: 'audio/track.wav',
+            name: 'track.wav',
+            depth: 1,
+            isDirectory: false,
+            sizeBytes: 100,
+          ),
+          RemoteFileView(
+            path: 'bonus/note.txt',
+            name: 'note.txt',
+            depth: 0,
+            isDirectory: false,
+            sizeBytes: 100,
+          ),
+        ],
+      );
+      final controller = FakeDiscoveryController(
+        const AppState(
+          initialized: true,
+          selectedWork: detail,
+          selectedPaths: {'audio/track.mp3', 'bonus/note.txt'},
+          selectedFileCount: 2,
+          selectedSizeBytes: 200,
+          exclusionRules: [
+            ExclusionRuleView(
+              id: '1',
+              kind: ExclusionRuleKind.fileExtension,
+              value: 'wav',
+            ),
+          ],
+          excludedFileRules: {
+            'audio/track.wav': [
+              ExclusionRuleMatchView(
+                kind: ExclusionRuleKind.fileExtension,
+                value: 'wav',
+              ),
+            ],
+          },
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+
+      expect(find.byKey(const Key('manualExclusionSummary')), findsOneWidget);
+      expect(find.textContaining('全局排除（.wav）：已默认排除 1 个文件'), findsOneWidget);
+      expect(find.text('文件夹 · 含 1 个已排除'), findsOneWidget);
+      expect(find.text('track.wav'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('hideExcludedFilesChip')));
+      await tester.pump();
+      expect(find.text('track.wav'), findsNothing);
+      expect(find.text('track.mp3'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('resetToGlobalRulesButton')));
+      await tester.tap(find.byKey(const Key('selectAllFilesButton')));
+      await tester.tap(find.byKey(const Key('clearSelectionButton')));
+      await tester.pump();
+
+      expect(controller.resetToGlobalRulesRequested, isTrue);
+      expect(controller.selectAllRequested, isTrue);
+      expect(controller.clearSelectionRequested, isTrue);
+    },
+  );
+
+  testWidgets('remote file tree folders can be collapsed and expanded', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = FakeDiscoveryController(
+      const AppState(initialized: true, selectedWork: detail),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.text('01_耳舐め.mp3'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toggleFolder-01_本編')));
+    await tester.pump();
+    expect(find.text('01_耳舐め.mp3'), findsNothing);
+    expect(find.text('特典.txt'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toggleFolder-01_本編')));
+    await tester.pump();
+    expect(find.text('01_耳舐め.mp3'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toggleCollapseAllButton')));
+    await tester.pump();
+    expect(find.text('01_耳舐め.mp3'), findsNothing);
+    expect(find.text('全部展开'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('toggleCollapseAllButton')));
+    await tester.pump();
+    expect(find.text('01_耳舐め.mp3'), findsOneWidget);
   });
 }

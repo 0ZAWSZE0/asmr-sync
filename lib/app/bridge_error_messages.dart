@@ -37,19 +37,19 @@ const Map<String, String> _bridgeErrorMessages = {
   'empty_download_selection': '该作品没有可下载的文件。',
   'empty_remote_tree': '该作品没有可预览的远程文件。',
   'exclusion_rule_not_found': '该排除规则已不存在，请刷新后重试。',
-  'finalize_directory': '网络盘最终目录无效，请重新保存设置。',
-  'finalize_failed': '无法把文件复制到网络盘最终目录，请检查空间和权限。',
-  'finalize_rename_unsupported': '网络盘最终目录不支持在下载前验证的同卷重命名，任务未开始下载。',
-  'finalize_unavailable': '无法写入网络盘最终目录，请检查空间和权限。',
+  'finalize_directory': '媒体库目录配置无效，请重新保存设置。',
+  'finalize_failed': '无法把文件复制到媒体库目录，请检查空间和权限。',
+  'finalize_rename_unsupported': '媒体库目录不支持所需的文件操作，请检查磁盘和权限。',
+  'finalize_unavailable': '无法写入媒体库目录，请检查空间和权限。',
   'insufficient_disk_space': '磁盘剩余空间不足，无法开始下载。请清理空间后重试。',
   'internal_download_error': '下载工作线程异常退出，请重启应用后重试。',
   'invalid_automatic_schedule': '自动同步设置无效，请检查时间、时区、每日作品数和下载上限。',
   'invalid_automatic_source': '自动来源配置无效，请检查 Top N、页码、日期与筛选值。',
   'invalid_credentials': '用户名或密码错误。',
   'invalid_download_selection': '选择中包含不属于该作品的文件，请重新选择。',
-  'invalid_download_settings': '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
+  'invalid_download_settings': '请先在设置中配置并保存有效的媒体库根目录。',
   'invalid_exclusion_rule': '排除规则无效，请检查扩展名或 Work Root 内的相对文件夹路径。',
-  'invalid_finalize_directory': '网络盘最终目录必须是媒体库父目录下的独立目录，不能位于媒体库内。',
+  'invalid_finalize_directory': '媒体库目录配置无效，请重新保存设置。',
   'invalid_library_root': '媒体库根目录无效，且不能包含应用数据目录。',
   'invalid_log_retention': '日志保留天数无效，请输入允许的整数天数。',
   'invalid_playlist_source': '播放列表配置无效，请选择实际 UUID 列表并检查最大页数。',
@@ -223,7 +223,7 @@ String downloadBridgeErrorMessage(bridge.AppError error) {
 
 String downloadFailureMessage(String? code, String rawMessage) {
   return switch (code) {
-    'invalid_download_settings' => '请先在设置中配置并保存有效的媒体库根目录和网络盘最终目录。',
+    'invalid_download_settings' => '请先在设置中配置并保存有效的媒体库根目录。',
     'work_root_exists' => '下载完成前目标 Work Root 已出现，未覆盖现有目录。请检查媒体库后重试。',
     'work_root_not_directory' => '目标 Work Root 同名位置是文件或其他非目录，无法覆盖下载。请移走后重试。',
     'work_root_missing' => '目标 Work Root 已不存在，无法覆盖下载。请重新检查媒体库。',
@@ -242,10 +242,10 @@ String downloadFailureMessage(String? code, String rawMessage) {
     'size_mismatch' => '下载文件大小与作品目录不一致，任务已停止。',
     'invalid_library_root' ||
     'invalid_finalize_directory' ||
-    'different_volumes' => '媒体库根目录或网络盘最终目录无效，请重新保存设置。',
+    'different_volumes' => '媒体库根目录无效，请重新保存设置。',
     'staging_unavailable' ||
     'staging_write_failed' => '无法写入应用临时目录，请检查程序目录权限和磁盘空间。',
-    'finalize_unavailable' || 'finalize_failed' => '无法写入网络盘最终目录，请检查磁盘空间和目录权限。',
+    'finalize_unavailable' || 'finalize_failed' => '无法把文件复制到媒体库目录，请检查磁盘空间和目录权限。',
     'overlay_temporary_failed' ||
     'overlay_replace_failed' ||
     'overlay_parent_not_directory' ||

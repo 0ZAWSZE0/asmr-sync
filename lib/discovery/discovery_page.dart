@@ -25,6 +25,23 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   void initState() {
     super.initState();
     _queryController = TextEditingController(text: widget.state.discoveryQuery);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final s = widget.state;
+      if (s.discoveryFeed == DiscoveryFeedKind.popular &&
+          s.popularWorks.isEmpty &&
+          !s.popularBusy &&
+          s.popularError == null) {
+        widget.controller.loadPopularWorks();
+      } else if (s.discoveryFeed == DiscoveryFeedKind.recommended &&
+          s.recommendedWorks.isEmpty &&
+          !s.recommendedBusy &&
+          s.recommendedError == null) {
+        widget.controller.loadRecommendedWorks();
+      }
+    });
   }
 
   @override
@@ -80,10 +97,23 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                       controller: _queryController,
                       enabled: !state.discoveryBusy,
                       textInputAction: TextInputAction.search,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.search),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.search),
                         hintText: '例如 RJ01700554、作品链接或“耳舐め”',
+                        suffixIcon:
+                            state.discoveryQuery.isNotEmpty ||
+                                state.discoverySearchPerformed ||
+                                state.searchResults.isNotEmpty
+                            ? IconButton(
+                                key: const Key('discoveryClearButton'),
+                                tooltip: '清空搜索并返回热门/推荐',
+                                onPressed: state.discoveryBusy
+                                    ? null
+                                    : widget.controller.clearDiscoverySearch,
+                                icon: const Icon(Icons.clear),
+                              )
+                            : null,
                       ),
                       onChanged: widget.controller.setDiscoveryQueryDraft,
                       onSubmitted: (_) => widget.controller.submitDiscovery(),
@@ -133,7 +163,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       );
     }
     if (state.discoverySearchPerformed && state.searchResults.isEmpty) {
-      return const _DiscoveryEmptyState();
+      return _DiscoveryEmptyState(
+        onClearSearch: widget.controller.clearDiscoverySearch,
+      );
     }
     if (state.searchResults.isNotEmpty) {
       return _SearchResults(
@@ -141,47 +173,285 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         results: state.searchResults,
       );
     }
-    return const _DiscoveryIntro();
+    return _DiscoveryFeedView(controller: widget.controller, state: state);
   }
 }
 
-class _DiscoveryIntro extends StatelessWidget {
-  const _DiscoveryIntro();
+class _DiscoveryFeedView extends StatelessWidget {
+  const _DiscoveryFeedView({required this.controller, required this.state});
+
+  final AppController controller;
+  final AppState state;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620),
+    final isPopular = state.discoveryFeed == DiscoveryFeedKind.popular;
+    final works = isPopular ? state.popularWorks : state.recommendedWorks;
+    final busy = isPopular ? state.popularBusy : state.recommendedBusy;
+    final hasMore = isPopular ? state.popularHasMore : state.recommendedHasMore;
+    final error = isPopular ? state.popularError : state.recommendedError;
+    final needsLogin =
+        !isPopular &&
+        (state.recommendedLoginRequired ||
+            (state.accountStatus != AccountStatus.authenticated &&
+                works.isEmpty &&
+                error == null));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 16, 32, 12),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SegmentedButton<DiscoveryFeedKind>(
+                    key: const Key('discoveryFeedSwitch'),
+                    segments: const [
+                      ButtonSegment<DiscoveryFeedKind>(
+                        value: DiscoveryFeedKind.popular,
+                        icon: Icon(Icons.local_fire_department_outlined),
+                        label: Text('热门作品'),
+                      ),
+                      ButtonSegment<DiscoveryFeedKind>(
+                        value: DiscoveryFeedKind.recommended,
+                        icon: Icon(Icons.recommend_outlined),
+                        label: Text('推荐作品'),
+                      ),
+                    ],
+                    selected: <DiscoveryFeedKind>{state.discoveryFeed},
+                    onSelectionChanged: (selection) {
+                      if (selection.isNotEmpty) {
+                        controller.setDiscoveryFeed(selection.first);
+                      }
+                    },
+                  ),
+                  FilterChip(
+                    key: const Key('discoverySubtitleOnlyChip'),
+                    label: const Text('仅看带字幕'),
+                    selected: state.discoverySubtitleOnly,
+                    onSelected: busy
+                        ? null
+                        : (selected) =>
+                              controller.setDiscoverySubtitleOnly(selected),
+                  ),
+                ],
+              ),
+              OutlinedButton.icon(
+                key: const Key('discoveryFeedRefreshButton'),
+                onPressed: busy
+                    ? null
+                    : () => isPopular
+                          ? controller.loadPopularWorks(refresh: true)
+                          : controller.loadRecommendedWorks(refresh: true),
+                icon: busy && works.isEmpty
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: const Text('刷新'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _buildFeedBody(
+            context,
+            theme: theme,
+            isPopular: isPopular,
+            works: works,
+            busy: busy,
+            hasMore: hasMore,
+            error: error,
+            needsLogin: needsLogin,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFeedBody(
+    BuildContext context, {
+    required ThemeData theme,
+    required bool isPopular,
+    required List<WorkSummaryView> works,
+    required bool busy,
+    required bool hasMore,
+    required String? error,
+    required bool needsLogin,
+  }) {
+    if (busy && works.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (needsLogin && works.isEmpty) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 56,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 14),
+                Text('登录后查看个性化推荐', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(
+                  '请先在「首页」登录 ASMR.one 账号，即可获取与网站同步的推荐作品列表。',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      controller.loadRecommendedWorks(refresh: true),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试加载'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (error != null && works.isEmpty) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.cloud_off_outlined,
+                  size: 56,
+                  color: theme.colorScheme.error,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  isPopular ? '无法加载热门作品' : '无法加载推荐作品',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  error,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => isPopular
+                      ? controller.loadPopularWorks(refresh: true)
+                      : controller.loadRecommendedWorks(refresh: true),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (works.isEmpty) {
+      return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                Icons.manage_search,
-                size: 64,
-                color: theme.colorScheme.primary,
+                Icons.inbox_outlined,
+                size: 56,
+                color: theme.colorScheme.outline,
               ),
-              const SizedBox(height: 16),
-              Text('查找后先预览完整文件树', style: theme.textTheme.titleLarge),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
               Text(
-                '本页只读取作品目录，不会创建下载任务或写入媒体库。',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium,
+                isPopular ? '暂无热门作品' : '暂无推荐作品',
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => isPopular
+                    ? controller.loadPopularWorks(refresh: true)
+                    : controller.loadRecommendedWorks(refresh: true),
+                icon: const Icon(Icons.refresh),
+                label: const Text('重新加载'),
               ),
             ],
           ),
         ),
-      ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(32, 4, 32, 32),
+      itemCount: works.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        if (index < works.length) {
+          final work = works[index];
+          return _WorkSummaryCard(
+            work: work,
+            onTap: () => controller.openWorkResult(work.workId),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            children: [
+              if (error != null) ...[
+                Text(
+                  error,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (busy)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: CircularProgressIndicator(),
+                )
+              else if (hasMore)
+                OutlinedButton.icon(
+                  key: const Key('discoveryLoadMoreButton'),
+                  onPressed: () => isPopular
+                      ? controller.loadPopularWorks()
+                      : controller.loadRecommendedWorks(),
+                  icon: const Icon(Icons.expand_more),
+                  label: const Text('加载更多'),
+                )
+              else
+                Text(
+                  '已显示全部 ${works.length} 个作品',
+                  style: theme.textTheme.bodySmall,
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
 
 class _DiscoveryEmptyState extends StatelessWidget {
-  const _DiscoveryEmptyState();
+  const _DiscoveryEmptyState({required this.onClearSearch});
+
+  final VoidCallback onClearSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -196,7 +466,13 @@ class _DiscoveryEmptyState extends StatelessWidget {
             const SizedBox(height: 12),
             Text('没有找到匹配的作品', style: theme.textTheme.titleMedium),
             const SizedBox(height: 6),
-            Text('请尝试更短的标题关键词，或直接输入作品 ID / 链接。'),
+            const Text('请尝试更短的标题关键词，或直接输入作品 ID / 链接。'),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: onClearSearch,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('返回热门/推荐'),
+            ),
           ],
         ),
       ),
@@ -218,9 +494,19 @@ class _SearchResults extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(32, 20, 32, 8),
-          child: Text(
-            '搜索结果 · ${results.length} 个作品',
-            style: theme.textTheme.titleMedium,
+          child: Row(
+            children: [
+              Text(
+                '搜索结果 · ${results.length} 个作品',
+                style: theme.textTheme.titleMedium,
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: controller.clearDiscoverySearch,
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('返回热门/推荐'),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -230,59 +516,9 @@ class _SearchResults extends StatelessWidget {
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
               final work = results[index];
-              return Card(
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: ValueKey('workResult-${work.workId}'),
-                  onTap: () => controller.openWorkResult(work.workId),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _CoverImage(url: work.coverUrl, width: 84, height: 84),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                work.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  const Text('社团：'),
-                                  Expanded(
-                                    child: Text(
-                                      work.circle,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Text(
-                                    work.workId,
-                                    style: theme.textTheme.labelLarge,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  _SubtitleBadge(hasSubtitle: work.hasSubtitle),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right),
-                      ],
-                    ),
-                  ),
-                ),
+              return _WorkSummaryCard(
+                work: work,
+                onTap: () => controller.openWorkResult(work.workId),
               );
             },
           ),
@@ -292,7 +528,73 @@ class _SearchResults extends StatelessWidget {
   }
 }
 
-class _WorkDetailPanel extends StatelessWidget {
+class _WorkSummaryCard extends StatelessWidget {
+  const _WorkSummaryCard({required this.work, required this.onTap});
+
+  final WorkSummaryView work;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('workResult-${work.workId}'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _CoverImage(url: work.coverUrl, width: 84, height: 84),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      work.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Text('社团：'),
+                        Expanded(
+                          child: Text(
+                            work.circle,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Text(
+                          work.workId,
+                          style: theme.textTheme.labelLarge,
+                        ),
+                        const SizedBox(width: 10),
+                        _SubtitleBadge(hasSubtitle: work.hasSubtitle),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkDetailPanel extends StatefulWidget {
   const _WorkDetailPanel({
     required this.controller,
     required this.state,
@@ -304,8 +606,76 @@ class _WorkDetailPanel extends StatelessWidget {
   final WorkDetailView work;
 
   @override
+  State<_WorkDetailPanel> createState() => _WorkDetailPanelState();
+}
+
+class _WorkDetailPanelState extends State<_WorkDetailPanel> {
+  bool _hideExcludedFiles = false;
+  final Set<String> _collapsedDirectoryKeys = <String>{};
+
+  @override
+  void didUpdateWidget(covariant _WorkDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.work.workId != widget.work.workId) {
+      _hideExcludedFiles = false;
+      _collapsedDirectoryKeys.clear();
+    }
+  }
+
+  bool _isHiddenByCollapsedAncestor(RemoteFileView entry) {
+    if (_collapsedDirectoryKeys.isEmpty) {
+      return false;
+    }
+    final key = _pathKey(entry.path);
+    return _collapsedDirectoryKeys.any(
+      (dirKey) => key.startsWith('$dirKey/'),
+    );
+  }
+
+  void _toggleDirectoryCollapsed(String path) {
+    final key = _pathKey(path);
+    setState(() {
+      if (!_collapsedDirectoryKeys.remove(key)) {
+        _collapsedDirectoryKeys.add(key);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final state = widget.state;
+    final work = widget.work;
     final theme = Theme.of(context);
+    final directoryKeys = work.tree
+        .where((entry) => entry.isDirectory)
+        .map((entry) => _pathKey(entry.path))
+        .toSet();
+    final hasDirectories = directoryKeys.isNotEmpty;
+    final allCollapsed =
+        hasDirectories &&
+        directoryKeys.every(_collapsedDirectoryKeys.contains);
+    final excludedFilesCount = work.tree
+        .where(
+          (entry) =>
+              !entry.isDirectory &&
+              state.excludedRulesFor(entry.path).isNotEmpty,
+        )
+        .length;
+    final overrideFilesCount = work.tree
+        .where(
+          (entry) =>
+              !entry.isDirectory &&
+              state.excludedRulesFor(entry.path).isNotEmpty &&
+              _isPathSelected(state.selectedPaths, entry.path),
+        )
+        .length;
+    final baseEntries = _hideExcludedFiles
+        ? _visibleTreeEntries(state, work)
+        : work.tree;
+    final visibleEntries = baseEntries
+        .where((entry) => !_isHiddenByCollapsedAncestor(entry))
+        .toList(growable: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -376,34 +746,92 @@ class _WorkDetailPanel extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Row(
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 4,
                                 children: [
-                                  Icon(
-                                    Icons.account_tree_outlined,
-                                    color: theme.colorScheme.primary,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.account_tree_outlined,
+                                        color: theme.colorScheme.primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '远程文件树',
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '远程文件树',
-                                    style: theme.textTheme.titleMedium,
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    '已选 ${state.selectedFileCount} / '
-                                    '${work.fileCount} 个文件',
-                                    key: const Key('selectionSummary'),
-                                    style: theme.textTheme.bodySmall,
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (hasDirectories) ...[
+                                        TextButton.icon(
+                                          key: const Key(
+                                            'toggleCollapseAllButton',
+                                          ),
+                                          style: TextButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            tapTargetSize: MaterialTapTargetSize
+                                                .shrinkWrap,
+                                            minimumSize: const Size(0, 28),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2,
+                                            ),
+                                          ),
+                                          onPressed: () {
+                                            setState(() {
+                                              if (allCollapsed) {
+                                                _collapsedDirectoryKeys.clear();
+                                              } else {
+                                                _collapsedDirectoryKeys.addAll(
+                                                  directoryKeys,
+                                                );
+                                              }
+                                            });
+                                          },
+                                          icon: Icon(
+                                            allCollapsed
+                                                ? Icons.unfold_more
+                                                : Icons.unfold_less,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            allCollapsed ? '全部展开' : '全部折叠',
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                      ],
+                                      Text(
+                                        '已选 ${state.selectedFileCount} / '
+                                        '${work.fileCount} 个文件',
+                                        key: const Key('selectionSummary'),
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 8),
+                              _ManualExclusionSummaryBar(
+                                rules: state.exclusionRules,
+                                excludedCount: excludedFilesCount,
+                                overrideCount: overrideFilesCount,
+                              ),
+                              const SizedBox(height: 8),
                               Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
+                                spacing: 6,
+                                runSpacing: 6,
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Text(
@@ -412,10 +840,14 @@ class _WorkDetailPanel extends StatelessWidget {
                                   ),
                                   for (final extension
                                       in _availableFileExtensions(work))
-                                    FilterChip(
-                                      key: Key('selectionExtension-$extension'),
-                                      label: Text('.$extension'),
+                                    _ExtensionSelectionChip(
+                                      extension: extension,
                                       selected: _extensionFullySelected(
+                                        state,
+                                        work,
+                                        extension,
+                                      ),
+                                      hasExcludedFiles: _extensionHasExcluded(
                                         state,
                                         work,
                                         extension,
@@ -429,7 +861,41 @@ class _WorkDetailPanel extends StatelessWidget {
                                                 ),
                                     ),
                                   OutlinedButton.icon(
+                                    key: const Key('resetToGlobalRulesButton'),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      minimumSize: const Size(0, 30),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed:
+                                        _selectionLocked(state) ||
+                                            state.selectionBusy
+                                        ? null
+                                        : controller
+                                              .resetSelectionToGlobalRules,
+                                    icon: const Icon(
+                                      Icons.restart_alt,
+                                      size: 16,
+                                    ),
+                                    label: const Text('按全局规则重置'),
+                                  ),
+                                  OutlinedButton.icon(
                                     key: const Key('audioPriorityButton'),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      minimumSize: const Size(0, 30),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                    ),
                                     onPressed:
                                         _selectionLocked(state) ||
                                             state.selectionBusy
@@ -442,9 +908,64 @@ class _WorkDetailPanel extends StatelessWidget {
                                               strokeWidth: 2,
                                             ),
                                           )
-                                        : const Icon(Icons.audiotrack),
-                                    label: const Text('按音频优先级选择'),
+                                        : const Icon(
+                                            Icons.audiotrack,
+                                            size: 16,
+                                          ),
+                                    label: const Text('音频优先 + 全局排除'),
                                   ),
+                                  TextButton(
+                                    key: const Key('selectAllFilesButton'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      minimumSize: const Size(0, 30),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed:
+                                        _selectionLocked(state) ||
+                                            state.selectionBusy
+                                        ? null
+                                        : controller.selectAllFiles,
+                                    child: const Text('全选'),
+                                  ),
+                                  TextButton(
+                                    key: const Key('clearSelectionButton'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      minimumSize: const Size(0, 30),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed:
+                                        _selectionLocked(state) ||
+                                            state.selectionBusy
+                                        ? null
+                                        : controller.clearSelectedFiles,
+                                    child: const Text('清空'),
+                                  ),
+                                  if (excludedFilesCount > 0)
+                                    FilterChip(
+                                      key: const Key('hideExcludedFilesChip'),
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      label: const Text('隐藏已排除'),
+                                      selected: _hideExcludedFiles,
+                                      onSelected: (selected) {
+                                        setState(() {
+                                          _hideExcludedFiles = selected;
+                                        });
+                                      },
+                                    ),
                                 ],
                               ),
                               if (state.selectionError != null) ...[
@@ -465,15 +986,24 @@ class _WorkDetailPanel extends StatelessWidget {
                         Expanded(
                           child: ListView.builder(
                             key: const Key('remoteTree'),
-                            itemCount: work.tree.length,
+                            itemCount: visibleEntries.length,
                             itemBuilder: (context, index) {
-                              final entry = work.tree[index];
+                              final entry = visibleEntries[index];
                               return _RemoteTreeRow(
                                 controller: controller,
                                 state: state,
                                 work: work,
                                 entry: entry,
                                 locked: _selectionLocked(state),
+                                isCollapsed:
+                                    entry.isDirectory &&
+                                    _collapsedDirectoryKeys.contains(
+                                      _pathKey(entry.path),
+                                    ),
+                                onToggleCollapse: entry.isDirectory
+                                    ? () =>
+                                          _toggleDirectoryCollapsed(entry.path)
+                                    : null,
                               );
                             },
                           ),
@@ -548,8 +1078,8 @@ class _DownloadPanel extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               overlayDownload
-                  ? '目标 Work Root 已存在。仅替换本次选中的文件，未选文件和文件夹保持不变。'
-                  : '只下载当前选中的文件。全部选中文件成功后会原子提交为 Work Root。',
+                  ? '本地已有该作品文件夹：本次只会更新/替换选中的文件，未选中的原有文件会完整保留。'
+                  : '只下载当前选中的文件；全部下载完成后会一次性移入媒体库，避免留下半成品文件。',
               key: const Key('downloadModeDescription'),
               style: theme.textTheme.bodySmall,
             ),
@@ -653,8 +1183,8 @@ class _DownloadPanel extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   overlayDownload
-                      ? '覆盖下载完成，本次选中文件已替换，未选内容保持不变。'
-                      : '下载完成，Work Root 已提交到媒体库。',
+                      ? '覆盖下载完成，本次选中文件已替换，未选内容已完整保留。'
+                      : '下载完成，作品已保存到媒体库。',
                   key: const Key('downloadCompleted'),
                   style: TextStyle(color: theme.colorScheme.primary),
                 ),
@@ -781,6 +1311,8 @@ class _RemoteTreeRow extends StatelessWidget {
     required this.work,
     required this.entry,
     required this.locked,
+    this.isCollapsed = false,
+    this.onToggleCollapse,
   });
 
   final AppController controller;
@@ -788,6 +1320,8 @@ class _RemoteTreeRow extends StatelessWidget {
   final WorkDetailView work;
   final RemoteFileView entry;
   final bool locked;
+  final bool isCollapsed;
+  final VoidCallback? onToggleCollapse;
 
   @override
   Widget build(BuildContext context) {
@@ -811,6 +1345,17 @@ class _RemoteTreeRow extends StatelessWidget {
         : state.excludedRulesFor(entry.path);
     final isTemporaryOverride =
         exclusionMatches.isNotEmpty && selectionValue == true;
+    final isActivelyExcluded =
+        exclusionMatches.isNotEmpty && !isTemporaryOverride;
+    final excludedDescendants = entry.isDirectory
+        ? descendantFiles
+              .where(
+                (path) =>
+                    state.excludedRulesFor(path).isNotEmpty &&
+                    !_isPathSelected(selectedPaths, path),
+              )
+              .length
+        : 0;
     final matchedRuleLabel = exclusionMatches.map(_formatRule).join('、');
     return Padding(
       padding: EdgeInsets.only(
@@ -827,6 +1372,23 @@ class _RemoteTreeRow extends StatelessWidget {
         ),
         child: Row(
           children: [
+            if (entry.isDirectory)
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: IconButton(
+                  key: Key('toggleFolder-${entry.path}'),
+                  padding: EdgeInsets.zero,
+                  iconSize: 20,
+                  tooltip: isCollapsed ? '展开文件夹' : '折叠文件夹',
+                  onPressed: onToggleCollapse,
+                  icon: Icon(
+                    isCollapsed ? Icons.chevron_right : Icons.expand_more,
+                  ),
+                ),
+              )
+            else
+              const SizedBox(width: 28),
             Checkbox(
               key: Key(
                 entry.isDirectory
@@ -871,6 +1433,12 @@ class _RemoteTreeRow extends StatelessWidget {
                       entry.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: isActivelyExcluded
+                          ? TextStyle(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              decoration: TextDecoration.lineThrough,
+                            )
+                          : null,
                     ),
                   ),
                   if (exclusionMatches.isNotEmpty) ...[
@@ -893,7 +1461,11 @@ class _RemoteTreeRow extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Text(
-              entry.isDirectory ? '文件夹' : formatByteCount(entry.sizeBytes),
+              entry.isDirectory
+                  ? (excludedDescendants > 0
+                        ? '文件夹 · 含 $excludedDescendants 个已排除'
+                        : '文件夹')
+                  : formatByteCount(entry.sizeBytes),
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -907,7 +1479,117 @@ String _formatRule(ExclusionRuleMatchView rule) {
   return switch (rule.kind) {
     ExclusionRuleKind.fileExtension => '.${rule.value}',
     ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    ExclusionRuleKind.pathContains => '包含「${rule.value}」',
   };
+}
+
+String _formatGlobalRule(ExclusionRuleView rule) {
+  return switch (rule.kind) {
+    ExclusionRuleKind.fileExtension => '.${rule.value}',
+    ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    ExclusionRuleKind.pathContains => '包含「${rule.value}」',
+  };
+}
+
+class _ManualExclusionSummaryBar extends StatelessWidget {
+  const _ManualExclusionSummaryBar({
+    required this.rules,
+    required this.excludedCount,
+    required this.overrideCount,
+  });
+
+  final List<ExclusionRuleView> rules;
+  final int excludedCount;
+  final int overrideCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasRules = rules.isNotEmpty;
+    final rulesText = rules.map(_formatGlobalRule).join('、');
+    final summaryText = !hasRules
+        ? '未配置全局排除规则（可在「规则」页配置）。'
+        : excludedCount == 0
+        ? '全局排除（$rulesText）：本作品未命中任何文件'
+        : overrideCount > 0
+        ? '全局排除（$rulesText）：命中 $excludedCount 个文件，已临时覆盖勾选 $overrideCount 个'
+        : '全局排除（$rulesText）：已默认排除 $excludedCount 个文件';
+
+    return Container(
+      key: const Key('manualExclusionSummary'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: hasRules && excludedCount > 0
+            ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.45)
+            : theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            hasRules
+                ? Icons.filter_alt_outlined
+                : Icons.filter_alt_off_outlined,
+            size: 16,
+            color: hasRules
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              summaryText,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExtensionSelectionChip extends StatelessWidget {
+  const _ExtensionSelectionChip({
+    required this.extension,
+    required this.selected,
+    required this.hasExcludedFiles,
+    required this.onSelected,
+  });
+
+  final String extension;
+  final bool selected;
+  final bool hasExcludedFiles;
+  final ValueChanged<bool>? onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = FilterChip(
+      key: Key('selectionExtension-$extension'),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      avatar: hasExcludedFiles
+          ? Icon(
+              Icons.block,
+              size: 15,
+              color: selected
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            )
+          : null,
+      label: Text('.$extension'),
+      selected: selected,
+      onSelected: onSelected,
+    );
+    if (!hasExcludedFiles) {
+      return chip;
+    }
+    return Tooltip(
+      message: '命中全局排除规则，点击可临时覆盖勾选',
+      child: chip,
+    );
+  }
 }
 
 class _MetadataRow extends StatelessWidget {
@@ -1057,5 +1739,40 @@ List<String> _descendantFilePaths(WorkDetailView work, String directoryPath) {
             !entry.isDirectory && _pathKey(entry.path).startsWith(prefix),
       )
       .map((entry) => entry.path)
+      .toList(growable: false);
+}
+
+bool _extensionHasExcluded(
+  AppState state,
+  WorkDetailView work,
+  String extension,
+) {
+  return work.tree.any(
+    (entry) =>
+        !entry.isDirectory &&
+        _fileExtension(entry.name) == extension &&
+        state.excludedRulesFor(entry.path).isNotEmpty,
+  );
+}
+
+List<RemoteFileView> _visibleTreeEntries(AppState state, WorkDetailView work) {
+  bool isFileVisible(RemoteFileView entry) {
+    return state.excludedRulesFor(entry.path).isEmpty ||
+        _isPathSelected(state.selectedPaths, entry.path);
+  }
+
+  return work.tree
+      .where((entry) {
+        if (!entry.isDirectory) {
+          return isFileVisible(entry);
+        }
+        final prefix = '${_pathKey(entry.path)}/';
+        return work.tree.any(
+          (candidate) =>
+              !candidate.isDirectory &&
+              _pathKey(candidate.path).startsWith(prefix) &&
+              isFileVisible(candidate),
+        );
+      })
       .toList(growable: false);
 }

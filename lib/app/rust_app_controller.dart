@@ -1383,7 +1383,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
     try {
       await application.saveSettings(
         libraryRoot: _state.libraryRoot.trim(),
-        finalizeDirectory: _state.finalizeDirectory.trim(),
+        finalizeDirectory: '',
       );
       var snapshot = await application.saveDownloadSettings(
         settings: bridge.DownloadSettingsView(
@@ -1446,6 +1446,60 @@ class RustAppController extends AppController implements DesktopLifecycle {
   void setDiscoveryQueryDraft(String value) {
     _setState(_state.copyWith(discoveryQuery: value));
   }
+
+  @override
+  void clearDiscoverySearch() {
+    _setState(
+      _state.copyWith(
+        discoveryQuery: '',
+        discoveryBusy: false,
+        discoverySearchPerformed: false,
+        searchResults: const [],
+        clearDiscoveryError: true,
+        clearSelectedWork: true,
+      ),
+    );
+  }
+
+  @override
+  void setDiscoveryFeed(DiscoveryFeedKind feed) {
+    if (_state.discoveryFeed == feed) {
+      return;
+    }
+    _setState(_state.copyWith(discoveryFeed: feed));
+    if (feed == DiscoveryFeedKind.popular &&
+        _state.popularWorks.isEmpty &&
+        !_state.popularBusy &&
+        _state.popularError == null) {
+      unawaited(loadPopularWorks());
+    } else if (feed == DiscoveryFeedKind.recommended &&
+        _state.recommendedWorks.isEmpty &&
+        !_state.recommendedBusy &&
+        _state.recommendedError == null) {
+      unawaited(loadRecommendedWorks());
+    }
+  }
+
+  @override
+  Future<void> setDiscoverySubtitleOnly(bool value) async {
+    if (_state.discoverySubtitleOnly == value) {
+      return;
+    }
+    _setState(_state.copyWith(discoverySubtitleOnly: value));
+    if (_state.discoveryFeed == DiscoveryFeedKind.popular) {
+      await loadPopularWorks(refresh: true);
+    } else {
+      await loadRecommendedWorks(refresh: true);
+    }
+  }
+
+  @override
+  Future<void> loadPopularWorks({bool refresh = false}) =>
+      _loadDiscoveryFeed(DiscoveryFeedKind.popular, refresh: refresh);
+
+  @override
+  Future<void> loadRecommendedWorks({bool refresh = false}) =>
+      _loadDiscoveryFeed(DiscoveryFeedKind.recommended, refresh: refresh);
 
   @override
   Future<void> submitDiscovery() async {
@@ -1599,6 +1653,37 @@ class RustAppController extends AppController implements DesktopLifecycle {
     _setState(_selectionState(work, paths));
   }
 
+  @override
+  void resetSelectionToGlobalRules() {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    _setState(_defaultSelectionState(work));
+  }
+
+  @override
+  void selectAllFiles() {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    final allPaths = work.tree
+        .where((entry) => !entry.isDirectory)
+        .map((entry) => entry.path)
+        .toSet();
+    _setState(_selectionState(work, allPaths));
+  }
+
+  @override
+  void clearSelectedFiles() {
+    final work = _state.selectedWork;
+    if (work == null) {
+      return;
+    }
+    _setState(_selectionState(work, const <String>{}));
+  }
+
   AppState _selectionState(WorkDetailView work, Set<String> requestedPaths) {
     final requestedKeys = requestedPaths.map(_remotePathKey).toSet();
     final selectedPaths = <String>{};
@@ -1670,6 +1755,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
       ExclusionRuleKind.folderPrefix => _remotePathKey(
         entry.path,
       ).startsWith('$normalizedValue/'),
+      ExclusionRuleKind.pathContains => _remotePathKey(
+        entry.path,
+      ).contains(normalizedValue),
     };
   }
 
@@ -2174,6 +2262,113 @@ class RustAppController extends AppController implements DesktopLifecycle {
       );
     } finally {
       _automaticScheduleStatusLoading = false;
+    }
+  }
+
+  Future<void> _loadDiscoveryFeed(
+    DiscoveryFeedKind feed, {
+    required bool refresh,
+  }) async {
+    final isPopular = feed == DiscoveryFeedKind.popular;
+    final currentlyBusy = isPopular ? _state.popularBusy : _state.recommendedBusy;
+    if (currentlyBusy) {
+      return;
+    }
+    final application = _application;
+    if (application == null) {
+      _setState(
+        isPopular
+            ? _state.copyWith(popularError: '应用尚未成功初始化，无法加载热门作品。')
+            : _state.copyWith(recommendedError: '应用尚未成功初始化，无法加载推荐作品。'),
+      );
+      return;
+    }
+
+    final currentPage = isPopular ? _state.popularPage : _state.recommendedPage;
+    final nextPage = refresh || currentPage <= 0 ? 1 : currentPage + 1;
+    final subtitleOnly = _state.discoverySubtitleOnly;
+
+    _setState(
+      isPopular
+          ? _state.copyWith(popularBusy: true, clearPopularError: true)
+          : _state.copyWith(
+              recommendedBusy: true,
+              recommendedLoginRequired: false,
+              clearRecommendedError: true,
+            ),
+    );
+
+    try {
+      final fetched = isPopular
+          ? await application.browsePopularWorks(
+              page: nextPage,
+              subtitleOnly: subtitleOnly,
+            )
+          : await application.browseRecommendedWorks(
+              page: nextPage,
+              subtitleOnly: subtitleOnly,
+            );
+      final mapped = fetched.map(_summaryView).toList(growable: false);
+      final existing = refresh || nextPage == 1
+          ? const <WorkSummaryView>[]
+          : (isPopular ? _state.popularWorks : _state.recommendedWorks);
+      final seenIds = existing.map((item) => item.workId).toSet();
+      final merged = <WorkSummaryView>[
+        ...existing,
+        for (final item in mapped)
+          if (seenIds.add(item.workId)) item,
+      ];
+      final hasMore = mapped.length >= 20;
+
+      _setState(
+        isPopular
+            ? _state.copyWith(
+                popularBusy: false,
+                popularWorks: merged,
+                popularPage: nextPage,
+                popularHasMore: hasMore,
+                clearPopularError: true,
+              )
+            : _state.copyWith(
+                recommendedBusy: false,
+                recommendedWorks: merged,
+                recommendedPage: nextPage,
+                recommendedHasMore: hasMore,
+                recommendedLoginRequired: false,
+                clearRecommendedError: true,
+              ),
+      );
+    } on bridge.AppError catch (error) {
+      final isLoginRequired = !isPopular && error.code == 'login_required';
+      _setState(
+        isPopular
+            ? _state.copyWith(
+                popularBusy: false,
+                popularError: discoveryBridgeErrorMessage(error),
+              )
+            : _state.copyWith(
+                recommendedBusy: false,
+                recommendedLoginRequired: isLoginRequired,
+                recommendedError: isLoginRequired
+                    ? null
+                    : discoveryBridgeErrorMessage(error),
+                accountStatus:
+                    isLoginRequired &&
+                        _state.accountStatus == AccountStatus.authenticated
+                    ? AccountStatus.loginExpired
+                    : null,
+              ),
+      );
+    } catch (error) {
+      final message = unexpectedOperationMessage(
+        error,
+        fallback: isPopular ? '加载热门作品失败，请稍后重试。' : '加载推荐作品失败，请稍后重试。',
+      );
+      _setState(
+        isPopular
+            ? _state.copyWith(popularBusy: false, popularError: message)
+            : _state.copyWith(recommendedBusy: false, recommendedError: message),
+      );
     }
   }
 
@@ -3265,6 +3460,7 @@ ExclusionRuleKind _exclusionRuleKind(bridge.ExclusionRuleKind kind) {
   return switch (kind) {
     bridge.ExclusionRuleKind.fileExtension => ExclusionRuleKind.fileExtension,
     bridge.ExclusionRuleKind.folderPrefix => ExclusionRuleKind.folderPrefix,
+    bridge.ExclusionRuleKind.pathContains => ExclusionRuleKind.pathContains,
   };
 }
 
@@ -3272,6 +3468,7 @@ bridge.ExclusionRuleKind _bridgeExclusionRuleKind(ExclusionRuleKind kind) {
   return switch (kind) {
     ExclusionRuleKind.fileExtension => bridge.ExclusionRuleKind.fileExtension,
     ExclusionRuleKind.folderPrefix => bridge.ExclusionRuleKind.folderPrefix,
+    ExclusionRuleKind.pathContains => bridge.ExclusionRuleKind.pathContains,
   };
 }
 

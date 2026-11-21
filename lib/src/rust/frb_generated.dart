@@ -287,6 +287,18 @@ abstract class RustLibApi extends BaseApi {
     required String query,
   });
 
+  Future<List<WorkSummary>> crateApiApplicationApiBrowsePopularWorks({
+    required ApplicationApi that,
+    required int page,
+    required bool subtitleOnly,
+  });
+
+  Future<List<WorkSummary>> crateApiApplicationApiBrowseRecommendedWorks({
+    required ApplicationApi that,
+    required int page,
+    required bool subtitleOnly,
+  });
+
   Future<List<SavedSearchRuleView>>
   crateApiApplicationApiSetSavedSearchRuleEnabled({
     required ApplicationApi that,
@@ -1924,6 +1936,86 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "ApplicationApi_search_works",
         argNames: ["that", "query"],
+      );
+
+  @override
+  Future<List<WorkSummary>> crateApiApplicationApiBrowsePopularWorks({
+    required ApplicationApi that,
+    required int page,
+    required bool subtitleOnly,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_32(page, serializer);
+          sse_encode_bool(subtitleOnly, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_work_summary,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiBrowsePopularWorksConstMeta,
+        argValues: [that, page, subtitleOnly],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiBrowsePopularWorksConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_browse_popular_works",
+        argNames: ["that", "page", "subtitleOnly"],
+      );
+
+  @override
+  Future<List<WorkSummary>> crateApiApplicationApiBrowseRecommendedWorks({
+    required ApplicationApi that,
+    required int page,
+    required bool subtitleOnly,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerApplicationApi(
+            that,
+            serializer,
+          );
+          sse_encode_i_32(page, serializer);
+          sse_encode_bool(subtitleOnly, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 55,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_work_summary,
+          decodeErrorData: sse_decode_app_error,
+        ),
+        constMeta: kCrateApiApplicationApiBrowseRecommendedWorksConstMeta,
+        argValues: [that, page, subtitleOnly],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiApplicationApiBrowseRecommendedWorksConstMeta =>
+      const TaskConstMeta(
+        debugName: "ApplicationApi_browse_recommended_works",
+        argNames: ["that", "page", "subtitleOnly"],
       );
 
   @override
@@ -6271,6 +6363,24 @@ class ApplicationApiImpl extends RustOpaque implements ApplicationApi {
       .instance
       .api
       .crateApiApplicationApiSearchWorks(that: this, query: query);
+
+  Future<List<WorkSummary>> browsePopularWorks({
+    required int page,
+    required bool subtitleOnly,
+  }) => RustLib.instance.api.crateApiApplicationApiBrowsePopularWorks(
+    that: this,
+    page: page,
+    subtitleOnly: subtitleOnly,
+  );
+
+  Future<List<WorkSummary>> browseRecommendedWorks({
+    required int page,
+    required bool subtitleOnly,
+  }) => RustLib.instance.api.crateApiApplicationApiBrowseRecommendedWorks(
+    that: this,
+    page: page,
+    subtitleOnly: subtitleOnly,
+  );
 
   Future<List<SavedSearchRuleView>> setSavedSearchRuleEnabled({
     required PlatformInt64 id,

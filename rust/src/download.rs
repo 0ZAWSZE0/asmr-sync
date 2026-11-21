@@ -41,7 +41,6 @@ struct DownloadRequest {
     files: Vec<DownloadFile>,
     total_bytes: u64,
     library_root: PathBuf,
-    finalize_directory: Option<PathBuf>,
     staging_work_root: PathBuf,
     #[serde(default)]
     overlay_staging_directory: Option<PathBuf>,
@@ -71,86 +70,6 @@ impl TransferReservation {
             Self::Unlimited => None,
             Self::Limited { bytes, .. } => Some(*bytes),
             Self::Exhausted(_) => Some(0),
-        }
-    }
-}
-
-pub(crate) trait FinalizePreflightProbe: Send + Sync {
-    fn verify(&self, finalize_directory: &Path, library_root: &Path) -> Result<(), AppError>;
-}
-
-pub(crate) struct FilesystemFinalizePreflightProbe;
-
-impl FinalizePreflightProbe for FilesystemFinalizePreflightProbe {
-    fn verify(&self, finalize_directory: &Path, _library_root: &Path) -> Result<(), AppError> {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        let source = finalize_directory.join(format!(
-            ".asmr-sync-preflight-source-{}-{nonce}",
-            std::process::id()
-        ));
-        let target = finalize_directory.join(format!(
-            ".asmr-sync-preflight-target-{}-{nonce}",
-            std::process::id()
-        ));
-        let result = (|| {
-            fs::create_dir(&source).map_err(|error| {
-                AppError::new(
-                    "finalize_unavailable",
-                    format!(
-                        "Cannot create a finalize preflight directory in {}: {error}",
-                        finalize_directory.display()
-                    ),
-                )
-            })?;
-            fs::write(source.join("probe"), b"asmr-sync").map_err(|error| {
-                AppError::new(
-                    "finalize_unavailable",
-                    format!(
-                        "Cannot write inside the finalize preflight directory {}: {error}",
-                        source.display()
-                    ),
-                )
-            })?;
-            fs::rename(&source, &target).map_err(|error| {
-                AppError::new(
-                    "finalize_rename_unsupported",
-                    format!(
-                        "The finalize directory cannot rename a completed Work Root into the Library Root before transfer starts: {error}"
-                    ),
-                )
-            })?;
-            let marker = fs::read(target.join("probe")).map_err(|error| {
-                AppError::new(
-                    "finalize_rename_unsupported",
-                    format!(
-                        "The finalize rename probe completed but its contents could not be verified: {error}"
-                    ),
-                )
-            })?;
-            if marker != b"asmr-sync" {
-                return Err(AppError::new(
-                    "finalize_rename_unsupported",
-                    "The finalize rename probe returned unexpected contents.",
-                ));
-            }
-            Ok(())
-        })();
-        let source_cleanup = fs::remove_dir_all(&source);
-        let target_cleanup = fs::remove_dir_all(&target);
-        let cleanup_error = [source_cleanup.err(), target_cleanup.err()]
-            .into_iter()
-            .flatten()
-            .find(|error| error.kind() != std::io::ErrorKind::NotFound);
-        match (result, cleanup_error) {
-            (Err(error), _) => Err(error),
-            (Ok(()), Some(error)) => Err(AppError::new(
-                "finalize_unavailable",
-                format!("Cannot clean up the finalize preflight probe: {error}"),
-            )),
-            (Ok(()), None) => Ok(()),
         }
     }
 }
@@ -196,7 +115,6 @@ struct DownloadManagerState {
     rate_limiter: RateLimiter,
     database_path: PathBuf,
     lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
-    finalize_preflight: Arc<dyn FinalizePreflightProbe>,
     start_lock: Mutex<()>,
     sequence: AtomicU64,
     shutting_down: AtomicBool,
@@ -207,7 +125,6 @@ impl DownloadManager {
         settings: Arc<Mutex<DownloadSettingsView>>,
         database_path: PathBuf,
         lifecycle_observer: Option<Arc<dyn DownloadLifecycleObserver>>,
-        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
     ) -> Result<Self, AppError> {
         let mut records = load_download_tasks(&database_path)?;
         let mut tasks = HashMap::new();
@@ -224,14 +141,17 @@ impl DownloadManager {
                 }
                 let _ = cleanup_overlay_staging(&record.request);
             }
-            if record.request.automatic_candidate_queue_id.is_some()
-                && record.task.state == DownloadTaskState::Finalizing
-                && record
-                    .request
-                    .library_root
-                    .join(&record.request.work_id)
-                    .is_dir()
-            {
+            let work_root = record.request.library_root.join(&record.request.work_id);
+            let all_committed = record.task.state == DownloadTaskState::Finalizing
+                && work_root.is_dir()
+                && record.request.files.iter().all(|file| {
+                    fs::metadata(work_root.join(&file.relative_path))
+                        .ok()
+                        .is_some_and(|metadata| {
+                            metadata.is_file() && metadata.len() == file.size_bytes
+                        })
+                });
+            if record.request.automatic_candidate_queue_id.is_some() && all_committed {
                 record.task.state = DownloadTaskState::Completed;
                 record.task.current_file_path = None;
                 record.task.current_file_bytes = 0;
@@ -243,6 +163,12 @@ impl DownloadManager {
                 record.task.error_code = None;
                 record.task.error_message = None;
                 save_download_task(&database_path, record)?;
+            } else if !record.request.overlay_download
+                && record.task.state == DownloadTaskState::Finalizing
+                && work_root.exists()
+                && record.request.staging_work_root.is_dir()
+            {
+                let _ = fs::remove_dir_all(&work_root);
             }
             if !is_terminal(record.task.state) && record.task.state != DownloadTaskState::Paused {
                 record.task.state = DownloadTaskState::Paused;
@@ -286,7 +212,6 @@ impl DownloadManager {
                 rate_limiter: RateLimiter::default(),
                 database_path,
                 lifecycle_observer,
-                finalize_preflight,
                 start_lock: Mutex::new(()),
                 sequence: AtomicU64::new(sequence),
                 shutting_down: AtomicBool::new(false),
@@ -404,7 +329,6 @@ impl DownloadManager {
         work: WorkDetail,
         temp_directory: &Path,
         library_root: &Path,
-        finalize_directory: Option<&Path>,
         allow_overlay_download: bool,
         automatic_candidate_queue_id: Option<i64>,
     ) -> Result<DownloadTaskView, AppError> {
@@ -423,10 +347,8 @@ impl DownloadManager {
             work,
             temp_directory,
             library_root,
-            finalize_directory,
             allow_overlay_download,
             automatic_candidate_queue_id,
-            self.state.finalize_preflight.as_ref(),
             &self.state,
         )?);
         let task = task_view_for_request(
@@ -1368,10 +1290,8 @@ fn prepare_request(
     work: WorkDetail,
     temp_directory: &Path,
     library_root: &Path,
-    finalize_directory: Option<&Path>,
     allow_overlay_download: bool,
     automatic_candidate_queue_id: Option<i64>,
-    finalize_preflight: &dyn FinalizePreflightProbe,
     state: &DownloadManagerState,
 ) -> Result<DownloadRequest, AppError> {
     let work_id = normalize_work_id(&work.work_id)?;
@@ -1419,19 +1339,9 @@ fn prepare_request(
         }
     };
 
-    let finalize_directory = if overlay_download {
-        None
-    } else {
-        let finalize_directory = finalize_directory.ok_or_else(|| {
-            AppError::new(
-                "invalid_download_settings",
-                "Saving a new Work Root requires a valid finalize directory.",
-            )
-        })?;
-        finalize_preflight.verify(finalize_directory, library_root)?;
-        ensure_sufficient_space(finalize_directory, total_bytes, "finalize directory")?;
-        Some(finalize_directory.to_owned())
-    };
+    if !overlay_download {
+        ensure_sufficient_space(library_root, total_bytes, "Library Root")?;
+    }
 
     let sequence = state.sequence.fetch_add(1, Ordering::Relaxed);
     let nonce = SystemTime::now()
@@ -1477,7 +1387,6 @@ fn prepare_request(
         files,
         total_bytes,
         library_root: library_root.to_owned(),
-        finalize_directory,
         staging_work_root: staging_root,
         overlay_staging_directory,
     })
@@ -2095,13 +2004,9 @@ fn run_download(
         .unwrap_or_else(|| Path::new("."));
     ensure_sufficient_space(staging_space_path, request.total_bytes, "download staging")
         .map_err(DownloadRunError::Failed)?;
-    if let Some(finalize_directory) = &request.finalize_directory {
-        ensure_sufficient_space(
-            finalize_directory,
-            request.total_bytes,
-            "finalize directory",
-        )
-        .map_err(DownloadRunError::Failed)?;
+    if !request.overlay_download {
+        ensure_sufficient_space(&request.library_root, request.total_bytes, "Library Root")
+            .map_err(DownloadRunError::Failed)?;
     }
     create_staging_directory(&request.staging_work_root)?;
     let settings = state
@@ -2239,7 +2144,7 @@ fn run_download(
     if request.overlay_download {
         commit_overlay_download(request, control)?;
     } else {
-        commit_to_finalize_directory(request, control)?;
+        commit_new_work_to_library(request, control)?;
     }
 
     let _ = fs::remove_dir_all(&request.staging_work_root);
@@ -3213,23 +3118,46 @@ fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result
     fs::rename(source, destination)
 }
 
-fn commit_to_finalize_directory(
+fn commit_new_work_to_library(
     request: &DownloadRequest,
     control: &DownloadControl,
 ) -> DownloadRunResult<()> {
     check_control(control)?;
-    let finalize_directory = request.finalize_directory.as_deref().ok_or_else(|| {
-        DownloadRunError::Failed(AppError::new(
-            "finalize_unavailable",
-            "A new Work Root cannot be committed without a finalize directory.",
-        ))
+    let target = request.library_root.join(&request.work_id);
+    match fs::symlink_metadata(&target) {
+        Ok(_) => {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "work_root_exists",
+                format!("The exact Work Root {} already exists.", target.display()),
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(DownloadRunError::Failed(AppError::new(
+                "library_unavailable",
+                format!("Cannot inspect {}: {error}", target.display()),
+            )));
+        }
+    }
+    check_control(control)?;
+    fs::create_dir(&target).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            DownloadRunError::Failed(AppError::new(
+                "work_root_exists",
+                format!("The exact Work Root {} already exists.", target.display()),
+            ))
+        } else {
+            DownloadRunError::Failed(AppError::new(
+                "library_unavailable",
+                format!("Cannot create {}: {error}", target.display()),
+            ))
+        }
     })?;
-    let finalize_stage = create_unique_finalize_stage(finalize_directory, &request.task_id)?;
     let copy_result = (|| -> DownloadRunResult<()> {
         for file in &request.files {
             check_control(control)?;
             let source = request.staging_work_root.join(&file.relative_path);
-            let destination = finalize_stage.join(&file.relative_path);
+            let destination = target.join(&file.relative_path);
             let parent = destination.parent().ok_or_else(|| {
                 DownloadRunError::Failed(AppError::new(
                     "finalize_failed",
@@ -3240,7 +3168,7 @@ fn commit_to_finalize_directory(
                 DownloadRunError::Failed(AppError::new(
                     "finalize_failed",
                     format!(
-                        "Cannot create {} in the finalize directory: {error}",
+                        "Cannot create {} in the Library Root: {error}",
                         parent.display()
                     ),
                 ))
@@ -3249,7 +3177,7 @@ fn commit_to_finalize_directory(
                 DownloadRunError::Failed(AppError::new(
                     "finalize_failed",
                     format!(
-                        "Cannot copy {} to the finalize directory: {error}",
+                        "Cannot copy {} to the Library Root: {error}",
                         file.display_path
                     ),
                 ))
@@ -3258,7 +3186,7 @@ fn commit_to_finalize_directory(
                 DownloadRunError::Failed(AppError::new(
                     "finalize_failed",
                     format!(
-                        "Cannot verify finalized file {}: {error}",
+                        "Cannot verify copied file {}: {error}",
                         destination.display()
                     ),
                 ))
@@ -3267,77 +3195,19 @@ fn commit_to_finalize_directory(
                 return Err(DownloadRunError::Failed(AppError::new(
                     "size_mismatch",
                     format!(
-                        "{} changed size while entering the finalize directory.",
+                        "{} changed size while copying to the Library Root.",
                         file.display_path
                     ),
                 )));
             }
         }
-        check_control(control)?;
-        let target = request.library_root.join(&request.work_id);
-        match fs::symlink_metadata(&target) {
-            Ok(_) => {
-                return Err(DownloadRunError::Failed(AppError::new(
-                    "work_root_exists",
-                    format!("The exact Work Root {} already exists.", target.display()),
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(DownloadRunError::Failed(AppError::new(
-                    "library_unavailable",
-                    format!("Cannot inspect {}: {error}", target.display()),
-                )));
-            }
-        }
-        check_control(control)?;
-        fs::rename(&finalize_stage, &target).map_err(|error| {
-            DownloadRunError::Failed(AppError::new(
-                "work_root_commit_failed",
-                format!(
-                    "Cannot atomically move the completed Work Root into {}: {error}",
-                    target.display()
-                ),
-            ))
-        })?;
         Ok(())
     })();
 
     if copy_result.is_err() {
-        let _ = fs::remove_dir_all(&finalize_stage);
+        let _ = fs::remove_dir_all(&target);
     }
     copy_result
-}
-
-fn create_unique_finalize_stage(
-    finalize_directory: &Path,
-    task_id: &str,
-) -> DownloadRunResult<PathBuf> {
-    for attempt in 0..32_u32 {
-        let suffix = if attempt == 0 {
-            String::new()
-        } else {
-            format!("-{attempt}")
-        };
-        let path = finalize_directory.join(format!(".asmr-sync-{task_id}{suffix}"));
-        match fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(DownloadRunError::Failed(AppError::new(
-                    "finalize_unavailable",
-                    format!(
-                        "Cannot create a staging directory in {}: {error}",
-                        finalize_directory.display()
-                    ),
-                )));
-            }
-        }
-    }
-    Err(DownloadRunError::Failed(AppError::new(
-        "finalize_unavailable",
-        "Cannot allocate a unique directory in the finalize directory.",
-    )))
 }
 
 fn check_transfer(control: &DownloadControl, abort: &AtomicBool) -> DownloadRunResult<()> {

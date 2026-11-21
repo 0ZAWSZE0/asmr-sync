@@ -16,6 +16,7 @@ pub(crate) fn normalize_exclusion_rule(
     let value = match input.kind {
         ExclusionRuleKind::FileExtension => normalize_extension(&input.value)?,
         ExclusionRuleKind::FolderPrefix => normalize_folder_prefix(&input.value)?,
+        ExclusionRuleKind::PathContains => normalize_path_contains(&input.value)?,
     };
     Ok(NormalizedExclusionRule {
         kind: input.kind,
@@ -57,6 +58,7 @@ pub(crate) fn matching_rules(
         .filter(|rule| match rule.kind {
             ExclusionRuleKind::FileExtension => file_extension(&path) == rule.value,
             ExclusionRuleKind::FolderPrefix => path.starts_with(&format!("{}/", rule.value)),
+            ExclusionRuleKind::PathContains => path.contains(&rule.value),
         })
         .map(|rule| ExclusionRuleMatch {
             kind: rule.kind,
@@ -122,6 +124,16 @@ fn normalize_folder_prefix(raw: &str) -> Result<String, AppError> {
 
 fn invalid_windows_character(character: char) -> bool {
     character <= '\u{1f}' || matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+}
+
+fn normalize_path_contains(raw: &str) -> Result<String, AppError> {
+    let value = raw.trim().replace('\\', "/").to_lowercase();
+    if value.is_empty() || value.chars().any(|c| c <= '\u{1f}') {
+        return Err(invalid_rule(
+            "Keyword rules must contain non-empty characters.",
+        ));
+    }
+    Ok(value)
 }
 
 fn validate_windows_component(component: &str) -> Result<(), AppError> {

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -32,10 +32,7 @@ use crate::automatic_source::{
 };
 use crate::catalog::{CatalogClient, CatalogService};
 use crate::credential_vault::CredentialVault;
-use crate::download::{
-    DownloadLifecycleObserver, DownloadManager, FilesystemFinalizePreflightProbe,
-    FinalizePreflightProbe, TransferReservation,
-};
+use crate::download::{DownloadLifecycleObserver, DownloadManager, TransferReservation};
 use crate::exclusion::{
     NormalizedExclusionRule, append_supplemental_rules, matching_rules, normalize_exclusion_rule,
     normalized_rule_from_view,
@@ -104,6 +101,7 @@ struct LoadedAutomaticCandidate {
 }
 
 pub(crate) trait VolumeResolver: Send + Sync {
+    #[allow(dead_code)]
     fn volume_key(&self, path: &Path) -> Result<String, AppError>;
 }
 
@@ -347,6 +345,7 @@ pub(crate) struct ApplicationCore {
     schedule_runtime: AutomaticScheduleRuntime,
     clock: Arc<dyn Clock>,
     account: AccountSession,
+    #[allow(dead_code)]
     volume_resolver: Arc<dyn VolumeResolver>,
     catalog: Arc<dyn CatalogService>,
     automatic_source_service: Arc<dyn AutomaticSourceService>,
@@ -416,6 +415,7 @@ impl ApplicationCore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn initialize_with_services_and_clock(
         program_directory: String,
         volume_resolver: Arc<dyn VolumeResolver>,
@@ -424,29 +424,6 @@ impl ApplicationCore {
         catalog: Arc<dyn CatalogService>,
         automatic_source_service: Arc<dyn AutomaticSourceService>,
         clock: Arc<dyn Clock>,
-    ) -> Result<Self, AppError> {
-        Self::initialize_with_services_clock_and_finalize_preflight(
-            program_directory,
-            volume_resolver,
-            asmr_one_api,
-            credential_vault,
-            catalog,
-            automatic_source_service,
-            clock,
-            Arc::new(FilesystemFinalizePreflightProbe),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn initialize_with_services_clock_and_finalize_preflight(
-        program_directory: String,
-        volume_resolver: Arc<dyn VolumeResolver>,
-        asmr_one_api: Arc<dyn AsmrOneApi>,
-        credential_vault: Arc<dyn CredentialVault>,
-        catalog: Arc<dyn CatalogService>,
-        automatic_source_service: Arc<dyn AutomaticSourceService>,
-        clock: Arc<dyn Clock>,
-        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
     ) -> Result<Self, AppError> {
         let program_directory = PathBuf::from(program_directory);
         if program_directory.as_os_str().is_empty() {
@@ -522,7 +499,6 @@ impl ApplicationCore {
                 download_settings,
                 database_path.clone(),
                 Some(lifecycle_observer),
-                finalize_preflight,
             )?,
             logs,
             shutdown_requested: AtomicBool::new(false),
@@ -530,30 +506,6 @@ impl ApplicationCore {
             shutdown_lock: Mutex::new(()),
             scheduler_thread: Mutex::new(None),
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn initialize_with_test_finalize_preflight(
-        program_directory: String,
-        volume_resolver: Arc<dyn VolumeResolver>,
-        asmr_one_api: Arc<dyn AsmrOneApi>,
-        credential_vault: Arc<dyn CredentialVault>,
-        finalize_preflight: Arc<dyn FinalizePreflightProbe>,
-    ) -> Result<Self, AppError> {
-        let catalog = Arc::new(CatalogClient::new()?);
-        let automatic_source_service = Arc::new(HttpAutomaticSourceService::new(
-            DEFAULT_AUTOMATIC_SOURCE_BASE_URL,
-        ));
-        Self::initialize_with_services_clock_and_finalize_preflight(
-            program_directory,
-            volume_resolver,
-            asmr_one_api,
-            credential_vault,
-            catalog,
-            automatic_source_service,
-            Arc::new(SystemClock),
-            finalize_preflight,
-        )
     }
 
     pub(crate) fn start_background_scheduler(self: &Arc<Self>) {
@@ -1235,7 +1187,7 @@ impl ApplicationCore {
         let library_root = settings.library_root.as_deref().ok_or_else(|| {
             AppError::new(
                 "invalid_download_settings",
-                "Save a valid Library Root and finalize directory before downloading.",
+                "Save a valid Library Root before downloading.",
             )
         })?;
         let library_path = validate_existing_writable_directory(library_root, "Library Root")
@@ -1269,17 +1221,6 @@ impl ApplicationCore {
                 ),
             ))?,
         }
-
-        let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
-            AppError::new(
-                "invalid_download_settings",
-                "Save a valid Library Root and finalize directory before downloading.",
-            )
-        })?;
-        let finalize_path =
-            validate_existing_writable_directory(finalize_directory, "finalize directory")
-                .map_err(download_settings_error)?;
-        self.validate_finalize_storage(&library_path, &finalize_path)?;
 
         let Some(internal_work_id) = candidate.internal_work_id else {
             return self.automatic_candidate_outcome(
@@ -1392,7 +1333,6 @@ impl ApplicationCore {
             selected_work,
             &self.temp_directory,
             &library_path,
-            Some(&finalize_path),
             false,
             Some(queue_id),
         ) {
@@ -2164,6 +2104,51 @@ impl ApplicationCore {
         self.catalog.search_works(&query).await
     }
 
+    pub(crate) async fn browse_popular_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        let config = discovery_feed_config(AutomaticSourceKind::Popular, page, subtitle_only);
+        let candidates = self
+            .automatic_source_service
+            .scan_popular(&config)
+            .await
+            .map_err(|error| map_automatic_source_error(error.kind, error.detail))?;
+        Ok(candidates
+            .into_iter()
+            .map(candidate_to_work_summary)
+            .collect())
+    }
+
+    pub(crate) async fn browse_recommended_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        let credentials = self.account.credentials().ok_or_else(|| {
+            AppError::new(
+                "login_required",
+                "个性化推荐需要先登录 ASMR.one 账号。",
+            )
+        })?;
+        let config = discovery_feed_config(AutomaticSourceKind::Recommended, page, subtitle_only);
+        let candidates = self
+            .automatic_source_service
+            .scan_recommended(&config, &credentials)
+            .await
+            .map_err(|error| {
+                if error.kind == AutomaticSourceErrorKind::LoginRequired {
+                    let _ = self.mark_login_expired();
+                }
+                map_automatic_source_error(error.kind, error.detail)
+            })?;
+        Ok(candidates
+            .into_iter()
+            .map(candidate_to_work_summary)
+            .collect())
+    }
+
     pub(crate) fn subscribe_download_tasks(
         &self,
         sink: StreamSink<DownloadTaskView>,
@@ -2199,37 +2184,10 @@ impl ApplicationCore {
         })?;
         let library_path = validate_existing_writable_directory(library_root, "Library Root")
             .map_err(download_settings_error)?;
-        let target_work_root = library_path.join(&work.work_id);
-        let target_exists = match fs::symlink_metadata(&target_work_root) {
-            Ok(_) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => {
-                return Err(AppError::new(
-                    "library_unavailable",
-                    format!("Cannot inspect the target Work Root before downloading: {error}"),
-                ));
-            }
-        };
-        let finalize_path = if target_exists {
-            None
-        } else {
-            let finalize_directory = settings.finalize_directory.as_deref().ok_or_else(|| {
-                AppError::new(
-                    "invalid_download_settings",
-                    "Saving a new Work Root requires a valid finalize directory.",
-                )
-            })?;
-            let path =
-                validate_existing_writable_directory(finalize_directory, "finalize directory")
-                    .map_err(download_settings_error)?;
-            self.validate_finalize_storage(&library_path, &path)?;
-            Some(path)
-        };
         self.downloads.start(
             work,
             &self.temp_directory,
             &library_path,
-            finalize_path.as_deref(),
             true,
             None,
         )
@@ -2290,10 +2248,9 @@ impl ApplicationCore {
     pub(crate) fn save_settings(
         &self,
         library_root: String,
-        finalize_directory: String,
+        _finalize_directory: String,
     ) -> Result<AppSnapshot, AppError> {
         let library_root = library_root.trim().to_owned();
-        let finalize_directory = finalize_directory.trim().to_owned();
         let absolute_library = absolute_configured_path(&library_root, "Library Root")?;
         let absolute_data = std::path::absolute(&self.data_directory).map_err(|error| {
             AppError::new(
@@ -2308,13 +2265,6 @@ impl ApplicationCore {
             ));
         }
 
-        let absolute_finalize = if finalize_directory.is_empty() {
-            None
-        } else {
-            let path = absolute_configured_path(&finalize_directory, "finalize directory")?;
-            validate_finalize_location(&absolute_library, &path)?;
-            Some(path)
-        };
         let library_path = validate_configured_directory(Path::new(&library_root), "Library Root")?;
         let canonical_data = fs::canonicalize(&self.data_directory).map_err(|error| {
             AppError::new(
@@ -2330,22 +2280,6 @@ impl ApplicationCore {
             ));
         }
 
-        if let Some(absolute_finalize) = absolute_finalize {
-            let created_directories = missing_directory_chain(&absolute_finalize);
-            let finalize_path =
-                match validate_configured_directory(&absolute_finalize, "finalize directory") {
-                    Ok(path) => path,
-                    Err(error) => {
-                        cleanup_created_directories(&created_directories);
-                        return Err(error);
-                    }
-                };
-            if let Err(error) = self.validate_finalize_storage(&library_path, &finalize_path) {
-                cleanup_created_directories(&created_directories);
-                return Err(error);
-            }
-        }
-
         let current_settings = self
             .settings
             .lock()
@@ -2353,7 +2287,7 @@ impl ApplicationCore {
             .clone();
         let settings = SettingsView {
             library_root: Some(library_root),
-            finalize_directory: (!finalize_directory.is_empty()).then_some(finalize_directory),
+            finalize_directory: None,
             download: current_settings.download,
             auto_start_enabled: current_settings.auto_start_enabled,
             notifications_enabled: current_settings.notifications_enabled,
@@ -2376,7 +2310,7 @@ impl ApplicationCore {
                 transaction.execute(
                     "INSERT INTO app_settings (key, value) VALUES ('finalize_directory', ?1)
                      ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    [settings.finalize_directory.as_deref().unwrap_or_default()],
+                    [""],
                 )
             })
             .map_err(|error| {
@@ -2397,24 +2331,6 @@ impl ApplicationCore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         Ok(self.snapshot())
-    }
-
-    fn validate_finalize_storage(
-        &self,
-        library_path: &Path,
-        finalize_path: &Path,
-    ) -> Result<(), AppError> {
-        validate_finalize_location(library_path, finalize_path)?;
-
-        let library_volume = self.volume_resolver.volume_key(library_path)?;
-        let finalize_volume = self.volume_resolver.volume_key(finalize_path)?;
-        if !library_volume.eq_ignore_ascii_case(&finalize_volume) {
-            return Err(AppError::new(
-                "different_volumes",
-                "The Library Root and finalize directory must be on the same volume.",
-            ));
-        }
-        Ok(())
     }
 
     pub(crate) fn save_download_settings(
@@ -2761,6 +2677,35 @@ fn map_automatic_source_error(kind: AutomaticSourceErrorKind, detail: String) ->
     AppError::new(automatic_source_error_code(kind), detail)
 }
 
+fn discovery_feed_config(
+    kind: AutomaticSourceKind,
+    page: i32,
+    subtitle_only: bool,
+) -> AutomaticSourceConfigView {
+    let page = page.max(1);
+    AutomaticSourceConfigView {
+        kind,
+        enabled: true,
+        top_n: 20,
+        page_start: page,
+        page_end: page,
+        filters: AutomaticSourceFilterView {
+            subtitle_only,
+            ..AutomaticSourceFilterView::default()
+        },
+    }
+}
+
+fn candidate_to_work_summary(candidate: SourceCandidate) -> WorkSummary {
+    WorkSummary {
+        work_id: candidate.work_id,
+        title: candidate.title,
+        circle: candidate.circle,
+        cover_url: candidate.cover_url,
+        has_subtitle: candidate.has_subtitle,
+    }
+}
+
 fn ensure_writable_directory(path: &Path) -> Result<(), AppError> {
     fs::create_dir_all(path).map_err(|error| {
         AppError::new(
@@ -2837,7 +2782,7 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
              );
              CREATE TABLE IF NOT EXISTS exclusion_rules (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 rule_kind TEXT NOT NULL CHECK (rule_kind IN ('extension', 'folder_prefix')),
+                 rule_kind TEXT NOT NULL CHECK (rule_kind IN ('extension', 'folder_prefix', 'path_contains')),
                  value TEXT NOT NULL,
                  UNIQUE(rule_kind, value)
              );
@@ -2888,7 +2833,47 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                 "database_unavailable",
                 format!("Cannot initialize the application database: {error}"),
             )
-        })
+        })?;
+    let exclusion_rules_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'exclusion_rules'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot inspect exclusion_rules schema: {error}"),
+            )
+        })?;
+    if exclusion_rules_sql
+        .as_deref()
+        .is_some_and(|sql| !sql.contains("path_contains"))
+    {
+        connection
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE exclusion_rules_new (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     rule_kind TEXT NOT NULL CHECK (rule_kind IN ('extension', 'folder_prefix', 'path_contains')),
+                     value TEXT NOT NULL,
+                     UNIQUE(rule_kind, value)
+                 );
+                 INSERT INTO exclusion_rules_new (id, rule_kind, value)
+                 SELECT id, rule_kind, value FROM exclusion_rules;
+                 DROP TABLE exclusion_rules;
+                 ALTER TABLE exclusion_rules_new RENAME TO exclusion_rules;
+                 COMMIT;",
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot migrate exclusion_rules schema: {error}"),
+                )
+            })?;
+    }
+    Ok(())
 }
 
 fn candidate_view(
@@ -3601,10 +3586,10 @@ fn load_exclusion_rules(connection: &Connection) -> Result<Vec<ExclusionRuleView
             let kind: String = row.get(1)?;
             Ok(ExclusionRuleView {
                 id: row.get(0)?,
-                kind: if kind == "extension" {
-                    ExclusionRuleKind::FileExtension
-                } else {
-                    ExclusionRuleKind::FolderPrefix
+                kind: match kind.as_str() {
+                    "extension" => ExclusionRuleKind::FileExtension,
+                    "path_contains" => ExclusionRuleKind::PathContains,
+                    _ => ExclusionRuleKind::FolderPrefix,
                 },
                 value: row.get(2)?,
             })
@@ -3618,6 +3603,7 @@ fn rule_kind_storage(kind: ExclusionRuleKind) -> &'static str {
     match kind {
         ExclusionRuleKind::FileExtension => "extension",
         ExclusionRuleKind::FolderPrefix => "folder_prefix",
+        ExclusionRuleKind::PathContains => "path_contains",
     }
 }
 
@@ -3640,8 +3626,7 @@ fn exclusion_rule_storage_error(error: rusqlite::Error) -> AppError {
 
 fn load_settings(connection: &Connection) -> Result<SettingsView, AppError> {
     let library_root = read_setting(connection, "library_root")?;
-    let finalize_directory =
-        read_setting(connection, "finalize_directory")?.filter(|value| !value.trim().is_empty());
+    let finalize_directory = None;
     let defaults = DownloadSettingsView::default();
     let download = DownloadSettingsView {
         max_concurrent_works: read_i32_setting(
@@ -3999,73 +3984,6 @@ fn absolute_configured_path(path: &str, label: &str) -> Result<PathBuf, AppError
             format!("Cannot resolve {label} at {path}: {error}"),
         )
     })
-}
-
-fn path_is_same_or_descendant(path: &Path, ancestor: &Path) -> bool {
-    let path_components = path.components().collect::<Vec<_>>();
-    let ancestor_components = ancestor.components().collect::<Vec<_>>();
-    if path_components.len() < ancestor_components.len() {
-        return false;
-    }
-    path_components.iter().zip(ancestor_components.iter()).all(
-        |(path_component, ancestor_component)| {
-            path_component_eq(*path_component, *ancestor_component)
-        },
-    )
-}
-
-fn path_is_strictly_below(path: &Path, ancestor: &Path) -> bool {
-    path.components().count() > ancestor.components().count()
-        && path_is_same_or_descendant(path, ancestor)
-}
-
-#[cfg(windows)]
-fn path_component_eq(left: Component<'_>, right: Component<'_>) -> bool {
-    left.as_os_str()
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
-}
-
-#[cfg(not(windows))]
-fn path_component_eq(left: Component<'_>, right: Component<'_>) -> bool {
-    left == right
-}
-
-fn validate_finalize_location(library_path: &Path, finalize_path: &Path) -> Result<(), AppError> {
-    let library_parent = library_path.parent().ok_or_else(|| {
-        AppError::new(
-            "invalid_finalize_directory",
-            "The Library Root must have a parent directory for the finalize directory.",
-        )
-    })?;
-    if path_is_same_or_descendant(finalize_path, library_path)
-        || !path_is_strictly_below(finalize_path, library_parent)
-    {
-        return Err(AppError::new(
-            "invalid_finalize_directory",
-            "The finalize directory must be outside the Library Root and beneath the Library Root parent directory.",
-        ));
-    }
-    Ok(())
-}
-
-fn missing_directory_chain(path: &Path) -> Vec<PathBuf> {
-    let mut missing = Vec::new();
-    let mut current = Some(path);
-    while let Some(candidate) = current {
-        if candidate.exists() {
-            break;
-        }
-        missing.push(candidate.to_owned());
-        current = candidate.parent();
-    }
-    missing
-}
-
-fn cleanup_created_directories(created_directories: &[PathBuf]) {
-    for directory in created_directories {
-        let _ = fs::remove_dir(directory);
-    }
 }
 
 fn validate_configured_directory(path: &Path, label: &str) -> Result<PathBuf, AppError> {

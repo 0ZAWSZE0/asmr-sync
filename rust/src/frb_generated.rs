@@ -2138,6 +2138,130 @@ fn wire__crate__api__ApplicationApi_search_works_impl(
         },
     )
 }
+fn wire__crate__api__ApplicationApi_browse_popular_works_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_browse_popular_works",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <i32>::sse_decode(&mut deserializer);
+            let api_subtitle_only = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::AppError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::ApplicationApi::browse_popular_works(
+                            &*api_that_guard,
+                            api_page,
+                            api_subtitle_only,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_browse_recommended_works_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_browse_recommended_works",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_page = <i32>::sse_decode(&mut deserializer);
+            let api_subtitle_only = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::AppError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::ApplicationApi::browse_recommended_works(
+                            &*api_that_guard,
+                            api_page,
+                            api_subtitle_only,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3489,6 +3613,7 @@ impl SseDecode for crate::api::ExclusionRuleKind {
         return match inner {
             0 => crate::api::ExclusionRuleKind::FileExtension,
             1 => crate::api::ExclusionRuleKind::FolderPrefix,
+            2 => crate::api::ExclusionRuleKind::PathContains,
             _ => unreachable!("Invalid variant for ExclusionRuleKind: {}", inner),
         };
     }
@@ -4204,6 +4329,8 @@ fn pde_ffi_dispatcher_primary_impl(
 51 => wire__crate__api__automatic_schedule_config_view_default_impl(port, ptr, rust_vec_len, data_len),
 52 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
 53 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
+54 => wire__crate__api__ApplicationApi_browse_popular_works_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__ApplicationApi_browse_recommended_works_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -5051,6 +5178,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ExclusionRuleKind {
         match self {
             Self::FileExtension => 0.into_dart(),
             Self::FolderPrefix => 1.into_dart(),
+            Self::PathContains => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5945,6 +6073,7 @@ impl SseEncode for crate::api::ExclusionRuleKind {
             match self {
                 crate::api::ExclusionRuleKind::FileExtension => 0,
                 crate::api::ExclusionRuleKind::FolderPrefix => 1,
+                crate::api::ExclusionRuleKind::PathContains => 2,
                 _ => {
                     unimplemented!("");
                 }

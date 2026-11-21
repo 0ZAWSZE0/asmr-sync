@@ -145,6 +145,16 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<List<WorkSummary>> searchWorks({required String query});
 
+  Future<List<WorkSummary>> browsePopularWorks({
+    required int page,
+    required bool subtitleOnly,
+  });
+
+  Future<List<WorkSummary>> browseRecommendedWorks({
+    required int page,
+    required bool subtitleOnly,
+  });
+
   Future<List<SavedSearchRuleView>> setSavedSearchRuleEnabled({
     required PlatformInt64 id,
     required bool enabled,
@@ -1089,7 +1099,7 @@ class ExclusionRuleInput {
           value == other.value;
 }
 
-enum ExclusionRuleKind { fileExtension, folderPrefix }
+enum ExclusionRuleKind { fileExtension, folderPrefix, pathContains }
 
 class ExclusionRuleMatch {
   final ExclusionRuleKind kind;

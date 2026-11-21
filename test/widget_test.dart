@@ -1058,6 +1058,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('规则'));
     await tester.pump();
+    await tester.tap(find.text('热门与推荐'));
+    await tester.pump();
 
     final sourceCard = find.byKey(const Key('automaticSourcesCard'));
     await tester.ensureVisible(sourceCard);
@@ -1092,49 +1094,7 @@ void main() {
     expect(find.byKey(const Key('candidateDownloadButton')), findsNothing);
   });
 
-  testWidgets('user can review and save Library Root and finalize settings', (
-    tester,
-  ) async {
-    final controller = FakeAppController(
-      const AppState(
-        initialized: true,
-        libraryRoot: r'D:\Media\ASMR',
-        finalizeDirectory: r'D:\Media\ASMR-finalize',
-      ),
-    );
-    addTearDown(controller.dispose);
-
-    await tester.pumpWidget(AsmrSyncApp(controller: controller));
-    await tester.pump();
-    await tester.tap(find.text('设置'));
-    await tester.pump();
-
-    expect(find.text('ASMR Sync'), findsOneWidget);
-    expect(find.text('媒体库根目录'), findsOneWidget);
-    expect(find.text('网络盘最终目录（可选）'), findsOneWidget);
-    expect(find.text(r'D:\Media\ASMR'), findsOneWidget);
-    expect(find.text(r'D:\Media\ASMR-finalize'), findsOneWidget);
-
-    await tester.enterText(
-      find.byKey(const Key('libraryRootField')),
-      r'E:\Kikoeru',
-    );
-    await tester.enterText(
-      find.byKey(const Key('finalizeDirectoryField')),
-      r'E:\Kikoeru-finalize',
-    );
-    final saveButton = find.byKey(const Key('saveSettingsButton'));
-    await tester.ensureVisible(saveButton);
-    await tester.pump();
-    tester.widget<FilledButton>(saveButton).onPressed!();
-    await tester.pump();
-
-    expect(controller.savedLibraryRoot, r'E:\Kikoeru');
-    expect(controller.savedFinalizeDirectory, r'E:\Kikoeru-finalize');
-    expect(find.text('设置已保存'), findsOneWidget);
-  });
-
-  testWidgets('Library Root can be saved without finalize for Overlay only', (
+  testWidgets('user can review and save Library Root settings', (
     tester,
   ) async {
     final controller = FakeAppController(
@@ -1147,22 +1107,58 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pump();
 
-    expect(find.text('网络盘最终目录（可选）'), findsOneWidget);
-    expect(
-      find.text(
-        '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
-      ),
-      findsOneWidget,
+    expect(find.text('目录与账号'), findsOneWidget);
+    expect(find.text('媒体库根目录'), findsOneWidget);
+    expect(find.byKey(const Key('finalizeDirectoryField')), findsNothing);
+    expect(find.text(r'D:\Media\ASMR'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('libraryRootField')),
+      r'E:\Kikoeru',
     );
+    final saveButton = find.byKey(const Key('saveSettingsButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.pump();
+    tester.widget<FilledButton>(saveButton).onPressed!();
+    await tester.pump();
+
+    expect(controller.savedLibraryRoot, r'E:\Kikoeru');
+    expect(find.text('设置已保存'), findsOneWidget);
+  });
+
+  testWidgets('directory picker button populates Library Root field', (
+    tester,
+  ) async {
+    final controller = FakeAppController(
+      const AppState(initialized: true, libraryRoot: r'D:\Media\ASMR'),
+    );
+    addTearDown(controller.dispose);
+    String? receivedInitial;
+
+    await tester.pumpWidget(
+      AsmrSyncApp(
+        controller: controller,
+        pickDirectory: (initial) async {
+          receivedInitial = initial;
+          return r'F:\Kikoeru\Picked';
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('pickLibraryRootButton')));
+    await tester.pump();
+
+    expect(receivedInitial, r'D:\Media\ASMR');
+    expect(find.text(r'F:\Kikoeru\Picked'), findsOneWidget);
 
     final saveButton = find.byKey(const Key('saveSettingsButton'));
     await tester.ensureVisible(saveButton);
     await tester.tap(saveButton);
     await tester.pump();
-
-    expect(controller.savedLibraryRoot, r'D:\Media\ASMR');
-    expect(controller.savedFinalizeDirectory, isEmpty);
-    expect(find.text('设置已保存'), findsOneWidget);
+    expect(controller.savedLibraryRoot, r'F:\Kikoeru\Picked');
   });
 
   testWidgets('user can configure and save download resource limits', (
@@ -1177,7 +1173,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('下载资源限制'), findsOneWidget);
-    expect(find.textContaining('每个文件固定使用单连接'), findsOneWidget);
+    expect(find.textContaining('默认同时下载 1 个作品'), findsOneWidget);
     expect(find.byKey(const Key('maxConcurrentWorksField')), findsOneWidget);
     expect(find.byKey(const Key('filesPerWorkField')), findsOneWidget);
     expect(find.byKey(const Key('downloadTimeoutField')), findsOneWidget);
@@ -1206,6 +1202,10 @@ void main() {
   testWidgets('logged-out user can submit ASMR.one credentials', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final controller = FakeAppController(const AppState(initialized: true));
     addTearDown(controller.dispose);
 
@@ -1222,7 +1222,10 @@ void main() {
       find.byKey(const Key('accountPasswordField')),
       'correct horse battery staple',
     );
-    await tester.tap(find.byKey(const Key('loginButton')));
+    final loginButton = find.byKey(const Key('loginButton'));
+    await tester.ensureVisible(loginButton);
+    await tester.pump();
+    await tester.tap(loginButton);
     await tester.pump();
 
     expect(controller.submittedName, 'alice');
@@ -1306,6 +1309,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('规则'));
       await tester.pump();
+      await tester.tap(find.text('播放列表与搜索'));
+      await tester.pump();
 
       final card = find.byKey(const Key('playlistSavedSearchCard'));
       await tester.ensureVisible(card);
@@ -1365,6 +1370,8 @@ void main() {
       await tester.pumpWidget(AsmrSyncApp(controller: controller));
       await tester.pump();
       await tester.tap(find.text('规则'));
+      await tester.pump();
+      await tester.tap(find.text('播放列表与搜索'));
       await tester.pump();
 
       final card = find.byKey(const Key('playlistSavedSearchCard'));
@@ -1613,6 +1620,13 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('下载'));
       await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('downloadsSubPageSwitch')),
+          matching: find.textContaining('自动候选'),
+        ),
+      );
+      await tester.pump();
 
       expect(find.textContaining('待处理 1'), findsOneWidget);
       expect(
@@ -1692,6 +1706,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('下载'));
     await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('downloadsSubPageSwitch')),
+        matching: find.textContaining('自动候选'),
+      ),
+    );
+    await tester.pump();
 
     final button = find.byKey(const Key('downloadAutomaticCandidate-8'));
     expect(button, findsOneWidget);
@@ -1702,8 +1723,7 @@ void main() {
     await tester.pump();
 
     expect(controller.downloadedAutomaticCandidateQueueId, '8');
-    expect(find.text('下载中'), findsWidgets);
-    expect(find.text('track.mp3'), findsWidgets);
+    expect(find.text('活动 · 下载中'), findsOneWidget);
     expect(find.byKey(const Key('candidateProgressBytes-8')), findsOneWidget);
     expect(find.byKey(const Key('downloadAutomaticCandidate-8')), findsNothing);
   });
@@ -1763,6 +1783,13 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('下载'));
       await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('downloadsSubPageSwitch')),
+          matching: find.textContaining('自动候选'),
+        ),
+      );
+      await tester.pump();
 
       expect(find.text('候选队列（4）'), findsOneWidget);
       expect(find.textContaining('待处理 1'), findsOneWidget);
@@ -1815,6 +1842,8 @@ void main() {
     await tester.pumpWidget(AsmrSyncApp(controller: controller));
     await tester.pump();
     await tester.tap(find.text('设置'));
+    await tester.pump();
+    await tester.tap(find.text('自动同步'));
     await tester.pump();
 
     expect(find.text('自动同步调度与预算'), findsOneWidget);
@@ -1899,6 +1928,8 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('设置'));
       await tester.pump();
+      await tester.tap(find.text('自动同步'));
+      await tester.pump();
 
       expect(find.byKey(const Key('automaticBudgetUsage')), findsOneWidget);
       expect(find.textContaining('启动 1 / 5'), findsOneWidget);
@@ -1944,6 +1975,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('设置'));
     await tester.pump();
+    await tester.tap(find.text('自动同步'));
+    await tester.pump();
 
     expect(find.byKey(const Key('automaticScheduleError')), findsOneWidget);
     expect(find.textContaining('无法连接 ASMR.one'), findsOneWidget);
@@ -1964,13 +1997,14 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('设置'));
       await tester.pump();
+      await tester.tap(find.text('系统集成'));
+      await tester.pump();
 
       expect(find.byKey(const Key('autoStartEnabledSwitch')), findsOneWidget);
       expect(
         find.byKey(const Key('notificationsEnabledSwitch')),
         findsOneWidget,
       );
-      expect(find.byKey(const Key('logsEmptyState')), findsOneWidget);
 
       final autoStartSwitch = find.byKey(const Key('autoStartEnabledSwitch'));
       await tester.ensureVisible(autoStartSwitch);
@@ -1993,6 +2027,10 @@ void main() {
       expect(controller.savedAutoStartEnabled, isFalse);
       expect(controller.savedNotificationsEnabled, isFalse);
       expect(controller.savedLogRetentionDays, 7);
+
+      await tester.tap(find.text('日志与诊断'));
+      await tester.pump();
+      expect(find.byKey(const Key('logsEmptyState')), findsOneWidget);
 
       controller.logsResult = [
         LogEntry(

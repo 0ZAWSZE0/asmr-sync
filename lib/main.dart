@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
@@ -121,15 +122,31 @@ void main(List<String> args) {
   );
 }
 
+typedef DirectoryPickerCallback =
+    Future<String?> Function(String? initialDirectory);
+
+const MethodChannel _nativeDialogChannel = MethodChannel(
+  'asmr_sync/native_dialog',
+);
+
+Future<String?> _defaultPickDirectory(String? initialDirectory) async {
+  return _nativeDialogChannel.invokeMethod<String>('pickDirectory', {
+    if (initialDirectory != null && initialDirectory.trim().isNotEmpty)
+      'initialDirectory': initialDirectory.trim(),
+  });
+}
+
 class AsmrSyncApp extends StatefulWidget {
   const AsmrSyncApp({
     super.key,
     required this.controller,
     this.desktopIntegration,
+    this.pickDirectory,
   });
 
   final AppController controller;
   final DesktopIntegrationCoordinator? desktopIntegration;
+  final DirectoryPickerCallback? pickDirectory;
 
   @override
   State<AsmrSyncApp> createState() => _AsmrSyncAppState();
@@ -176,15 +193,19 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
       title: 'ASMR Sync',
       debugShowCheckedModeBanner: false,
       theme: _buildAppTheme(),
-      home: _AppHome(controller: widget.controller),
+      home: _AppHome(
+        controller: widget.controller,
+        pickDirectory: widget.pickDirectory,
+      ),
     );
   }
 }
 
 class _AppHome extends StatefulWidget {
-  const _AppHome({required this.controller});
+  const _AppHome({required this.controller, this.pickDirectory});
 
   final AppController controller;
+  final DirectoryPickerCallback? pickDirectory;
 
   @override
   State<_AppHome> createState() => _AppHomeState();
@@ -276,7 +297,11 @@ class _AppHomeState extends State<_AppHome> {
                 state: state,
               ),
               3 => _RulesPage(controller: widget.controller, state: state),
-              4 => _SettingsPage(controller: widget.controller, state: state),
+              4 => _SettingsPage(
+                controller: widget.controller,
+                state: state,
+                pickDirectory: widget.pickDirectory,
+              ),
               _ => HomePage(
                 controller: widget.controller,
                 state: state,
@@ -327,6 +352,8 @@ class _StartupError extends StatelessWidget {
   }
 }
 
+enum _RulesSubPage { exclusions, popularAndRecommended, playlistAndSearch }
+
 class _RulesPage extends StatefulWidget {
   const _RulesPage({required this.controller, required this.state});
 
@@ -338,6 +365,7 @@ class _RulesPage extends StatefulWidget {
 }
 
 class _RulesPageState extends State<_RulesPage> {
+  _RulesSubPage _subPage = _RulesSubPage.exclusions;
   Future<void> _editRule([ExclusionRuleView? rule]) async {
     final draft = await showDialog<_RuleDraft>(
       context: context,
@@ -380,7 +408,37 @@ class _RulesPageState extends State<_RulesPage> {
             children: [
               Text('规则', style: theme.textTheme.headlineMedium),
               const SizedBox(height: 4),
-              Text('管理适用于自动与手动下载的全局文件排除规则。', style: theme.textTheme.bodyMedium),
+              Text(
+                '按子页面分别管理全局排除规则、热门与推荐来源以及播放列表与保存搜索。',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              SegmentedButton<_RulesSubPage>(
+                key: const Key('rulesSubPageSwitch'),
+                segments: const [
+                  ButtonSegment<_RulesSubPage>(
+                    value: _RulesSubPage.exclusions,
+                    icon: Icon(Icons.filter_alt_off_outlined),
+                    label: Text('全局排除'),
+                  ),
+                  ButtonSegment<_RulesSubPage>(
+                    value: _RulesSubPage.popularAndRecommended,
+                    icon: Icon(Icons.local_fire_department_outlined),
+                    label: Text('热门与推荐'),
+                  ),
+                  ButtonSegment<_RulesSubPage>(
+                    value: _RulesSubPage.playlistAndSearch,
+                    icon: Icon(Icons.playlist_play_outlined),
+                    label: Text('播放列表与搜索'),
+                  ),
+                ],
+                selected: <_RulesSubPage>{_subPage},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    setState(() => _subPage = selection.first);
+                  }
+                },
+              ),
             ],
           ),
         ),
@@ -389,107 +447,102 @@ class _RulesPageState extends State<_RulesPage> {
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '全局排除规则',
-                                      style: theme.textTheme.titleLarge,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '扩展名按 Windows 大小写不敏感匹配；文件夹前缀只匹配 Work Root 内的相对路径。手动选择时可临时覆盖。',
-                                      style: theme.textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 16),
-                              FilledButton.icon(
-                                key: const Key('addExclusionRuleButton'),
-                                onPressed: state.rulesBusy ? null : _editRule,
-                                icon: const Icon(Icons.add),
-                                label: const Text('新增规则'),
-                              ),
-                            ],
-                          ),
-                          if (state.rulesError != null) ...[
-                            const SizedBox(height: 14),
-                            Text(
-                              state.rulesError!,
-                              key: const Key('rulesError'),
-                              style: TextStyle(
-                                color: theme.colorScheme.error,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 18),
-                          if (state.exclusionRules.isEmpty)
-                            Container(
-                              key: const Key('emptyExclusionRules'),
-                              padding: const EdgeInsets.symmetric(vertical: 36),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.surfaceContainerLow,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                '尚未配置排除规则，默认选择将包含所有文件。',
-                                style: theme.textTheme.bodyMedium,
-                              ),
-                            )
-                          else
-                            Card(
-                              key: const Key('exclusionRulesList'),
-                              clipBehavior: Clip.antiAlias,
+              child: switch (_subPage) {
+                _RulesSubPage.exclusions => Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  for (
-                                    var index = 0;
-                                    index < state.exclusionRules.length;
-                                    index++
-                                  ) ...<Widget>[
-                                    if (index > 0) const Divider(height: 1),
-                                    _ExclusionRuleRow(
-                                      rule: state.exclusionRules[index],
-                                      busy: state.rulesBusy,
-                                      onEdit: _editRule,
-                                      onDelete:
-                                          widget.controller.deleteExclusionRule,
-                                    ),
-                                  ],
+                                  Text(
+                                    '全局排除规则',
+                                    style: theme.textTheme.titleLarge,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '扩展名不区分大小写（如 .txt）；文件夹路径只匹配作品目录内的子文件夹。手动下载时可临时调整。',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 16),
+                            FilledButton.icon(
+                              key: const Key('addExclusionRuleButton'),
+                              onPressed: state.rulesBusy ? null : _editRule,
+                              icon: const Icon(Icons.add),
+                              label: const Text('新增规则'),
+                            ),
+                          ],
+                        ),
+                        if (state.rulesError != null) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            state.rulesError!,
+                            key: const Key('rulesError'),
+                            style: TextStyle(
+                              color: theme.colorScheme.error,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ],
-                      ),
+                        const SizedBox(height: 18),
+                        if (state.exclusionRules.isEmpty)
+                          Container(
+                            key: const Key('emptyExclusionRules'),
+                            padding: const EdgeInsets.symmetric(vertical: 36),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              '尚未配置排除规则，默认选择将包含所有文件。',
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          )
+                        else
+                          Card(
+                            key: const Key('exclusionRulesList'),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                for (
+                                  var index = 0;
+                                  index < state.exclusionRules.length;
+                                  index++
+                                ) ...<Widget>[
+                                  if (index > 0) const Divider(height: 1),
+                                  _ExclusionRuleRow(
+                                    rule: state.exclusionRules[index],
+                                    busy: state.rulesBusy,
+                                    onEdit: _editRule,
+                                    onDelete:
+                                        widget.controller.deleteExclusionRule,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  AutomaticSourcesCard(
-                    controller: widget.controller,
-                    state: widget.state,
-                  ),
-                  const SizedBox(height: 24),
-                  PlaylistSavedSearchCard(
-                    controller: widget.controller,
-                    state: widget.state,
-                  ),
-                ],
-              ),
+                ),
+                _RulesSubPage.popularAndRecommended => AutomaticSourcesCard(
+                  controller: widget.controller,
+                  state: widget.state,
+                ),
+                _RulesSubPage.playlistAndSearch => PlaylistSavedSearchCard(
+                  controller: widget.controller,
+                  state: widget.state,
+                ),
+              },
             ),
           ),
         ),
@@ -517,18 +570,22 @@ class _ExclusionRuleRow extends StatelessWidget {
     final typeLabel = switch (rule.kind) {
       ExclusionRuleKind.fileExtension => '扩展名',
       ExclusionRuleKind.folderPrefix => '文件夹前缀',
+      ExclusionRuleKind.pathContains => '名称/路径包含',
     };
     final displayValue = switch (rule.kind) {
       ExclusionRuleKind.fileExtension => '.${rule.value}',
       ExclusionRuleKind.folderPrefix => '${rule.value}/',
+      ExclusionRuleKind.pathContains => '包含「${rule.value}」',
     };
     return ListTile(
       key: Key('exclusionRuleRow-${rule.id}'),
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
       leading: Icon(
-        rule.kind == ExclusionRuleKind.fileExtension
-            ? Icons.description_outlined
-            : Icons.folder_off_outlined,
+        switch (rule.kind) {
+          ExclusionRuleKind.fileExtension => Icons.description_outlined,
+          ExclusionRuleKind.folderPrefix => Icons.folder_off_outlined,
+          ExclusionRuleKind.pathContains => Icons.text_fields_outlined,
+        },
         color: theme.colorScheme.primary,
       ),
       title: Row(
@@ -545,9 +602,11 @@ class _ExclusionRuleRow extends StatelessWidget {
         ],
       ),
       subtitle: Text(
-        rule.kind == ExclusionRuleKind.fileExtension
-            ? '排除所有使用该扩展名的文件。'
-            : '排除该相对文件夹及其所有后代文件。',
+        switch (rule.kind) {
+          ExclusionRuleKind.fileExtension => '排除所有使用该扩展名的文件。',
+          ExclusionRuleKind.folderPrefix => '排除该相对文件夹及其所有后代文件。',
+          ExclusionRuleKind.pathContains => '排除文件夹名或文件名中包含该关键词的所有文件（不区分大小写）。',
+        },
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -631,6 +690,10 @@ class _ExclusionRuleDialogState extends State<_ExclusionRuleDialog> {
                   value: ExclusionRuleKind.folderPrefix,
                   child: Text('文件夹前缀'),
                 ),
+                DropdownMenuItem(
+                  value: ExclusionRuleKind.pathContains,
+                  child: Text('名称/路径包含'),
+                ),
               ],
               onChanged: (value) {
                 if (value != null) {
@@ -646,12 +709,18 @@ class _ExclusionRuleDialogState extends State<_ExclusionRuleDialog> {
               decoration: InputDecoration(
                 border: const OutlineInputBorder(),
                 labelText: '规则值',
-                hintText: _kind == ExclusionRuleKind.fileExtension
-                    ? '例如 .mp3'
-                    : r'例如 特典\CD2',
-                helperText: _kind == ExclusionRuleKind.fileExtension
-                    ? '可带前导点，保存后会统一为小写扩展名。'
-                    : '只允许 Work Root 内相对路径，不接受绝对路径或 ..。',
+                hintText: switch (_kind) {
+                  ExclusionRuleKind.fileExtension => '例如 .mp3',
+                  ExclusionRuleKind.folderPrefix => r'例如 特典\CD2',
+                  ExclusionRuleKind.pathContains => '例如 SEなし、特典、台本',
+                },
+                helperText: switch (_kind) {
+                  ExclusionRuleKind.fileExtension => '可带前导点，保存后会统一为小写扩展名。',
+                  ExclusionRuleKind.folderPrefix =>
+                    '只需填写作品目录内的相对路径（如 特典\\CD2），不要填盘符或 ..。',
+                  ExclusionRuleKind.pathContains =>
+                    '只要文件夹名或文件名中包含该字符就会被排除（不区分大小写）。',
+                },
               ),
               onSubmitted: (_) => _save(),
             ),
@@ -685,24 +754,32 @@ String _displayValue(ExclusionRuleView rule) {
   return switch (rule.kind) {
     ExclusionRuleKind.fileExtension => '.${rule.value}',
     ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    ExclusionRuleKind.pathContains => rule.value,
   };
 }
 
+enum _SettingsSubPage { storageAndAccount, schedule, desktop, logs }
+
 class _SettingsPage extends StatefulWidget {
-  const _SettingsPage({required this.controller, required this.state});
+  const _SettingsPage({
+    required this.controller,
+    required this.state,
+    this.pickDirectory,
+  });
 
   final AppController controller;
   final AppState state;
+  final DirectoryPickerCallback? pickDirectory;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<_SettingsPage> {
+  _SettingsSubPage _subPage = _SettingsSubPage.storageAndAccount;
   late final TextEditingController _accountNameController;
   late final TextEditingController _accountPasswordController;
   late final TextEditingController _libraryRootController;
-  late final TextEditingController _finalizeDirectoryController;
   late final TextEditingController _maxConcurrentWorksController;
   late final TextEditingController _filesPerWorkController;
   late final TextEditingController _timeoutSecondsController;
@@ -722,9 +799,6 @@ class _SettingsPageState extends State<_SettingsPage> {
     _accountPasswordController = TextEditingController();
     _libraryRootController = TextEditingController(
       text: widget.state.libraryRoot,
-    );
-    _finalizeDirectoryController = TextEditingController(
-      text: widget.state.finalizeDirectory,
     );
     _maxConcurrentWorksController = TextEditingController(
       text: widget.state.maxConcurrentWorks.toString(),
@@ -770,7 +844,6 @@ class _SettingsPageState extends State<_SettingsPage> {
       _accountPasswordController.clear();
     }
     _syncText(_libraryRootController, widget.state.libraryRoot);
-    _syncText(_finalizeDirectoryController, widget.state.finalizeDirectory);
     _syncText(
       _maxConcurrentWorksController,
       widget.state.maxConcurrentWorks.toString(),
@@ -812,12 +885,22 @@ class _SettingsPageState extends State<_SettingsPage> {
     }
   }
 
+  Future<void> _pickLibraryRoot() async {
+    final picker = widget.pickDirectory ?? _defaultPickDirectory;
+    final selected = await picker(_libraryRootController.text);
+    if (!mounted || selected == null || selected.trim().isEmpty) {
+      return;
+    }
+    final trimmed = selected.trim();
+    _syncText(_libraryRootController, trimmed);
+    widget.controller.setLibraryRootDraft(trimmed);
+  }
+
   @override
   void dispose() {
     _accountNameController.dispose();
     _accountPasswordController.dispose();
     _libraryRootController.dispose();
-    _finalizeDirectoryController.dispose();
     _maxConcurrentWorksController.dispose();
     _filesPerWorkController.dispose();
     _timeoutSecondsController.dispose();
@@ -1272,9 +1355,44 @@ class _SettingsPageState extends State<_SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('ASMR Sync', style: theme.textTheme.headlineMedium),
+              Text('设置', style: theme.textTheme.headlineMedium),
               const SizedBox(height: 4),
-              Text('便携式 Kikoeru 媒体库自动同步工具', style: theme.textTheme.bodyMedium),
+              Text(
+                '按子页面分别配置存储与账号、自动同步调度、桌面集成与诊断日志。',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              SegmentedButton<_SettingsSubPage>(
+                key: const Key('settingsSubPageSwitch'),
+                segments: const [
+                  ButtonSegment<_SettingsSubPage>(
+                    value: _SettingsSubPage.storageAndAccount,
+                    icon: Icon(Icons.folder_outlined),
+                    label: Text('目录与账号'),
+                  ),
+                  ButtonSegment<_SettingsSubPage>(
+                    value: _SettingsSubPage.schedule,
+                    icon: Icon(Icons.schedule_outlined),
+                    label: Text('自动同步'),
+                  ),
+                  ButtonSegment<_SettingsSubPage>(
+                    value: _SettingsSubPage.desktop,
+                    icon: Icon(Icons.desktop_windows_outlined),
+                    label: Text('系统集成'),
+                  ),
+                  ButtonSegment<_SettingsSubPage>(
+                    value: _SettingsSubPage.logs,
+                    icon: Icon(Icons.receipt_long_outlined),
+                    label: Text('日志与诊断'),
+                  ),
+                ],
+                selected: <_SettingsSubPage>{_subPage},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    setState(() => _subPage = selection.first);
+                  }
+                },
+              ),
             ],
           ),
         ),
@@ -1282,54 +1400,63 @@ class _SettingsPageState extends State<_SettingsPage> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 880),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('设置', style: theme.textTheme.headlineSmall),
+              constraints: const BoxConstraints(maxWidth: 980),
+              child: switch (_subPage) {
+                _SettingsSubPage.storageAndAccount => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '目录与下载设置',
+                            style: theme.textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '目录设置保存在程序目录的 data 文件夹中，不会在媒体库根目录内写入配置或临时文件。',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 24),
+                          Text('媒体库根目录', style: theme.textTheme.titleMedium),
+                          const SizedBox(height: 8),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('libraryRootField'),
+                                  controller: _libraryRootController,
+                                  enabled: !state.busy,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    hintText: r'例如：Z:\Kikoeru\ASMR',
+                                    helperText: 'Kikoeru 扫描的媒体库目录。',
+                                  ),
+                                  onChanged:
+                                      widget.controller.setLibraryRootDraft,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              SizedBox(
+                                height: 52,
+                                child: OutlinedButton.icon(
+                                  key: const Key('pickLibraryRootButton'),
+                                  onPressed: state.busy
+                                      ? null
+                                      : _pickLibraryRoot,
+                                  icon: const Icon(Icons.folder_open_outlined),
+                                  label: const Text('选择目录'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          Text('下载资源限制', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 8),
                         Text(
-                          '目录设置保存在程序目录的 data 文件夹中，不会在媒体库根目录内写入配置或临时文件。',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 24),
-                        Text('媒体库根目录', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        TextField(
-                          key: const Key('libraryRootField'),
-                          controller: _libraryRootController,
-                          enabled: !state.busy,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            hintText: r'例如：Z:\Kikoeru\ASMR',
-                            helperText: 'Kikoeru 扫描的媒体库目录。',
-                          ),
-                          onChanged: widget.controller.setLibraryRootDraft,
-                        ),
-                        const SizedBox(height: 24),
-                        Text('网络盘最终目录（可选）', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        TextField(
-                          key: const Key('finalizeDirectoryField'),
-                          controller: _finalizeDirectoryController,
-                          enabled: !state.busy,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            hintText: r'例如：Z:\Kikoeru-finalize',
-                            helperText: '留空时只能使用已有 Work Root 的 Overlay Download；新 Work/自动同步需要配置 finalize。',
-                          ),
-                          onChanged:
-                              widget.controller.setFinalizeDirectoryDraft,
-                        ),
-                        const SizedBox(height: 24),
-                        Text('下载资源限制', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        Text(
-                          '每个文件固定使用单连接。默认同时下载 1 个 Work、每个 Work 并行 2 个文件、重试 3 次且不限速。',
+                          '默认同时下载 1 个作品、每个作品并发 2 个文件、失败重试 3 次且不限速。',
                           style: theme.textTheme.bodySmall,
                         ),
                         const SizedBox(height: 12),
@@ -1460,18 +1587,6 @@ class _SettingsPageState extends State<_SettingsPage> {
                         const SizedBox(height: 32),
                         const Divider(),
                         const SizedBox(height: 16),
-                        _buildAutomaticScheduleSection(context, state, theme),
-                        const SizedBox(height: 32),
-                        const Divider(),
-                        const SizedBox(height: 16),
-                        _buildDesktopIntegrationSection(context, state, theme),
-                        const SizedBox(height: 32),
-                        const Divider(),
-                        const SizedBox(height: 16),
-                        _buildLogsSection(context, state, theme),
-                        const SizedBox(height: 32),
-                        const Divider(),
-                        const SizedBox(height: 16),
                         Text('应用数据', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 8),
                         _PathRow(label: '数据目录', value: state.dataDirectory),
@@ -1495,6 +1610,22 @@ class _SettingsPageState extends State<_SettingsPage> {
                   ),
                 ],
               ),
+                _SettingsSubPage.schedule => _buildAutomaticScheduleSection(
+                  context,
+                  state,
+                  theme,
+                ),
+                _SettingsSubPage.desktop => _buildDesktopIntegrationSection(
+                  context,
+                  state,
+                  theme,
+                ),
+                _SettingsSubPage.logs => _buildLogsSection(
+                  context,
+                  state,
+                  theme,
+                ),
+              },
             ),
           ),
         ),
@@ -1658,7 +1789,7 @@ class _AccountSection extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              '登录后可访问推荐和账户来源。密码只用于本次登录，JWT 保存在 Windows 凭据管理器中。',
+              '登录后可获取个性化推荐和个人播放列表。密码仅用于本次登录，登录凭据由 Windows 安全保存，不会明文存储。',
               style: theme.textTheme.bodyMedium,
             ),
             if (authenticated) ...[

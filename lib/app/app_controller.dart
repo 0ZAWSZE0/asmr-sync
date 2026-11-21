@@ -76,7 +76,7 @@ class DownloadSelectionPlanView {
   final int selectedSizeBytes;
 }
 
-enum ExclusionRuleKind { fileExtension, folderPrefix }
+enum ExclusionRuleKind { fileExtension, folderPrefix, pathContains }
 
 @immutable
 class ExclusionRuleView {
@@ -1025,6 +1025,8 @@ class AutomaticScheduleStatus {
       Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
 }
 
+enum DiscoveryFeedKind { popular, recommended }
+
 @immutable
 class AppState {
   const AppState({
@@ -1063,6 +1065,19 @@ class AppState {
     this.discoveryError,
     this.discoverySearchPerformed = false,
     this.searchResults = const [],
+    this.discoveryFeed = DiscoveryFeedKind.popular,
+    this.discoverySubtitleOnly = false,
+    this.popularWorks = const [],
+    this.popularPage = 0,
+    this.popularHasMore = true,
+    this.popularBusy = false,
+    this.popularError,
+    this.recommendedWorks = const [],
+    this.recommendedPage = 0,
+    this.recommendedHasMore = true,
+    this.recommendedBusy = false,
+    this.recommendedLoginRequired = false,
+    this.recommendedError,
     this.exclusionRules = const <ExclusionRuleView>[],
     this.excludedFileRules = const <String, List<ExclusionRuleMatchView>>{},
     this.rulesBusy = false,
@@ -1139,6 +1154,19 @@ class AppState {
   final String? discoveryError;
   final bool discoverySearchPerformed;
   final List<WorkSummaryView> searchResults;
+  final DiscoveryFeedKind discoveryFeed;
+  final bool discoverySubtitleOnly;
+  final List<WorkSummaryView> popularWorks;
+  final int popularPage;
+  final bool popularHasMore;
+  final bool popularBusy;
+  final String? popularError;
+  final List<WorkSummaryView> recommendedWorks;
+  final int recommendedPage;
+  final bool recommendedHasMore;
+  final bool recommendedBusy;
+  final bool recommendedLoginRequired;
+  final String? recommendedError;
   final List<ExclusionRuleView> exclusionRules;
   final Map<String, List<ExclusionRuleMatchView>> excludedFileRules;
   final bool rulesBusy;
@@ -1229,6 +1257,19 @@ class AppState {
     String? discoveryError,
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
+    DiscoveryFeedKind? discoveryFeed,
+    bool? discoverySubtitleOnly,
+    List<WorkSummaryView>? popularWorks,
+    int? popularPage,
+    bool? popularHasMore,
+    bool? popularBusy,
+    String? popularError,
+    List<WorkSummaryView>? recommendedWorks,
+    int? recommendedPage,
+    bool? recommendedHasMore,
+    bool? recommendedBusy,
+    bool? recommendedLoginRequired,
+    String? recommendedError,
     List<ExclusionRuleView>? exclusionRules,
     Map<String, List<ExclusionRuleMatchView>>? excludedFileRules,
     bool? rulesBusy,
@@ -1272,6 +1313,8 @@ class AppState {
     bool clearAccountError = false,
     bool clearMessages = false,
     bool clearDiscoveryError = false,
+    bool clearPopularError = false,
+    bool clearRecommendedError = false,
     bool clearRulesError = false,
     bool clearAutomaticSourcesError = false,
     bool clearAutomaticPreviewError = false,
@@ -1341,6 +1384,23 @@ class AppState {
       discoverySearchPerformed:
           discoverySearchPerformed ?? this.discoverySearchPerformed,
       searchResults: searchResults ?? this.searchResults,
+      discoveryFeed: discoveryFeed ?? this.discoveryFeed,
+      discoverySubtitleOnly:
+          discoverySubtitleOnly ?? this.discoverySubtitleOnly,
+      popularWorks: popularWorks ?? this.popularWorks,
+      popularPage: popularPage ?? this.popularPage,
+      popularHasMore: popularHasMore ?? this.popularHasMore,
+      popularBusy: popularBusy ?? this.popularBusy,
+      popularError: clearPopularError ? null : popularError ?? this.popularError,
+      recommendedWorks: recommendedWorks ?? this.recommendedWorks,
+      recommendedPage: recommendedPage ?? this.recommendedPage,
+      recommendedHasMore: recommendedHasMore ?? this.recommendedHasMore,
+      recommendedBusy: recommendedBusy ?? this.recommendedBusy,
+      recommendedLoginRequired:
+          recommendedLoginRequired ?? this.recommendedLoginRequired,
+      recommendedError: clearRecommendedError
+          ? null
+          : recommendedError ?? this.recommendedError,
       exclusionRules: exclusionRules ?? this.exclusionRules,
       excludedFileRules: clearSelectedWork
           ? const <String, List<ExclusionRuleMatchView>>{}
@@ -1483,6 +1543,16 @@ abstract class AppController extends ChangeNotifier {
 
   Future<void> submitDiscovery();
 
+  void clearDiscoverySearch() {}
+
+  void setDiscoveryFeed(DiscoveryFeedKind feed) {}
+
+  Future<void> setDiscoverySubtitleOnly(bool value) async {}
+
+  Future<void> loadPopularWorks({bool refresh = false}) async {}
+
+  Future<void> loadRecommendedWorks({bool refresh = false}) async {}
+
   Future<void> openWorkResult(String workId);
 
   void closeWorkDetail();
@@ -1494,6 +1564,12 @@ abstract class AppController extends ChangeNotifier {
   void setExtensionSelected(String extension, {required bool selected}) {}
 
   Future<void> useAudioPrioritySelection() async {}
+
+  void resetSelectionToGlobalRules() {}
+
+  void selectAllFiles() {}
+
+  void clearSelectedFiles() {}
 
   Future<void> startSelectedWorkDownload();
 

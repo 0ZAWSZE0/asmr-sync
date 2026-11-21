@@ -92,7 +92,7 @@ class HomePage extends StatelessWidget {
           const SizedBox(height: 24),
           _HomeSection(
             title: '今日候选',
-            description: '自动来源按推荐顺序产生；已存在的 Work Root 不会重复下载。',
+            description: '按来源顺序自动挑选；媒体库里已经下载过的作品不会重复下载。',
             emptyMessage: '今天还没有候选。可在发现页预览或立即同步。',
             action: TextButton(
               onPressed: onOpenDiscover,

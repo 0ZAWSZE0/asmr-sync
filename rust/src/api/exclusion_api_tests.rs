@@ -378,3 +378,34 @@ fn audio_priority_applies_rules_before_format_fallback_and_variant_filtering() {
         .expect_err("all excluded audio formats should leave no priority choice");
     assert_eq!(no_allowed_audio.code, "no_audio_format_available");
 }
+
+#[test]
+fn path_contains_rule_matches_folder_and_file_names_case_insensitively() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+    api.add_exclusion_rule(ExclusionRuleInput {
+        kind: ExclusionRuleKind::PathContains,
+        value: "SEなし".to_owned(),
+    })
+    .expect("keyword rule should save");
+    api.add_exclusion_rule(ExclusionRuleInput {
+        kind: ExclusionRuleKind::PathContains,
+        value: "Bonus".to_owned(),
+    })
+    .expect("case-insensitive keyword rule should save");
+
+    let plan = api
+        .plan_manual_download_defaults(
+            work(vec![
+                entry("01_通常版/track.mp3", 10),
+                entry("02_SEなし版/track.mp3", 10),
+                entry("01_通常版/track_seなし.mp3", 10),
+                entry("extra/my_bonus_cover.jpg", 10),
+            ]),
+            Vec::new(),
+        )
+        .expect("manual defaults should plan");
+
+    assert_eq!(plan.selected_paths, vec!["01_通常版/track.mp3"]);
+    assert_eq!(plan.excluded_files.len(), 3);
+}

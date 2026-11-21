@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -294,7 +295,7 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
               key: const Key('automaticSubtitleSwitch'),
               contentPadding: EdgeInsets.zero,
               title: const Text('仅保留带字幕作品'),
-              subtitle: const Text('使用站点 has_subtitle 标记；本地会再次校验。'),
+              subtitle: const Text('优先依据网站字幕标记筛选，并在本地再次核对字幕文件。'),
               value: _subtitleOnly,
               onChanged: (value) => setState(() => _subtitleOnly = value),
             ),
@@ -496,19 +497,37 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   }
 }
 
-class AutomaticCandidatePreview extends StatelessWidget {
+class AutomaticCandidatePreview extends StatefulWidget {
   const AutomaticCandidatePreview({
     super.key,
     required this.preview,
     this.sourceKinds,
   });
 
+  static const int pageSize = 10;
+
   final AutomaticSourcePreview? preview;
   final Set<AutomaticSourceKind>? sourceKinds;
 
   @override
+  State<AutomaticCandidatePreview> createState() =>
+      _AutomaticCandidatePreviewState();
+}
+
+class _AutomaticCandidatePreviewState extends State<AutomaticCandidatePreview> {
+  int _pageIndex = 0;
+
+  @override
+  void didUpdateWidget(covariant AutomaticCandidatePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.preview != widget.preview) {
+      _pageIndex = 0;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final value = preview;
+    final value = widget.preview;
     if (value == null) {
       return Text(
         '保存来源配置后点击“预览候选”。',
@@ -517,21 +536,36 @@ class AutomaticCandidatePreview extends StatelessWidget {
       );
     }
     final theme = Theme.of(context);
+    final sourceKinds = widget.sourceKinds;
     final sources = sourceKinds == null
         ? value.sources
         : value.sources
-              .where((source) => sourceKinds!.contains(source.kind))
+              .where((source) => sourceKinds.contains(source.kind))
               .toList(growable: false);
     final candidates = sourceKinds == null
         ? value.candidates
         : value.candidates
-              .where((candidate) => sourceKinds!.contains(candidate.source))
+              .where((candidate) => sourceKinds.contains(candidate.source))
               .toList(growable: false);
     final skipped = sourceKinds == null
         ? value.skipped
         : value.skipped
-              .where((item) => sourceKinds!.contains(item.candidate.source))
+              .where((item) => sourceKinds.contains(item.candidate.source))
               .toList(growable: false);
+    final totalPages = candidates.isEmpty
+        ? 1
+        : (candidates.length + AutomaticCandidatePreview.pageSize - 1) ~/
+              AutomaticCandidatePreview.pageSize;
+    final currentPage = _pageIndex.clamp(0, totalPages - 1);
+    final startIndex = currentPage * AutomaticCandidatePreview.pageSize;
+    final endIndex = math.min(
+      startIndex + AutomaticCandidatePreview.pageSize,
+      candidates.length,
+    );
+    final pageCandidates = candidates.isEmpty
+        ? const <AutomaticCandidate>[]
+        : candidates.sublist(startIndex, endIndex);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -578,11 +612,43 @@ class AutomaticCandidatePreview extends StatelessWidget {
             ),
             child: const Text('当前没有可展示的候选。'),
           )
-        else
-          for (final candidate in candidates) ...[
+        else ...[
+          for (final candidate in pageCandidates) ...[
             _CandidateCard(candidate: candidate),
             const SizedBox(height: 10),
           ],
+          if (totalPages > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Row(
+                children: [
+                  Text(
+                    '第 ${currentPage + 1} / $totalPages 页 · 共 ${candidates.length} 个作品',
+                    key: const Key('automaticPreviewPageInfo'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const Spacer(),
+                  OutlinedButton.icon(
+                    key: const Key('automaticPreviewPrevPageButton'),
+                    onPressed: currentPage > 0
+                        ? () => setState(() => _pageIndex = currentPage - 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_left),
+                    label: const Text('上一页'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    key: const Key('automaticPreviewNextPageButton'),
+                    onPressed: currentPage + 1 < totalPages
+                        ? () => setState(() => _pageIndex = currentPage + 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_right),
+                    label: const Text('下一页'),
+                  ),
+                ],
+              ),
+            ),
+        ],
         if (skipped.isNotEmpty) ...[
           const SizedBox(height: 4),
           Text('未进入可排队候选', style: theme.textTheme.titleSmall),
@@ -816,6 +882,7 @@ String _displayMatchRule(ExclusionRuleMatchView rule) {
   return switch (rule.kind) {
     ExclusionRuleKind.fileExtension => '.${rule.value}',
     ExclusionRuleKind.folderPrefix => '${rule.value}/',
+    ExclusionRuleKind.pathContains => '包含「${rule.value}」',
   };
 }
 

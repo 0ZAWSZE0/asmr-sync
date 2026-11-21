@@ -480,7 +480,7 @@ class _PlaylistOptionRow extends StatelessWidget {
               title: Text(_playlistDisplayName(option.name, option.isSystem)),
               subtitle: Text(
                 option.isSystem
-                    ? '系统列表名称仅用于识别；来源使用 UUID ${option.playlistId}'
+                    ? '系统内置列表（列表 ID：${option.playlistId}）'
                     : '列表 ID ${option.playlistId}',
               ),
             ),

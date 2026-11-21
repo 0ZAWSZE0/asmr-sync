@@ -4,7 +4,9 @@ import '../app/app_controller.dart';
 import '../ui/formatters.dart';
 import 'download_task_card.dart';
 
-class AutomaticCandidateQueuePage extends StatelessWidget {
+enum _DownloadsSubPage { queue, candidates }
+
+class AutomaticCandidateQueuePage extends StatefulWidget {
   const AutomaticCandidateQueuePage({
     super.key,
     required this.controller,
@@ -15,7 +17,18 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
   final AppState state;
 
   @override
+  State<AutomaticCandidateQueuePage> createState() =>
+      _AutomaticCandidateQueuePageState();
+}
+
+class _AutomaticCandidateQueuePageState
+    extends State<AutomaticCandidateQueuePage> {
+  _DownloadsSubPage _subPage = _DownloadsSubPage.queue;
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final state = widget.state;
     final theme = Theme.of(context);
     final pendingCandidateCount = state.automaticCandidateQueue
         .where((item) => item.status == AutomaticCandidateQueueStatus.pending)
@@ -42,61 +55,97 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
               bottom: BorderSide(color: theme.colorScheme.outlineVariant),
             ),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('下载管理', style: theme.textTheme.headlineSmall),
-                    const SizedBox(height: 4),
-                    Text(
-                      '查看下载队列、速度、进度与操作；自动候选按“暂停任务 → 旧 pending → 新发现候选”执行。',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
+              Row(
                 children: [
-                  OutlinedButton.icon(
-                    key: const Key('syncNowFromQueueButton'),
-                    onPressed:
-                        state.automaticScheduleBusy ||
-                            state.automaticSyncRunning
-                        ? null
-                        : controller.syncNow,
-                    icon: state.automaticSyncRunning
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.sync),
-                    label: Text(state.automaticSyncRunning ? '正在同步' : '立即同步'),
-                  ),
-                  FilledButton.icon(
-                    key: const Key('refreshAutomaticCandidatesButton'),
-                    onPressed:
-                        state.automaticCandidateBusy ||
-                            state.automaticSyncRunning
-                        ? null
-                        : controller.refreshAutomaticCandidates,
-                    icon: state.automaticCandidateBusy
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh),
-                    label: Text(
-                      state.automaticCandidateBusy ? '正在刷新' : '刷新自动候选',
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('下载管理', style: theme.textTheme.headlineSmall),
+                        const SizedBox(height: 4),
+                        Text(
+                          '查看下载队列、速度与进度；自动同步时会先继续未完成的任务，再按顺序下载待处理作品。',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(width: 16),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const Key('syncNowFromQueueButton'),
+                        onPressed:
+                            state.automaticScheduleBusy ||
+                                state.automaticSyncRunning
+                            ? null
+                            : controller.syncNow,
+                        icon: state.automaticSyncRunning
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.sync),
+                        label: Text(
+                          state.automaticSyncRunning ? '正在同步' : '立即同步',
+                        ),
+                      ),
+                      FilledButton.icon(
+                        key: const Key('refreshAutomaticCandidatesButton'),
+                        onPressed:
+                            state.automaticCandidateBusy ||
+                                state.automaticSyncRunning
+                            ? null
+                            : controller.refreshAutomaticCandidates,
+                        icon: state.automaticCandidateBusy
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh),
+                        label: Text(
+                          state.automaticCandidateBusy ? '正在刷新' : '刷新自动候选',
+                        ),
+                      ),
+                    ],
                   ),
                 ],
+              ),
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<_DownloadsSubPage>(
+                  key: const Key('downloadsSubPageSwitch'),
+                  segments: [
+                    ButtonSegment<_DownloadsSubPage>(
+                      value: _DownloadsSubPage.queue,
+                      icon: const Icon(Icons.downloading_outlined),
+                      label: Text('下载队列（${state.downloadTasks.length}）'),
+                    ),
+                    ButtonSegment<_DownloadsSubPage>(
+                      value: _DownloadsSubPage.candidates,
+                      icon: const Icon(Icons.playlist_add_check_outlined),
+                      label: Text('自动候选（$pendingCandidateCount）'),
+                    ),
+                  ],
+                  selected: <_DownloadsSubPage>{_subPage},
+                  onSelectionChanged: (selection) {
+                    if (selection.isNotEmpty) {
+                      setState(() => _subPage = selection.first);
+                    }
+                  },
+                ),
               ),
             ],
           ),
@@ -114,18 +163,19 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                   ),
                 _AutomaticScheduleSummary(state: state),
                 const SizedBox(height: 20),
-                _DownloadQueueSection(controller: controller, state: state),
-                const SizedBox(height: 20),
-                if (state.automaticCandidateSources.isNotEmpty) ...[
-                  _SourceStatusWrap(sources: state.automaticCandidateSources),
-                  const SizedBox(height: 20),
-                ],
+                if (_subPage == _DownloadsSubPage.queue)
+                  _DownloadQueueSection(controller: controller, state: state)
+                else ...[
+                  if (state.automaticCandidateSources.isNotEmpty) ...[
+                    _SourceStatusWrap(sources: state.automaticCandidateSources),
+                    const SizedBox(height: 20),
+                  ],
                 _SectionTitle(
                   title: '候选队列',
                   count: state.automaticCandidateQueue.length,
                   description:
                       '待处理 $pendingCandidateCount · 活动中 $activeCandidateCount · '
-                      '历史/终态 $historicalCandidateCount。自动任务只创建新的 Work Root，不执行 Overlay。',
+                      '历史记录 $historicalCandidateCount。自动任务只下载媒体库里还没有的新作品。',
                 ),
                 const SizedBox(height: 10),
                 if (state.automaticCandidateQueue.isEmpty)
@@ -161,6 +211,7 @@ class AutomaticCandidateQueuePage extends StatelessWidget {
                     _SkippedCandidateCard(item: item),
                     const SizedBox(height: 10),
                   ],
+                ],
               ],
             ),
           ),
