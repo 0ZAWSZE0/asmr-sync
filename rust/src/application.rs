@@ -2838,6 +2838,14 @@ fn open_database(path: &Path) -> Result<Connection, AppError> {
                 format!("Cannot configure the application database: {error}"),
             )
         })?;
+    connection
+        .execute_batch("PRAGMA synchronous = NORMAL;")
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot configure SQLite durability mode: {error}"),
+            )
+        })?;
     Ok(connection)
 }
 

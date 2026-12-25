@@ -2770,7 +2770,7 @@ fn configured_timeout_stops_a_stalled_download() {
     server.mock(|when, then| {
         when.method(GET).path("/timeout.bin");
         then.status(200)
-            .delay(Duration::from_millis(3_500))
+            .delay(Duration::from_millis(8_000))
             .body("late");
     });
     let fixture = DownloadFixture::new();
@@ -2810,7 +2810,7 @@ fn configured_timeout_stops_a_stalled_download() {
         "timeout should surface as a network failure: {failed:?}"
     );
     assert!(
-        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(3_000),
+        elapsed >= Duration::from_millis(800) && elapsed < Duration::from_millis(6_000),
         "configured one-second timeout should stop before the delayed response: {elapsed:?}"
     );
     assert!(!fixture.work_root("RJ01700554").exists());

@@ -37,6 +37,23 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Verify version consistency
+        shell: pwsh
+        run: |
+          $pubspec = [regex]::Match((Get-Content -Raw 'pubspec.yaml'), '(?m)^version:\s*([^\s+]+)')
+          $cargo = [regex]::Match((Get-Content -Raw 'rust/Cargo.toml'), '(?ms)\[package\].*?^version\s*=\s*"([^"]+)"')
+          $dart = [regex]::Match((Get-Content -Raw 'lib/update/app_version.dart'), "defaultValue:\s*'([^']+)'")
+          if (-not $pubspec.Success -or -not $cargo.Success -or -not $dart.Success) {
+            throw 'Failed to parse version from one or more source files.'
+          }
+          $vPub = $pubspec.Groups[1].Value.Trim()
+          $vCargo = $cargo.Groups[1].Value.Trim()
+          $vDart = $dart.Groups[1].Value.Trim()
+          Write-Host "Versions: pubspec.yaml=$vPub, rust/Cargo.toml=$vCargo, app_version.dart=$vDart"
+          if ($vPub -ne $vCargo -or $vPub -ne $vDart) {
+            throw "Version mismatch detected: pubspec.yaml=$vPub, rust/Cargo.toml=$vCargo, app_version.dart=$vDart. Run .\tool\bump-version.ps1 -Version <version>."
+          }
+
       - name: Check Rust formatting
         run: cargo fmt --manifest-path rust/Cargo.toml -- --check
 
@@ -44,7 +61,7 @@ jobs:
         run: cargo check --manifest-path rust/Cargo.toml --locked
 
       - name: Run Rust tests
-        run: cargo test --manifest-path rust/Cargo.toml --locked
+        run: cargo test --manifest-path rust/Cargo.toml --locked -- --test-threads=4
 
       - name: Install Flutter dependencies
         run: flutter pub get

@@ -127,11 +127,21 @@ cmd.exe /d /c "cd /d D:\code\asmr-worktrees\15-acceptance-release && D:\tools\fl
 发布新版本：
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+# 1. 统一更新 pubspec.yaml、rust/Cargo.toml、Cargo.lock、lib/update/app_version.dart 与 CHANGELOG.md 模板
+.\tool\bump-version.ps1 -Version 1.0.1
+
+# 2. 编辑 CHANGELOG.md 并提交
+git add -A
+git commit -m "chore(release): prepare v1.0.1"
+
+# 3. 打标签并推送，自动触发 GitHub Actions 打包与发布（Release 说明自动从 CHANGELOG.md 提取）
+git tag -a v1.0.1 -m "Release v1.0.1"
+git push origin main feature/asmr-sync v1.0.1
 ```
 
-应用内更新默认检查 `0ZAWSZE0/asmr-sync` 的最新 GitHub Release。如果仓库处于私有状态，用户需在 `设置 → 版本更新` 中填写具备只读 Release 访问权限的 GitHub Token（仅保存在本地 `data/update_preferences.json`，不会写入日志）。发布包目前未进行代码签名，在干净的 Windows 11 机器上首次运行可能触发 SmartScreen 提示。
+CI 会在每次推送时校验 `pubspec.yaml`、`rust/Cargo.toml` 和 `lib/update/app_version.dart` 的版本号一致性；标签发布时也会校验 Git Tag 与源码版本号一致。
+
+应用内更新默认检查 `0ZAWSZE0/asmr-sync` 的最新 GitHub Release（仓库现已公开，无需配置 Token；若后续切回私有仓库，可在 `设置 → 版本更新` 中填写只读 GitHub Token）。发布包目前未进行代码签名，在干净的 Windows 11 机器上首次运行可能触发 SmartScreen 提示。
 
 ## 便携 release 打包
 

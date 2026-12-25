@@ -346,20 +346,7 @@ impl DownloadManager {
                 "Pause or cancel active downloads before clearing the queue.",
             ));
         }
-        let connection = Connection::open(&self.state.database_path).map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot open the download queue database: {error}"),
-            )
-        })?;
-        connection
-            .busy_timeout(Duration::from_secs(5))
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Cannot configure the download queue database: {error}"),
-                )
-            })?;
+        let connection = open_download_db(&self.state.database_path)?;
         connection
             .execute("DELETE FROM download_tasks", [])
             .map_err(|error| {
@@ -409,20 +396,7 @@ impl DownloadManager {
         if completed_ids.is_empty() {
             return Ok(0);
         }
-        let connection = Connection::open(&self.state.database_path).map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot open the download queue database: {error}"),
-            )
-        })?;
-        connection
-            .busy_timeout(Duration::from_secs(5))
-            .map_err(|error| {
-                AppError::new(
-                    "database_unavailable",
-                    format!("Cannot configure the download queue database: {error}"),
-                )
-            })?;
+        let connection = open_download_db(&self.state.database_path)?;
         let transaction = connection.unchecked_transaction().map_err(|error| {
             AppError::new(
                 "database_unavailable",
@@ -1054,20 +1028,48 @@ impl DownloadManagerState {
         Some(task)
     }
 
+    fn update_task_in_memory(
+        &self,
+        task_id: &str,
+        update: impl FnOnce(&mut DownloadTaskView),
+    ) -> Option<DownloadTaskView> {
+        let task = {
+            let mut tasks = self
+                .tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let entry = tasks.get_mut(task_id)?;
+            update(entry);
+            entry.clone()
+        };
+        if let Some(observer) = self.lifecycle_observer.as_deref() {
+            observer.task_observed(&task);
+            let queue_id = self
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .and_then(|request| request.automatic_candidate_queue_id);
+            if let Some(queue_id) = queue_id {
+                observer.observe(queue_id, &task);
+            }
+        }
+        self.publish(&task);
+        Some(task)
+    }
+
     fn record_network_progress(
         &self,
         task_id: &str,
         network_transferred_bytes: u64,
     ) -> Result<(), AppError> {
-        {
-            let mut transferred = self
-                .network_transferred
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let current = transferred.entry(task_id.to_owned()).or_default();
-            *current = (*current).max(network_transferred_bytes);
-        }
-        self.persist_task(task_id)
+        let mut transferred = self
+            .network_transferred
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = transferred.entry(task_id.to_owned()).or_default();
+        *current = (*current).max(network_transferred_bytes);
+        Ok(())
     }
 
     fn reserve_transfer(
@@ -1235,7 +1237,7 @@ impl DownloadManagerState {
     }
 }
 
-fn load_download_tasks(database_path: &Path) -> Result<Vec<PersistedDownloadTask>, AppError> {
+fn open_download_db(database_path: &Path) -> Result<Connection, AppError> {
     let connection = Connection::open(database_path).map_err(|error| {
         AppError::new(
             "database_unavailable",
@@ -1250,6 +1252,19 @@ fn load_download_tasks(database_path: &Path) -> Result<Vec<PersistedDownloadTask
                 format!("Cannot configure download task storage: {error}"),
             )
         })?;
+    connection
+        .execute_batch("PRAGMA synchronous = NORMAL;")
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot configure download task storage durability: {error}"),
+            )
+        })?;
+    Ok(connection)
+}
+
+fn load_download_tasks(database_path: &Path) -> Result<Vec<PersistedDownloadTask>, AppError> {
+    let connection = open_download_db(database_path)?;
     let mut statement = connection
         .prepare("SELECT payload FROM download_tasks ORDER BY task_id")
         .map_err(|error| {
@@ -1285,20 +1300,7 @@ fn load_download_tasks(database_path: &Path) -> Result<Vec<PersistedDownloadTask
 }
 
 fn save_download_task(database_path: &Path, task: &PersistedDownloadTask) -> Result<(), AppError> {
-    let connection = Connection::open(database_path).map_err(|error| {
-        AppError::new(
-            "database_unavailable",
-            format!("Cannot open download task storage: {error}"),
-        )
-    })?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .map_err(|error| {
-            AppError::new(
-                "database_unavailable",
-                format!("Cannot configure download task storage: {error}"),
-            )
-        })?;
+    let connection = open_download_db(database_path)?;
     let payload = serde_json::to_string(task).map_err(|error| {
         AppError::new(
             "database_unavailable",
@@ -2376,7 +2378,7 @@ fn refresh_task_progress(
             current_file_size_bytes = file.size_bytes;
         }
     }
-    let _ = state.update_task(&request.task_id, |task| {
+    let _ = state.update_task_in_memory(&request.task_id, |task| {
         task.completed_files = completed_files;
         task.transferred_bytes = i64::try_from(transferred_bytes).unwrap_or(i64::MAX);
         task.active_files = active_files;

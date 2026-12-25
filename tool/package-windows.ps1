@@ -4,6 +4,7 @@ param(
     [string]$PackageRoot = '',
     [string]$ZipPath = '',
     [string]$Version = '',
+    [int]$BuildNumber = 0,
     [switch]$SkipBuild
 )
 
@@ -19,13 +20,13 @@ $noticesTemplate = Join-Path $repoRoot 'tool\release\THIRD_PARTY_NOTICES.txt'
 if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
     $PackageRoot = Join-Path $repoRoot 'output\portable\asmr-sync'
 }
+$pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
+$pubspecVersionLine = Select-String -LiteralPath $pubspecPath -Pattern '^version:\s*([^\s+]+)(?:\+(\d+))?' | Select-Object -First 1
+if ($null -eq $pubspecVersionLine -or $pubspecVersionLine.Matches.Count -eq 0) {
+    throw 'Cannot read the application version from pubspec.yaml.'
+}
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
-    $versionLine = Select-String -LiteralPath $pubspecPath -Pattern '^version:\s*([^\s+]+)' | Select-Object -First 1
-    if ($null -eq $versionLine -or $versionLine.Matches.Count -eq 0) {
-        throw 'Cannot read the application version from pubspec.yaml.'
-    }
-    $resolvedVersion = $versionLine.Matches[0].Groups[1].Value.Trim()
+    $resolvedVersion = $pubspecVersionLine.Matches[0].Groups[1].Value.Trim()
 }
 else {
     $resolvedVersion = $Version.Trim() -replace '^[vV]', ''
@@ -35,6 +36,15 @@ if ($resolvedVersion -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Z
 }
 $numericBuildName = $Matches[1]
 $version = ($resolvedVersion -split '\+', 2)[0]
+$resolvedBuildNumber = if ($BuildNumber -gt 0) {
+    $BuildNumber
+}
+elseif ($pubspecVersionLine.Matches[0].Groups[2].Success) {
+    [int]$pubspecVersionLine.Matches[0].Groups[2].Value
+}
+else {
+    1
+}
 
 if ([string]::IsNullOrWhiteSpace($ZipPath)) {
     $ZipPath = Join-Path $repoRoot ("output\release\asmr-sync-$version-windows-x64.zip")
@@ -242,12 +252,13 @@ try {
         Write-Host '==> Flutter dependencies'
         Invoke-ExternalCommand -FilePath $Flutter -CommandArguments @('pub', 'get') -Operation 'flutter pub get' -WorkingDirectory $repoRoot
 
-        Write-Host "==> Flutter release build (version $version, build-name $numericBuildName)"
+        Write-Host "==> Flutter release build (version $version+$resolvedBuildNumber, build-name $numericBuildName)"
         Invoke-ExternalCommand -FilePath $Flutter -CommandArguments @(
             'build',
             'windows',
             '--release',
             "--build-name=$numericBuildName",
+            "--build-number=$resolvedBuildNumber",
             "--dart-define=APP_VERSION=$version"
         ) -Operation 'flutter build windows --release' -WorkingDirectory $repoRoot
     }
@@ -351,7 +362,7 @@ try {
     $runtimeStatus = if ($runtimeBundled) { 'bundled' } else { 'not bundled; install Microsoft VC++ 2015-2022 x64 Redistributable' }
     $buildInfo = @(
         'ASMR Sync portable Windows package',
-        "Version: $version",
+        "Version: $version+$resolvedBuildNumber",
         "Executable: asmr_sync.exe",
         "VC++ runtime: $runtimeStatus",
         'Runtime assets: data/flutter_assets',

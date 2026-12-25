@@ -42,7 +42,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Resolve version
+      - name: Resolve and validate version
         id: meta
         shell: pwsh
         env:
@@ -50,29 +50,45 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          $pubspec = [regex]::Match((Get-Content -Raw 'pubspec.yaml'), '(?m)^version:\s*([^\s+]+)(?:\+(\d+))?')
+          $cargo = [regex]::Match((Get-Content -Raw 'rust/Cargo.toml'), '(?ms)\[package\].*?^version\s*=\s*"([^"]+)"')
+          $dart = [regex]::Match((Get-Content -Raw 'lib/update/app_version.dart'), "defaultValue:\s*'([^']+)'")
+          if (-not $pubspec.Success -or -not $cargo.Success -or -not $dart.Success) {
+            throw 'Failed to parse version from pubspec.yaml, rust/Cargo.toml, or lib/update/app_version.dart.'
+          }
+          $vPub = $pubspec.Groups[1].Value.Trim()
+          $bPub = if ($pubspec.Groups[2].Success) { $pubspec.Groups[2].Value.Trim() } else { '1' }
+          $vCargo = $cargo.Groups[1].Value.Trim()
+          $vDart = $dart.Groups[1].Value.Trim()
+          if ($vPub -ne $vCargo -or $vPub -ne $vDart) {
+            throw "Version mismatch: pubspec.yaml=$vPub, rust/Cargo.toml=$vCargo, app_version.dart=$vDart"
+          }
+
           if ($env:REF_TYPE -eq 'tag') {
             $resolved = $env:REF_NAME -replace '^[vV]', ''
+            if ($resolved -ne $vPub) {
+              throw "Tag version '$resolved' does not match source version '$vPub'. Run .\tool\bump-version.ps1 -Version $resolved first."
+            }
           }
           elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
             $resolved = $env:INPUT_VERSION.Trim() -replace '^[vV]', ''
           }
           else {
-            $line = Select-String -LiteralPath 'pubspec.yaml' -Pattern '^version:\s*([^\s+]+)' | Select-Object -First 1
-            if ($null -eq $line -or $line.Matches.Count -eq 0) {
-              throw 'Unable to read version from pubspec.yaml'
-            }
-            $resolved = $line.Matches[0].Groups[1].Value.Trim()
+            $resolved = $vPub
           }
           if ($resolved -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
             throw "Invalid semantic version: '$resolved'"
           }
           $clean = ($resolved -split '\+', 2)[0]
+          $isPrerelease = if ($clean -match '-') { 'true' } else { 'false' }
           "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "build_number=$bPub" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=v$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Resolved release version: $clean (tag v$clean)"
+          "prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release version: $clean+$bPub (tag v$clean, prerelease=$isPrerelease)"
 
       - name: Run Rust tests
-        run: cargo test --manifest-path rust/Cargo.toml --locked
+        run: cargo test --manifest-path rust/Cargo.toml --locked -- --test-threads=4
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -87,7 +103,8 @@ jobs:
         shell: pwsh
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
-        run: .\tool\package-windows.ps1 -Version $env:APP_VERSION
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: .\tool\package-windows.ps1 -Version $env:APP_VERSION -BuildNumber ([int]$env:BUILD_NUMBER)
 
       - name: Upload portable release artifact
         uses: actions/upload-artifact@v4
@@ -105,21 +122,53 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
           $zip = "output/release/asmr-sync-$env:RELEASE_VERSION-windows-x64.zip"
           $sha = "$zip.sha256"
           if (-not (Test-Path -LiteralPath $zip)) { throw "Missing zip: $zip" }
           if (-not (Test-Path -LiteralPath $sha)) { throw "Missing sha256: $sha" }
 
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes-$env:RELEASE_VERSION.md"
+          $hasChangelogNotes = $false
+          if (Test-Path -LiteralPath 'CHANGELOG.md') {
+            $changelog = Get-Content -Raw 'CHANGELOG.md'
+            $pattern = "(?ms)^## \[$([regex]::Escape($env:RELEASE_VERSION))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"
+            $match = [regex]::Match($changelog, $pattern)
+            if ($match.Success) {
+              $notesBody = $match.Groups[1].Value.Trim()
+              if (-not [string]::IsNullOrWhiteSpace($notesBody)) {
+                [System.IO.File]::WriteAllText($notesFile, $notesBody + "`r`n", [System.Text.UTF8Encoding]::new($false))
+                $hasChangelogNotes = $true
+              }
+            }
+          }
+
           gh release view $env:RELEASE_TAG 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:RELEASE_TAG $zip $sha --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload assets to $env:RELEASE_TAG" }
+            if ($hasChangelogNotes) {
+              gh release edit $env:RELEASE_TAG --notes-file $notesFile
+              if ($LASTEXITCODE -ne 0) { throw "Failed to update release notes for $env:RELEASE_TAG" }
+            }
           }
           else {
-            gh release create $env:RELEASE_TAG $zip $sha `
-              --title "ASMR Sync $env:RELEASE_TAG" `
-              --generate-notes
-          }
-          if ($LASTEXITCODE -ne 0) {
-            throw "Failed to publish GitHub Release $env:RELEASE_TAG"
+            $createArgs = @('release', 'create', $env:RELEASE_TAG, $zip, $sha, '--title', "ASMR Sync $env:RELEASE_TAG")
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $createArgs += '--prerelease'
+            }
+            else {
+              $createArgs += '--latest'
+            }
+            if ($hasChangelogNotes) {
+              $createArgs += @('--notes-file', $notesFile)
+            }
+            else {
+              $createArgs += '--generate-notes'
+            }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to create GitHub Release $env:RELEASE_TAG"
+            }
           }

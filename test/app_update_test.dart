@@ -154,14 +154,22 @@ Future<void> _createZipFromDirectory(String sourceDir, String zipPath) async {
 }
 
 void main() {
-  test('kAppVersion matches pubspec.yaml version prefix', () {
+  test('kAppVersion matches pubspec.yaml and rust/Cargo.toml versions', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    final match = RegExp(
+    final pubspecMatch = RegExp(
       r'^version:\s*([^\s+]+)',
       multiLine: true,
     ).firstMatch(pubspec);
-    expect(match, isNotNull);
-    expect(kAppVersion, match!.group(1));
+    expect(pubspecMatch, isNotNull);
+    expect(kAppVersion, pubspecMatch!.group(1));
+
+    final cargoToml = File('rust/Cargo.toml').readAsStringSync();
+    final cargoMatch = RegExp(
+      r'^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"',
+      multiLine: true,
+    ).firstMatch(cargoToml);
+    expect(cargoMatch, isNotNull);
+    expect(cargoMatch!.group(1), pubspecMatch.group(1));
   });
 
   group('SemanticVersion comparison', () {
