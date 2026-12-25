@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
@@ -11,12 +13,16 @@ class HomePage extends StatelessWidget {
     required this.state,
     required this.onOpenDownloads,
     required this.onOpenDiscover,
+    this.onOpenAccountSettings,
+    this.onOpenRules,
   });
 
   final AppController controller;
   final AppState state;
   final VoidCallback onOpenDownloads;
   final VoidCallback onOpenDiscover;
+  final VoidCallback? onOpenAccountSettings;
+  final VoidCallback? onOpenRules;
 
   @override
   Widget build(BuildContext context) {
@@ -36,20 +42,80 @@ class HomePage extends StatelessWidget {
     final failedTasks = state.downloadTasks
         .where((task) => task.state == DownloadTaskState.failed)
         .toList(growable: false);
+    final schedule = state.automaticScheduleStatus;
+    final config = schedule.config;
+    final syncDisabled =
+        state.automaticScheduleBusy ||
+        state.automaticSyncRunning ||
+        state.libraryRoot.trim().isEmpty;
+    final totalActiveSpeed = activeTasks
+        .where((task) => task.state == DownloadTaskState.downloading)
+        .fold<int>(0, (sum, task) => sum + task.speedBytesPerSecond);
+    final needsLibrarySetup = state.libraryRoot.trim().isEmpty;
+    final isLoginExpired = state.accountStatus == AccountStatus.loginExpired;
+    final isLoggedOut = state.accountStatus == AccountStatus.loggedOut;
+    final showReadinessCard =
+        needsLibrarySetup || isLoginExpired || isLoggedOut;
+
     return SingleChildScrollView(
       key: const Key('homePage'),
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('首页', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 2),
-          Text(
-            '查看今天的自动候选与所有下载任务的活动状态。',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+          Wrap(
+            spacing: 16,
+            runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('首页', style: theme.textTheme.headlineSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    '查看今天的自动候选与所有下载任务的活动状态。',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const Key('homeSyncNowButton'),
+                    onPressed: syncDisabled ? null : controller.syncNow,
+                    icon: state.automaticSyncRunning
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync),
+                    label: Text(state.automaticSyncRunning ? '正在同步' : '立即同步'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('homeQuickDiscoverButton'),
+                    onPressed: onOpenDiscover,
+                    icon: const Icon(Icons.search),
+                    label: const Text('查找作品'),
+                  ),
+                ],
+              ),
+            ],
           ),
+          if (showReadinessCard) ...[
+            const SizedBox(height: 12),
+            _ReadinessCard(
+              needsLibrarySetup: needsLibrarySetup,
+              isLoginExpired: isLoginExpired,
+              isLoggedOut: isLoggedOut,
+              onOpenAccountSettings: onOpenAccountSettings,
+            ),
+          ],
           const SizedBox(height: 14),
           Wrap(
             spacing: 10,
@@ -61,7 +127,7 @@ class HomePage extends StatelessWidget {
                 value: '${previewCandidates.length}',
                 valueKey: const Key('homeTodayCandidatesValue'),
                 icon: Icons.auto_awesome,
-                onTap: onOpenDiscover,
+                onTap: onOpenRules ?? onOpenDiscover,
               ),
               _SummaryTile(
                 key: const Key('homePendingTasks'),
@@ -90,13 +156,23 @@ class HomePage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
+          _OperationalStatusCard(
+            schedule: schedule,
+            config: config,
+            hasActiveDownloading: activeTasks.any(
+              (task) => task.state == DownloadTaskState.downloading,
+            ),
+            totalActiveSpeed: totalActiveSpeed,
+          ),
+          const SizedBox(height: 12),
           _HomeSection(
             title: '今日候选',
             description: '按来源顺序自动挑选；媒体库里已经下载过的作品不会重复下载。',
-            emptyMessage: '今天还没有候选。可在发现页预览或立即同步。',
+            emptyMessage: '今天还没有候选预览。可在「规则」页预览自动来源，或点击上方「立即同步」。',
             action: TextButton(
-              onPressed: onOpenDiscover,
-              child: const Text('打开发现'),
+              key: const Key('homeOpenRulesButton'),
+              onPressed: onOpenRules ?? onOpenDiscover,
+              child: const Text('前往规则'),
             ),
             children: [
               for (final candidate in previewCandidates.take(5))
@@ -159,6 +235,195 @@ class HomePage extends StatelessWidget {
             showFullCard: true,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReadinessCard extends StatelessWidget {
+  const _ReadinessCard({
+    required this.needsLibrarySetup,
+    required this.isLoginExpired,
+    required this.isLoggedOut,
+    this.onOpenAccountSettings,
+  });
+
+  final bool needsLibrarySetup;
+  final bool isLoginExpired;
+  final bool isLoggedOut;
+  final VoidCallback? onOpenAccountSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final hasError = needsLibrarySetup || isLoginExpired;
+    final containerColor = hasError
+        ? theme.colorScheme.errorContainer.withValues(alpha: 0.65)
+        : theme.colorScheme.secondaryContainer.withValues(alpha: 0.65);
+    final foregroundColor = hasError
+        ? theme.colorScheme.onErrorContainer
+        : theme.colorScheme.onSecondaryContainer;
+
+    return Card(
+      key: const Key('homeReadinessCard'),
+      color: containerColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (needsLibrarySetup)
+              _ReadinessRow(
+                icon: Icons.folder_off_outlined,
+                color: theme.colorScheme.error,
+                textColor: foregroundColor,
+                message: '尚未配置媒体库根目录，无法开始下载。',
+                action: FilledButton.tonal(
+                  key: const Key('homeConfigureLibraryButton'),
+                  onPressed: onOpenAccountSettings,
+                  child: const Text('前往配置'),
+                ),
+              ),
+            if (needsLibrarySetup && (isLoginExpired || isLoggedOut))
+              const SizedBox(height: 8),
+            if (isLoginExpired)
+              _ReadinessRow(
+                icon: Icons.lock_clock_outlined,
+                color: theme.colorScheme.error,
+                textColor: foregroundColor,
+                message: 'ASMR.one 登录已失效，个性化推荐与个人播放列表已暂停。',
+                action: FilledButton.tonal(
+                  key: const Key('homeReloginButton'),
+                  onPressed: onOpenAccountSettings,
+                  child: const Text('重新登录'),
+                ),
+              )
+            else if (isLoggedOut)
+              _ReadinessRow(
+                icon: Icons.account_circle_outlined,
+                color: theme.colorScheme.primary,
+                textColor: foregroundColor,
+                message: '尚未登录 ASMR.one 账号（热门与全部作品可用，登录后可同步推荐与播放列表）。',
+                action: OutlinedButton(
+                  key: const Key('homeLoginButton'),
+                  onPressed: onOpenAccountSettings,
+                  child: const Text('前往登录'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReadinessRow extends StatelessWidget {
+  const _ReadinessRow({
+    required this.icon,
+    required this.color,
+    required this.textColor,
+    required this.message,
+    required this.action,
+  });
+
+  final IconData icon;
+  final Color color;
+  final Color textColor;
+  final String message;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: color),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            message,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: textColor,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        action,
+      ],
+    );
+  }
+}
+
+class _OperationalStatusCard extends StatelessWidget {
+  const _OperationalStatusCard({
+    required this.schedule,
+    required this.config,
+    required this.hasActiveDownloading,
+    required this.totalActiveSpeed,
+  });
+
+  final AutomaticScheduleStatus schedule;
+  final AutomaticScheduleConfig config;
+  final bool hasActiveDownloading;
+  final int totalActiveSpeed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final workRatio = config.maxNewWorksPerDay > 0
+        ? schedule.usage.newWorksStarted / config.maxNewWorksPerDay
+        : 0.0;
+    final byteRatio = config.maxDownloadBytesPerDay > 0
+        ? schedule.usage.downloadedBytes / config.maxDownloadBytesPerDay
+        : 0.0;
+    final progress = math.max(workRatio, byteRatio).clamp(0.0, 1.0);
+    final nextRunLabel = config.enabled
+        ? formatScheduleTime(schedule.nextRunAtEpochSeconds, config.timezone)
+        : '已停用';
+
+    return Card(
+      key: const Key('homeStatusBar'),
+      color: theme.colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 20,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(
+                  '今日预算：启动 ${schedule.usage.newWorksStarted} / '
+                  '${config.maxNewWorksPerDay} 个作品 · 实际下载 '
+                  '${formatByteCount(schedule.usage.downloadedBytes)} / '
+                  '${formatByteCount(config.maxDownloadBytesPerDay)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '下次定时同步：$nextRunLabel',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (hasActiveDownloading)
+                  Text(
+                    '当前总速度：${formatTransferRate(totalActiveSpeed)}',
+                    key: const Key('homeTotalSpeed'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: progress),
+          ],
+        ),
       ),
     );
   }

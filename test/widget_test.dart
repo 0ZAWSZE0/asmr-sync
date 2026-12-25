@@ -1395,7 +1395,7 @@ void main() {
     await tester.enterText(maxConcurrentField, '2');
     await tester.enterText(find.byKey(const Key('filesPerWorkField')), '3');
     await tester.enterText(find.byKey(const Key('downloadTimeoutField')), '45');
-    await tester.enterText(find.byKey(const Key('speedLimitField')), '1500000');
+    await tester.enterText(find.byKey(const Key('speedLimitField')), '2');
     await tester.enterText(find.byKey(const Key('maxRetriesField')), '4');
     final saveButton = find.byKey(const Key('saveSettingsButton'));
     await tester.ensureVisible(saveButton);
@@ -1405,7 +1405,7 @@ void main() {
     expect(controller.savedMaxConcurrentWorks, 2);
     expect(controller.savedFilesPerWork, 3);
     expect(controller.savedTimeoutSeconds, 45);
-    expect(controller.savedSpeedLimit, 1500000);
+    expect(controller.savedSpeedLimit, 2 * 1024 * 1024);
     expect(controller.savedMaxRetries, 4);
   });
 

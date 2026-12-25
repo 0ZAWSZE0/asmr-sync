@@ -876,9 +876,9 @@ void main() {
 
     expect(find.text('热门作品'), findsOneWidget);
     expect(find.text('推荐作品'), findsOneWidget);
-    expect(find.text('All works'), findsOneWidget);
+    expect(find.text('全部作品'), findsOneWidget);
     expect(
-      tester.getCenter(find.text('All works')).dx,
+      tester.getCenter(find.text('全部作品')).dx,
       greaterThan(tester.getCenter(find.text('推荐作品')).dx),
     );
     expect(find.text('热门作品示例'), findsOneWidget);
@@ -900,7 +900,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('All works'));
+    await tester.tap(find.text('全部作品'));
     await tester.pump();
     expect(find.text('全部作品示例'), findsOneWidget);
     expect(controller.allWorksLoadCalls, 0);
@@ -931,7 +931,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('发现'));
     await tester.pump();
-    await tester.tap(find.text('All works'));
+    await tester.tap(find.text('全部作品'));
     await tester.pump();
 
     expect(controller.allWorksLoadCalls, 1);
@@ -991,7 +991,7 @@ void main() {
     await tester.pump();
     expectSecondPage('推荐');
 
-    await tester.tap(find.text('All works'));
+    await tester.tap(find.text('全部作品'));
     await tester.pump();
     expect(find.text('全部 作品 1'), findsOneWidget);
     await tester.tap(find.byKey(const Key('discoveryNextPageButton')));

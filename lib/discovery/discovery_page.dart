@@ -9,10 +9,12 @@ class DiscoveryPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.state,
+    this.onOpenAccountSettings,
   });
 
   final AppController controller;
   final AppState state;
+  final VoidCallback? onOpenAccountSettings;
 
   @override
   State<DiscoveryPage> createState() => _DiscoveryPageState();
@@ -179,15 +181,24 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         query: state.discoveryQuery,
       );
     }
-    return _DiscoveryFeedView(controller: widget.controller, state: state);
+    return _DiscoveryFeedView(
+      controller: widget.controller,
+      state: state,
+      onOpenAccountSettings: widget.onOpenAccountSettings,
+    );
   }
 }
 
 class _DiscoveryFeedView extends StatelessWidget {
-  const _DiscoveryFeedView({required this.controller, required this.state});
+  const _DiscoveryFeedView({
+    required this.controller,
+    required this.state,
+    this.onOpenAccountSettings,
+  });
 
   final AppController controller;
   final AppState state;
+  final VoidCallback? onOpenAccountSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -252,7 +263,7 @@ class _DiscoveryFeedView extends StatelessWidget {
                       ButtonSegment<DiscoveryFeedKind>(
                         value: DiscoveryFeedKind.allWorks,
                         icon: Icon(Icons.library_music_outlined),
-                        label: Text('All works'),
+                        label: Text('全部作品'),
                       ),
                     ],
                     selected: <DiscoveryFeedKind>{feed},
@@ -354,15 +365,29 @@ class _DiscoveryFeedView extends StatelessWidget {
                 Text('登录后查看个性化推荐', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 8),
                 Text(
-                  '请先在「首页」登录 ASMR.one 账号，即可获取与网站同步的推荐作品列表。',
+                  '请先在「设置 → 目录与账号」登录 ASMR.one 账号，即可获取与网站同步的推荐作品列表。',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: _refreshFeed,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('重试加载'),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (onOpenAccountSettings != null)
+                      FilledButton.icon(
+                        key: const Key('discoveryGoToLoginButton'),
+                        onPressed: onOpenAccountSettings,
+                        icon: const Icon(Icons.login),
+                        label: const Text('前往登录'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: _refreshFeed,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('重试加载'),
+                    ),
+                  ],
                 ),
               ],
             ),

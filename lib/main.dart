@@ -350,6 +350,13 @@ class _AppHomeState extends State<_AppHome> {
     });
   }
 
+  void _openAccountSettings() {
+    setState(() {
+      _selectedIndex = 4;
+      _settingsSubPage = _SettingsSubPage.storageAndAccount;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.controller.state;
@@ -490,10 +497,17 @@ class _AppHomeState extends State<_AppHome> {
                           _selectedIndex = 1;
                         });
                       },
+                      onOpenAccountSettings: _openAccountSettings,
+                      onOpenRules: () {
+                        setState(() {
+                          _selectedIndex = 3;
+                        });
+                      },
                     ),
                     1 => DiscoveryPage(
                       controller: widget.controller,
                       state: state,
+                      onOpenAccountSettings: _openAccountSettings,
                     ),
                     2 => AutomaticCandidateQueuePage(
                       controller: widget.controller,
@@ -1032,6 +1046,56 @@ class _SettingsPageState extends State<_SettingsPage> {
   late final TextEditingController _automaticScheduleMaxGigabytesController;
   late final TextEditingController _logRetentionController;
   late final TextEditingController _logKeywordController;
+  late SpeedLimitUnit _speedLimitUnit;
+  late String _savedStorageSignature;
+  late String _savedScheduleSignature;
+  late String _savedDesktopSignature;
+
+  String _storageSignature(AppState state) => [
+    state.libraryRoot,
+    state.maxConcurrentWorks,
+    state.filesPerWork,
+    state.timeoutSeconds,
+    state.speedLimitBytesPerSecond,
+    state.maxRetries,
+  ].join('|');
+
+  String _scheduleSignature(AppState state) {
+    final config = state.automaticScheduleStatus.config;
+    return [
+      config.enabled,
+      config.timeOfDay,
+      config.timezone,
+      config.maxNewWorksPerDay,
+      config.maxDownloadBytesPerDay,
+    ].join('|');
+  }
+
+  String _desktopSignature(AppState state) => [
+    state.autoStartEnabled,
+    state.notificationsEnabled,
+    state.logRetentionDays,
+  ].join('|');
+
+  bool _isCurrentSubPageDirty(AppState state) {
+    return switch (widget.subPage) {
+      _SettingsSubPage.storageAndAccount =>
+        _storageSignature(state) != _savedStorageSignature,
+      _SettingsSubPage.schedule =>
+        _scheduleSignature(state) != _savedScheduleSignature,
+      _SettingsSubPage.desktop =>
+        _desktopSignature(state) != _savedDesktopSignature,
+      _SettingsSubPage.logs || _SettingsSubPage.aboutAndUpdate => false,
+    };
+  }
+
+  void _quickSaveCurrentSubPage() {
+    if (widget.subPage == _SettingsSubPage.schedule) {
+      widget.controller.saveAutomaticSchedule();
+    } else {
+      widget.controller.saveSettings();
+    }
+  }
 
   @override
   void initState() {
@@ -1050,8 +1114,14 @@ class _SettingsPageState extends State<_SettingsPage> {
     _timeoutSecondsController = TextEditingController(
       text: widget.state.timeoutSeconds.toString(),
     );
+    _speedLimitUnit = preferredSpeedLimitUnit(
+      widget.state.speedLimitBytesPerSecond,
+    );
     _speedLimitController = TextEditingController(
-      text: widget.state.speedLimitBytesPerSecond.toString(),
+      text: formatSpeedLimitForInput(
+        widget.state.speedLimitBytesPerSecond,
+        _speedLimitUnit,
+      ),
     );
     _maxRetriesController = TextEditingController(
       text: widget.state.maxRetries.toString(),
@@ -1075,6 +1145,9 @@ class _SettingsPageState extends State<_SettingsPage> {
     _logKeywordController = TextEditingController(
       text: widget.state.logKeyword,
     );
+    _savedStorageSignature = _storageSignature(widget.state);
+    _savedScheduleSignature = _scheduleSignature(widget.state);
+    _savedDesktopSignature = _desktopSignature(widget.state);
   }
 
   @override
@@ -1083,6 +1156,22 @@ class _SettingsPageState extends State<_SettingsPage> {
     if (widget.state.accountStatus == AccountStatus.authenticated &&
         oldWidget.state.accountStatus != AccountStatus.authenticated) {
       _accountPasswordController.clear();
+    }
+    final settingsSaved =
+        (oldWidget.state.busy &&
+            !widget.state.busy &&
+            widget.state.settingsError == null) ||
+        (widget.state.notice != null &&
+            widget.state.notice != oldWidget.state.notice &&
+            widget.state.notice!.contains('设置已保存'));
+    if (settingsSaved) {
+      _savedStorageSignature = _storageSignature(widget.state);
+      _savedDesktopSignature = _desktopSignature(widget.state);
+    }
+    if (oldWidget.state.automaticScheduleBusy &&
+        !widget.state.automaticScheduleBusy &&
+        widget.state.automaticScheduleError == null) {
+      _savedScheduleSignature = _scheduleSignature(widget.state);
     }
     _syncText(_libraryRootController, widget.state.libraryRoot);
     _syncText(
@@ -1094,10 +1183,25 @@ class _SettingsPageState extends State<_SettingsPage> {
       _timeoutSecondsController,
       widget.state.timeoutSeconds.toString(),
     );
-    _syncText(
-      _speedLimitController,
-      widget.state.speedLimitBytesPerSecond.toString(),
+    final parsedSpeedLimit = parseSpeedLimitInputToBytes(
+      _speedLimitController.text,
+      _speedLimitUnit,
     );
+    if (parsedSpeedLimit != widget.state.speedLimitBytesPerSecond) {
+      final preferredUnit = preferredSpeedLimitUnit(
+        widget.state.speedLimitBytesPerSecond,
+      );
+      if (settingsSaved) {
+        _speedLimitUnit = preferredUnit;
+      }
+      _syncText(
+        _speedLimitController,
+        formatSpeedLimitForInput(
+          widget.state.speedLimitBytesPerSecond,
+          _speedLimitUnit,
+        ),
+      );
+    }
     _syncText(_maxRetriesController, widget.state.maxRetries.toString());
     final schedule = widget.state.automaticScheduleStatus.config;
     _syncText(_automaticScheduleTimeController, schedule.timeOfDay);
@@ -1164,7 +1268,7 @@ class _SettingsPageState extends State<_SettingsPage> {
     final schedule = state.automaticScheduleStatus;
     final config = schedule.config;
     final busy = state.automaticScheduleBusy || state.automaticSyncRunning;
-    final nextRun = _formatScheduleTime(
+    final nextRun = formatScheduleTime(
       schedule.nextRunAtEpochSeconds,
       config.timezone,
     );
@@ -1454,7 +1558,19 @@ class _SettingsPageState extends State<_SettingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('外观', style: theme.textTheme.titleLarge),
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('外观', style: theme.textTheme.titleLarge),
+                const Chip(
+                  key: Key('appearanceAutoSaveChip'),
+                  label: Text('即时生效'),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
             const SizedBox(height: 4),
             Text(
               '配色会立即保存，并同步调整 Windows 标题栏。',
@@ -1706,7 +1822,49 @@ class _SettingsPageState extends State<_SettingsPage> {
             padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
-              child: switch (widget.subPage) {
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_isCurrentSubPageDirty(state)) ...[
+                    Card(
+                      key: const Key('settingsUnsavedBanner'),
+                      color: theme.colorScheme.secondaryContainer,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.edit_note_outlined,
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '当前页面有未保存的更改',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSecondaryContainer,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            FilledButton.tonal(
+                              key: const Key('settingsQuickSaveButton'),
+                              onPressed:
+                                  state.busy || state.automaticScheduleBusy
+                                  ? null
+                                  : _quickSaveCurrentSubPage,
+                              child: const Text('立即保存'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  switch (widget.subPage) {
                 _SettingsSubPage.storageAndAccount => Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1816,20 +1974,92 @@ class _SettingsPageState extends State<_SettingsPage> {
                                 ),
                               ),
                               SizedBox(
-                                width: 220,
-                                child: TextField(
-                                  key: const Key('speedLimitField'),
-                                  controller: _speedLimitController,
-                                  enabled: !state.busy,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    border: OutlineInputBorder(),
-                                    labelText: '限速（字节/秒）',
-                                    helperText: '0 表示不限速',
-                                  ),
-                                  onChanged: widget
-                                      .controller
-                                      .setSpeedLimitBytesPerSecondDraft,
+                                width: 300,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        key: const Key('speedLimitField'),
+                                        controller: _speedLimitController,
+                                        enabled: !state.busy,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          border: OutlineInputBorder(),
+                                          labelText: '下载限速',
+                                          helperText: '0 表示不限速',
+                                        ),
+                                        onChanged: (value) {
+                                          final bytes =
+                                              parseSpeedLimitInputToBytes(
+                                                value,
+                                                _speedLimitUnit,
+                                              );
+                                          if (bytes != null) {
+                                            widget.controller
+                                                .setSpeedLimitBytesPerSecondDraft(
+                                                  '$bytes',
+                                                );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    SizedBox(
+                                      width: 132,
+                                      child: DropdownButtonFormField<
+                                        SpeedLimitUnit
+                                      >(
+                                        key: const Key(
+                                          'speedLimitUnitSelector',
+                                        ),
+                                        initialValue: _speedLimitUnit,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          border: OutlineInputBorder(),
+                                          labelText: '单位',
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: SpeedLimitUnit
+                                                .megabytesPerSecond,
+                                            child: Text('MB/s'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: SpeedLimitUnit
+                                                .kilobytesPerSecond,
+                                            child: Text('KB/s'),
+                                          ),
+                                        ],
+                                        onChanged: state.busy
+                                            ? null
+                                            : (unit) {
+                                                if (unit == null ||
+                                                    unit == _speedLimitUnit) {
+                                                  return;
+                                                }
+                                                setState(() {
+                                                  _speedLimitUnit = unit;
+                                                });
+                                                final bytes =
+                                                    parseSpeedLimitInputToBytes(
+                                                      _speedLimitController
+                                                          .text,
+                                                      unit,
+                                                    );
+                                                if (bytes != null) {
+                                                  widget.controller
+                                                      .setSpeedLimitBytesPerSecondDraft(
+                                                        '$bytes',
+                                                      );
+                                                }
+                                              },
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                               SizedBox(
@@ -1931,7 +2161,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                 _SettingsSubPage.aboutAndUpdate => UpdateSection(
                   updateController: widget.updateController,
                 ),
-              },
+                  },
+                ],
+              ),
             ),
           ),
         ),
@@ -2022,20 +2254,6 @@ String _gigabytesText(int bytes) {
   return gigabytes == gigabytes.roundToDouble()
       ? gigabytes.toStringAsFixed(0)
       : gigabytes.toStringAsFixed(2);
-}
-
-String _formatScheduleTime(int? epochSeconds, String timezone) {
-  if (epochSeconds == null) {
-    return '尚未安排';
-  }
-  final offsetHours = timezone == 'UTC' ? 0 : 8;
-  final local = DateTime.fromMillisecondsSinceEpoch(
-    epochSeconds * 1000,
-    isUtc: true,
-  ).add(Duration(hours: offsetHours));
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '${local.year}-${two(local.month)}-${two(local.day)} '
-      '${two(local.hour)}:${two(local.minute)} ($timezone)';
 }
 
 String _syncRunStatusLabel(AutomaticSyncRunStatus status) {

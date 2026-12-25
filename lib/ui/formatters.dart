@@ -153,3 +153,57 @@ String localizedAutomaticRunMessage(AutomaticSyncRunSummary run) {
 bool containsChinese(String value) {
   return RegExp(r'[\u4e00-\u9fff]').hasMatch(value);
 }
+
+String formatScheduleTime(int? epochSeconds, String timezone) {
+  if (epochSeconds == null) {
+    return '尚未安排';
+  }
+  final offsetHours = timezone == 'UTC' ? 0 : 8;
+  final local = DateTime.fromMillisecondsSinceEpoch(
+    epochSeconds * 1000,
+    isUtc: true,
+  ).add(Duration(hours: offsetHours));
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)} ($timezone)';
+}
+
+enum SpeedLimitUnit { kilobytesPerSecond, megabytesPerSecond }
+
+int speedLimitUnitBytes(SpeedLimitUnit unit) {
+  return switch (unit) {
+    SpeedLimitUnit.kilobytesPerSecond => 1024,
+    SpeedLimitUnit.megabytesPerSecond => 1024 * 1024,
+  };
+}
+
+SpeedLimitUnit preferredSpeedLimitUnit(int bytesPerSecond) {
+  if (bytesPerSecond <= 0 || bytesPerSecond % (1024 * 1024) == 0) {
+    return SpeedLimitUnit.megabytesPerSecond;
+  }
+  return SpeedLimitUnit.kilobytesPerSecond;
+}
+
+String formatSpeedLimitForInput(int bytesPerSecond, SpeedLimitUnit unit) {
+  if (bytesPerSecond <= 0) {
+    return '0';
+  }
+  final value = bytesPerSecond / speedLimitUnitBytes(unit);
+  if (value == value.roundToDouble()) {
+    return value.round().toString();
+  }
+  final formatted = value.toStringAsFixed(2);
+  return formatted.replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+int? parseSpeedLimitInputToBytes(String raw, SpeedLimitUnit unit) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return 0;
+  }
+  final parsed = double.tryParse(trimmed);
+  if (parsed == null || parsed.isNaN || parsed.isInfinite || parsed < 0) {
+    return null;
+  }
+  return (parsed * speedLimitUnitBytes(unit)).round();
+}
