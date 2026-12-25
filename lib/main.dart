@@ -18,6 +18,10 @@ import 'home/home_page.dart';
 import 'rules/automatic_sources_card.dart';
 import 'rules/playlist_saved_search_card.dart';
 import 'ui/formatters.dart';
+import 'update/app_update_controller.dart';
+import 'update/app_updater.dart';
+import 'update/update_preference_store.dart';
+import 'update/update_section.dart';
 
 const String _uiFontFamily = 'Microsoft YaHei UI';
 const List<String> _uiFontFallbacks = <String>[
@@ -125,10 +129,24 @@ Future<void> main(List<String> args) async {
     executablePath: Platform.resolvedExecutable,
     startHidden: args.contains('--autostart'),
   );
+  final updateController = AppUpdateController(
+    gateway: GitHubReleaseUpdateGateway(),
+    preferenceStore: UpdatePreferenceStore(
+      dataDirectory: '$programDirectory${Platform.pathSeparator}data',
+    ),
+    programDirectory: programDirectory,
+    executablePath: Platform.resolvedExecutable,
+    enableAutoCheckOnStartup: true,
+    onBeforeExitForUpdate: () async {
+      await desktopIntegration.quit();
+      exit(0);
+    },
+  );
   runApp(
     AsmrSyncApp(
       controller: controller,
       desktopIntegration: desktopIntegration,
+      updateController: updateController,
       initialThemeMode: initialThemeMode,
       onThemeModeChanged: themeStore.save,
       onWindowDarkModeChanged: windowTheme.setDarkMode,
@@ -156,6 +174,7 @@ class AsmrSyncApp extends StatefulWidget {
     super.key,
     required this.controller,
     this.desktopIntegration,
+    this.updateController,
     this.pickDirectory,
     this.initialThemeMode = ThemeMode.light,
     this.onThemeModeChanged,
@@ -164,6 +183,7 @@ class AsmrSyncApp extends StatefulWidget {
 
   final AppController controller;
   final DesktopIntegrationCoordinator? desktopIntegration;
+  final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
   final ThemeMode initialThemeMode;
   final Future<void> Function(ThemeMode mode)? onThemeModeChanged;
@@ -185,6 +205,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
         WidgetsBinding.instance.platformDispatcher.platformBrightness;
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onControllerChanged);
+    widget.updateController?.addListener(_onControllerChanged);
     _initialize();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _applyWindowDarkMode();
@@ -194,6 +215,10 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
   Future<void> _initialize() async {
     await widget.controller.initialize();
     await widget.desktopIntegration?.initialize();
+    final updateController = widget.updateController;
+    if (updateController != null && !updateController.initialized) {
+      unawaited(updateController.initialize());
+    }
   }
 
   @override
@@ -203,6 +228,14 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
       _initialize();
+    }
+    if (oldWidget.updateController != widget.updateController) {
+      oldWidget.updateController?.removeListener(_onControllerChanged);
+      widget.updateController?.addListener(_onControllerChanged);
+      final updateController = widget.updateController;
+      if (updateController != null && !updateController.initialized) {
+        unawaited(updateController.initialize());
+      }
     }
     if (oldWidget.initialThemeMode != widget.initialThemeMode &&
         widget.initialThemeMode != _themeMode) {
@@ -229,6 +262,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
+    widget.updateController?.removeListener(_onControllerChanged);
     super.dispose();
   }
 
@@ -277,6 +311,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
       themeMode: _themeMode,
       home: _AppHome(
         controller: widget.controller,
+        updateController: widget.updateController,
         pickDirectory: widget.pickDirectory,
         themeMode: _themeMode,
         onThemeModeChanged: _setThemeMode,
@@ -288,12 +323,14 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
 class _AppHome extends StatefulWidget {
   const _AppHome({
     required this.controller,
+    this.updateController,
     this.pickDirectory,
     required this.themeMode,
     required this.onThemeModeChanged,
   });
 
   final AppController controller;
+  final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
@@ -304,6 +341,14 @@ class _AppHome extends StatefulWidget {
 
 class _AppHomeState extends State<_AppHome> {
   int _selectedIndex = 0;
+  _SettingsSubPage _settingsSubPage = _SettingsSubPage.storageAndAccount;
+
+  void _openUpdateSettings() {
+    setState(() {
+      _selectedIndex = 4;
+      _settingsSubPage = _SettingsSubPage.aboutAndUpdate;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -326,6 +371,14 @@ class _AppHomeState extends State<_AppHome> {
       );
     }
 
+    final updateController = widget.updateController;
+    final hasAvailableUpdate =
+        updateController?.state.hasAvailableUpdate == true;
+    final showUpdateBanner =
+        hasAvailableUpdate && !updateController!.bannerDismissed;
+    final availableVersion = updateController?.state.latestRelease?.version;
+    final theme = Theme.of(context);
+
     return Scaffold(
       body: Row(
         children: [
@@ -337,71 +390,140 @@ class _AppHomeState extends State<_AppHome> {
               });
             },
             labelType: NavigationRailLabelType.all,
-            destinations: const [
-              NavigationRailDestination(
+            destinations: [
+              const NavigationRailDestination(
                 icon: Icon(Icons.home_outlined),
                 selectedIcon: Icon(Icons.home),
                 label: Text('首页'),
               ),
-              NavigationRailDestination(
+              const NavigationRailDestination(
                 icon: Icon(Icons.explore_outlined),
                 selectedIcon: Icon(Icons.explore),
                 label: Text('发现'),
               ),
-              NavigationRailDestination(
+              const NavigationRailDestination(
                 icon: Icon(Icons.download_outlined),
                 selectedIcon: Icon(Icons.download),
                 label: Text('下载'),
               ),
-              NavigationRailDestination(
+              const NavigationRailDestination(
                 icon: Icon(Icons.rule_outlined),
                 selectedIcon: Icon(Icons.rule),
                 label: Text('规则'),
               ),
               NavigationRailDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: Text('设置'),
+                icon: Badge(
+                  key: const Key('settingsUpdateBadge'),
+                  isLabelVisible: hasAvailableUpdate,
+                  child: const Icon(Icons.settings_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: hasAvailableUpdate,
+                  child: const Icon(Icons.settings),
+                ),
+                label: const Text('设置'),
               ),
             ],
           ),
           const VerticalDivider(width: 1),
           Expanded(
-            child: switch (_selectedIndex) {
-              0 => HomePage(
-                controller: widget.controller,
-                state: state,
-                onOpenDownloads: () {
-                  setState(() {
-                    _selectedIndex = 2;
-                  });
-                },
-                onOpenDiscover: () {
-                  setState(() {
-                    _selectedIndex = 1;
-                  });
-                },
-              ),
-              1 => DiscoveryPage(controller: widget.controller, state: state),
-              2 => AutomaticCandidateQueuePage(
-                controller: widget.controller,
-                state: state,
-              ),
-              3 => _RulesPage(controller: widget.controller, state: state),
-              4 => _SettingsPage(
-                controller: widget.controller,
-                state: state,
-                pickDirectory: widget.pickDirectory,
-                themeMode: widget.themeMode,
-                onThemeModeChanged: widget.onThemeModeChanged,
-              ),
-              _ => HomePage(
-                controller: widget.controller,
-                state: state,
-                onOpenDownloads: () {},
-                onOpenDiscover: () {},
-              ),
-            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showUpdateBanner && availableVersion != null)
+                  Container(
+                    key: const Key('updateAvailableBanner'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.system_update_alt_outlined,
+                          size: 18,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '发现新版本 v$availableVersion',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onPrimaryContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          key: const Key('goToUpdateButton'),
+                          onPressed: _openUpdateSettings,
+                          child: const Text('前往更新'),
+                        ),
+                        TextButton(
+                          key: const Key('dismissUpdateBannerButton'),
+                          onPressed: updateController.dismissBanner,
+                          child: const Text('稍后'),
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: switch (_selectedIndex) {
+                    0 => HomePage(
+                      controller: widget.controller,
+                      state: state,
+                      onOpenDownloads: () {
+                        setState(() {
+                          _selectedIndex = 2;
+                        });
+                      },
+                      onOpenDiscover: () {
+                        setState(() {
+                          _selectedIndex = 1;
+                        });
+                      },
+                    ),
+                    1 => DiscoveryPage(
+                      controller: widget.controller,
+                      state: state,
+                    ),
+                    2 => AutomaticCandidateQueuePage(
+                      controller: widget.controller,
+                      state: state,
+                    ),
+                    3 => _RulesPage(controller: widget.controller, state: state),
+                    4 => _SettingsPage(
+                      controller: widget.controller,
+                      state: state,
+                      updateController: updateController,
+                      pickDirectory: widget.pickDirectory,
+                      themeMode: widget.themeMode,
+                      onThemeModeChanged: widget.onThemeModeChanged,
+                      subPage: _settingsSubPage,
+                      onSubPageChanged: (subPage) {
+                        setState(() {
+                          _settingsSubPage = subPage;
+                        });
+                      },
+                    ),
+                    _ => HomePage(
+                      controller: widget.controller,
+                      state: state,
+                      onOpenDownloads: () {},
+                      onOpenDiscover: () {},
+                    ),
+                  },
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -862,29 +984,40 @@ String _displayValue(ExclusionRuleView rule) {
   };
 }
 
-enum _SettingsSubPage { storageAndAccount, schedule, desktop, logs }
+enum _SettingsSubPage {
+  storageAndAccount,
+  schedule,
+  desktop,
+  logs,
+  aboutAndUpdate,
+}
 
 class _SettingsPage extends StatefulWidget {
   const _SettingsPage({
     required this.controller,
     required this.state,
+    this.updateController,
     this.pickDirectory,
     required this.themeMode,
     required this.onThemeModeChanged,
+    required this.subPage,
+    required this.onSubPageChanged,
   });
 
   final AppController controller;
   final AppState state;
+  final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final _SettingsSubPage subPage;
+  final ValueChanged<_SettingsSubPage> onSubPageChanged;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<_SettingsPage> {
-  _SettingsSubPage _subPage = _SettingsSubPage.storageAndAccount;
   late final TextEditingController _accountNameController;
   late final TextEditingController _accountPasswordController;
   late final TextEditingController _libraryRootController;
@@ -1522,40 +1655,48 @@ class _SettingsPageState extends State<_SettingsPage> {
               Text('设置', style: theme.textTheme.headlineMedium),
               const SizedBox(height: 4),
               Text(
-                '按子页面分别配置存储与账号、自动同步调度、外观、桌面集成与诊断日志。',
+                '按子页面分别配置存储与账号、自动同步调度、外观、桌面集成、诊断日志与版本更新。',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 12),
-              SegmentedButton<_SettingsSubPage>(
-                key: const Key('settingsSubPageSwitch'),
-                segments: const [
-                  ButtonSegment<_SettingsSubPage>(
-                    value: _SettingsSubPage.storageAndAccount,
-                    icon: Icon(Icons.folder_outlined),
-                    label: Text('目录与账号'),
-                  ),
-                  ButtonSegment<_SettingsSubPage>(
-                    value: _SettingsSubPage.schedule,
-                    icon: Icon(Icons.schedule_outlined),
-                    label: Text('自动同步'),
-                  ),
-                  ButtonSegment<_SettingsSubPage>(
-                    value: _SettingsSubPage.desktop,
-                    icon: Icon(Icons.palette_outlined),
-                    label: Text('外观与系统'),
-                  ),
-                  ButtonSegment<_SettingsSubPage>(
-                    value: _SettingsSubPage.logs,
-                    icon: Icon(Icons.receipt_long_outlined),
-                    label: Text('日志与诊断'),
-                  ),
-                ],
-                selected: <_SettingsSubPage>{_subPage},
-                onSelectionChanged: (selection) {
-                  if (selection.isNotEmpty) {
-                    setState(() => _subPage = selection.first);
-                  }
-                },
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<_SettingsSubPage>(
+                  key: const Key('settingsSubPageSwitch'),
+                  segments: const [
+                    ButtonSegment<_SettingsSubPage>(
+                      value: _SettingsSubPage.storageAndAccount,
+                      icon: Icon(Icons.folder_outlined),
+                      label: Text('目录与账号'),
+                    ),
+                    ButtonSegment<_SettingsSubPage>(
+                      value: _SettingsSubPage.schedule,
+                      icon: Icon(Icons.schedule_outlined),
+                      label: Text('自动同步'),
+                    ),
+                    ButtonSegment<_SettingsSubPage>(
+                      value: _SettingsSubPage.desktop,
+                      icon: Icon(Icons.palette_outlined),
+                      label: Text('外观与系统'),
+                    ),
+                    ButtonSegment<_SettingsSubPage>(
+                      value: _SettingsSubPage.logs,
+                      icon: Icon(Icons.receipt_long_outlined),
+                      label: Text('日志与诊断'),
+                    ),
+                    ButtonSegment<_SettingsSubPage>(
+                      value: _SettingsSubPage.aboutAndUpdate,
+                      icon: Icon(Icons.system_update_alt_outlined),
+                      label: Text('版本更新'),
+                    ),
+                  ],
+                  selected: <_SettingsSubPage>{widget.subPage},
+                  onSelectionChanged: (selection) {
+                    if (selection.isNotEmpty) {
+                      widget.onSubPageChanged(selection.first);
+                    }
+                  },
+                ),
               ),
             ],
           ),
@@ -1565,7 +1706,7 @@ class _SettingsPageState extends State<_SettingsPage> {
             padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
-              child: switch (_subPage) {
+              child: switch (widget.subPage) {
                 _SettingsSubPage.storageAndAccount => Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1786,6 +1927,9 @@ class _SettingsPageState extends State<_SettingsPage> {
                   context,
                   state,
                   theme,
+                ),
+                _SettingsSubPage.aboutAndUpdate => UpdateSection(
+                  updateController: widget.updateController,
                 ),
               },
             ),

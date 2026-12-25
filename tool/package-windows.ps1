@@ -3,6 +3,7 @@ param(
     [string]$Flutter = 'flutter',
     [string]$PackageRoot = '',
     [string]$ZipPath = '',
+    [string]$Version = '',
     [switch]$SkipBuild
 )
 
@@ -18,13 +19,24 @@ $noticesTemplate = Join-Path $repoRoot 'tool\release\THIRD_PARTY_NOTICES.txt'
 if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
     $PackageRoot = Join-Path $repoRoot 'output\portable\asmr-sync'
 }
-if ([string]::IsNullOrWhiteSpace($ZipPath)) {
+if ([string]::IsNullOrWhiteSpace($Version)) {
     $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
     $versionLine = Select-String -LiteralPath $pubspecPath -Pattern '^version:\s*([^\s+]+)' | Select-Object -First 1
     if ($null -eq $versionLine -or $versionLine.Matches.Count -eq 0) {
         throw 'Cannot read the application version from pubspec.yaml.'
     }
-    $version = $versionLine.Matches[0].Groups[1].Value
+    $resolvedVersion = $versionLine.Matches[0].Groups[1].Value.Trim()
+}
+else {
+    $resolvedVersion = $Version.Trim() -replace '^[vV]', ''
+}
+if ($resolvedVersion -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+    throw "Invalid semantic version: '$resolvedVersion'."
+}
+$numericBuildName = $Matches[1]
+$version = ($resolvedVersion -split '\+', 2)[0]
+
+if ([string]::IsNullOrWhiteSpace($ZipPath)) {
     $ZipPath = Join-Path $repoRoot ("output\release\asmr-sync-$version-windows-x64.zip")
 }
 
@@ -53,9 +65,15 @@ function Invoke-ExternalCommand {
         [string]$Operation,
         [string]$WorkingDirectory
     )
-    $process = Start-Process -FilePath $FilePath -ArgumentList $CommandArguments -WorkingDirectory $WorkingDirectory -Wait -PassThru -NoNewWindow
-    if ($process.ExitCode -ne 0) {
-        throw "$Operation failed with exit code $($process.ExitCode)."
+    Push-Location $WorkingDirectory
+    try {
+        & $FilePath @CommandArguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "$Operation failed with exit code $LASTEXITCODE."
+        }
+    }
+    finally {
+        Pop-Location
     }
 }
 
@@ -224,8 +242,14 @@ try {
         Write-Host '==> Flutter dependencies'
         Invoke-ExternalCommand -FilePath $Flutter -CommandArguments @('pub', 'get') -Operation 'flutter pub get' -WorkingDirectory $repoRoot
 
-        Write-Host '==> Flutter release build'
-        Invoke-ExternalCommand -FilePath $Flutter -CommandArguments @('build', 'windows', '--release') -Operation 'flutter build windows --release' -WorkingDirectory $repoRoot
+        Write-Host "==> Flutter release build (version $version, build-name $numericBuildName)"
+        Invoke-ExternalCommand -FilePath $Flutter -CommandArguments @(
+            'build',
+            'windows',
+            '--release',
+            "--build-name=$numericBuildName",
+            "--dart-define=APP_VERSION=$version"
+        ) -Operation 'flutter build windows --release' -WorkingDirectory $repoRoot
     }
 
     if (-not (Test-Path -LiteralPath $releaseDirectory)) {
@@ -246,7 +270,11 @@ try {
     $dataDirectory = Join-Path $PackageRoot 'data'
     if (Test-Path -LiteralPath $dataDirectory) {
         Get-ChildItem -LiteralPath $dataDirectory -Force -File |
-            Where-Object { $_.Name -like 'asmr_sync.sqlite3*' } |
+            Where-Object {
+                $_.Name -like 'asmr_sync.sqlite3*' -or
+                $_.Name -eq 'update_preferences.json' -or
+                $_.Name -eq 'ui_preferences.json'
+            } |
             Remove-Item -Force
         $logsDirectory = Join-Path $dataDirectory 'logs'
         if (Test-Path -LiteralPath $logsDirectory) {
@@ -310,6 +338,8 @@ try {
         Where-Object {
             $_.Name -like '*.pdb' -or
             $_.Name -like 'asmr_sync.sqlite3*' -or
+            $_.Name -eq 'update_preferences.json' -or
+            $_.Name -eq 'ui_preferences.json' -or
             $_.Name -like '*.part' -or
             $_.Name -eq 'kernel_blob.bin'
         }
@@ -321,6 +351,7 @@ try {
     $runtimeStatus = if ($runtimeBundled) { 'bundled' } else { 'not bundled; install Microsoft VC++ 2015-2022 x64 Redistributable' }
     $buildInfo = @(
         'ASMR Sync portable Windows package',
+        "Version: $version",
         "Executable: asmr_sync.exe",
         "VC++ runtime: $runtimeStatus",
         'Runtime assets: data/flutter_assets',
