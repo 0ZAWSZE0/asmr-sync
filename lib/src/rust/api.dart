@@ -50,6 +50,8 @@ abstract class ApplicationApi implements RustOpaqueInterface {
 
   Future<DownloadTaskView> cleanupDownloadStaging({required String taskId});
 
+  Future<int> clearCompletedDownloads();
+
   Future<void> clearQueues();
 
   Future<List<SavedSearchRuleView>> createSavedSearchRule({

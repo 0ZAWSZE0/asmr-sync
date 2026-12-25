@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import '../app/bridge_error_messages.dart';
+import '../desktop/desktop_actions.dart';
 import '../ui/formatters.dart';
 
 class DiscoveryPage extends StatefulWidget {
@@ -10,11 +11,13 @@ class DiscoveryPage extends StatefulWidget {
     required this.controller,
     required this.state,
     this.onOpenAccountSettings,
+    this.openExternalUrl,
   });
 
   final AppController controller;
   final AppState state;
   final VoidCallback? onOpenAccountSettings;
+  final OpenExternalUrlCallback? openExternalUrl;
 
   @override
   State<DiscoveryPage> createState() => _DiscoveryPageState();
@@ -167,6 +170,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
         controller: widget.controller,
         state: state,
         work: state.selectedWork!,
+        openExternalUrl: widget.openExternalUrl,
       );
     }
     if (state.discoverySearchPerformed && state.searchResults.isEmpty) {
@@ -177,6 +181,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     if (state.searchResults.isNotEmpty) {
       return _SearchResults(
         controller: widget.controller,
+        state: state,
         results: state.searchResults,
         query: state.discoveryQuery,
       );
@@ -189,7 +194,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   }
 }
 
-class _DiscoveryFeedView extends StatelessWidget {
+class _DiscoveryFeedView extends StatefulWidget {
   const _DiscoveryFeedView({
     required this.controller,
     required this.state,
@@ -201,14 +206,93 @@ class _DiscoveryFeedView extends StatelessWidget {
   final VoidCallback? onOpenAccountSettings;
 
   @override
+  State<_DiscoveryFeedView> createState() => _DiscoveryFeedViewState();
+}
+
+class _DiscoveryFeedViewState extends State<_DiscoveryFeedView> {
+  final TextEditingController _localFilterController = TextEditingController();
+  bool _hideDownloaded = false;
+  String _localFilterQuery = '';
+  bool _batchMode = false;
+  final Set<String> _selectedWorkIds = <String>{};
+
+  @override
+  void dispose() {
+    _localFilterController.dispose();
+    super.dispose();
+  }
+
+  List<WorkSummaryView> _filterWorks(List<WorkSummaryView> works) {
+    final query = _localFilterQuery.trim().toLowerCase();
+    return works.where((work) {
+      if (_hideDownloaded && work.isDownloaded) {
+        return false;
+      }
+      if (query.isEmpty) {
+        return true;
+      }
+      return work.workId.toLowerCase().contains(query) ||
+          work.title.toLowerCase().contains(query) ||
+          work.circle.toLowerCase().contains(query);
+    }).toList(growable: false);
+  }
+
+  void _toggleWorkSelected(String workId) {
+    final key = workId.toUpperCase();
+    setState(() {
+      if (!_selectedWorkIds.remove(key)) {
+        _selectedWorkIds.add(key);
+      }
+    });
+  }
+
+  Future<void> _downloadSelectedBatch() async {
+    if (_selectedWorkIds.isEmpty) {
+      return;
+    }
+    final result = await widget.controller.quickDownloadWorks(
+      _selectedWorkIds.toList(growable: false),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _selectedWorkIds.clear();
+      _batchMode = false;
+    });
+    final message = result.failed > 0
+        ? '批量下载：已加入 ${result.started} 个，失败 ${result.failed} 个。'
+        : '批量下载：已将 ${result.started} 个作品加入队列（音频优先）。';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _quickDownloadOne(String workId) async {
+    final ok = await widget.controller.quickDownloadWork(workId);
+    if (!mounted) {
+      return;
+    }
+    final message = ok
+        ? '已将 $workId 加入下载队列（音频优先）。'
+        : (widget.controller.state.downloadError ?? '一键下载 $workId 失败。');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final state = widget.state;
     final theme = Theme.of(context);
     final feed = state.discoveryFeed;
-    final works = switch (feed) {
+    final rawWorks = switch (feed) {
       DiscoveryFeedKind.popular => state.popularWorks,
       DiscoveryFeedKind.recommended => state.recommendedWorks,
       DiscoveryFeedKind.allWorks => state.allWorks,
     };
+    final works = _filterWorks(rawWorks);
     final busy = switch (feed) {
       DiscoveryFeedKind.popular => state.popularBusy,
       DiscoveryFeedKind.recommended => state.recommendedBusy,
@@ -228,14 +312,14 @@ class _DiscoveryFeedView extends StatelessWidget {
         feed == DiscoveryFeedKind.recommended &&
         (state.recommendedLoginRequired ||
             (state.accountStatus != AccountStatus.authenticated &&
-                works.isEmpty &&
+                rawWorks.isEmpty &&
                 error == null));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 10),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
           child: Wrap(
             spacing: 12,
             runSpacing: 10,
@@ -287,7 +371,7 @@ class _DiscoveryFeedView extends StatelessWidget {
               OutlinedButton.icon(
                 key: const Key('discoveryFeedRefreshButton'),
                 onPressed: busy ? null : _refreshFeed,
-                icon: busy && works.isEmpty
+                icon: busy && rawWorks.isEmpty
                     ? const SizedBox.square(
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -298,12 +382,121 @@ class _DiscoveryFeedView extends StatelessWidget {
             ],
           ),
         ),
+        if (rawWorks.isNotEmpty)
+          Padding(
+            key: const Key('discoveryLocalFilterBar'),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  key: const Key('discoveryHideDownloadedChip'),
+                  label: const Text('隐藏已下载'),
+                  selected: _hideDownloaded,
+                  onSelected: (selected) {
+                    setState(() => _hideDownloaded = selected);
+                  },
+                ),
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    key: const Key('discoveryLocalFilterField'),
+                    controller: _localFilterController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.filter_list, size: 18),
+                      hintText: '筛选当前列表（标题/社团/RJ号）',
+                      suffixIcon: _localFilterQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: '清空筛选',
+                              onPressed: () {
+                                _localFilterController.clear();
+                                setState(() => _localFilterQuery = '');
+                              },
+                              icon: const Icon(Icons.clear, size: 16),
+                            )
+                          : null,
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _localFilterQuery = value),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('discoveryBatchModeButton'),
+                  onPressed: () {
+                    setState(() {
+                      _batchMode = !_batchMode;
+                      if (!_batchMode) {
+                        _selectedWorkIds.clear();
+                      }
+                    });
+                  },
+                  icon: Icon(
+                    _batchMode ? Icons.close : Icons.checklist_outlined,
+                    size: 18,
+                  ),
+                  label: Text(_batchMode ? '退出批量' : '批量选择'),
+                ),
+              ],
+            ),
+          ),
+        if (_batchMode && works.isNotEmpty)
+          Container(
+            key: const Key('discoveryBatchActionBar'),
+            margin: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '已选 ${_selectedWorkIds.length} 个作品',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('batchSelectPageButton'),
+                  onPressed: () {
+                    setState(() {
+                      for (final work in works.take(10)) {
+                        _selectedWorkIds.add(work.workId.toUpperCase());
+                      }
+                    });
+                  },
+                  child: const Text('全选当前页'),
+                ),
+                TextButton(
+                  key: const Key('batchClearSelectionButton'),
+                  onPressed: () => setState(_selectedWorkIds.clear),
+                  child: const Text('清空选择'),
+                ),
+                FilledButton.icon(
+                  key: const Key('batchDownloadSelectedButton'),
+                  onPressed: _selectedWorkIds.isEmpty
+                      ? null
+                      : _downloadSelectedBatch,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: const Text('批量下载（音频优先）'),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _buildFeedBody(
             context,
             theme: theme,
             feed: feed,
             works: works,
+            rawEmpty: rawWorks.isEmpty,
             busy: busy,
             hasMore: hasMore,
             error: error,
@@ -315,21 +508,22 @@ class _DiscoveryFeedView extends StatelessWidget {
   }
 
   void _refreshFeed() {
-    switch (state.discoveryFeed) {
+    switch (widget.state.discoveryFeed) {
       case DiscoveryFeedKind.popular:
-        controller.loadPopularWorks(refresh: true);
+        widget.controller.loadPopularWorks(refresh: true);
       case DiscoveryFeedKind.recommended:
-        controller.loadRecommendedWorks(refresh: true);
+        widget.controller.loadRecommendedWorks(refresh: true);
       case DiscoveryFeedKind.allWorks:
-        controller.loadAllWorks(refresh: true);
+        widget.controller.loadAllWorks(refresh: true);
     }
   }
 
   Future<void> _loadNextFeedPage() {
-    return switch (state.discoveryFeed) {
-      DiscoveryFeedKind.popular => controller.loadPopularWorks(),
-      DiscoveryFeedKind.recommended => controller.loadRecommendedWorks(),
-      DiscoveryFeedKind.allWorks => controller.loadAllWorks(),
+    return switch (widget.state.discoveryFeed) {
+      DiscoveryFeedKind.popular => widget.controller.loadPopularWorks(),
+      DiscoveryFeedKind.recommended =>
+        widget.controller.loadRecommendedWorks(),
+      DiscoveryFeedKind.allWorks => widget.controller.loadAllWorks(),
     };
   }
 
@@ -338,16 +532,17 @@ class _DiscoveryFeedView extends StatelessWidget {
     required ThemeData theme,
     required DiscoveryFeedKind feed,
     required List<WorkSummaryView> works,
+    required bool rawEmpty,
     required bool busy,
     required bool hasMore,
     required String? error,
     required bool needsLogin,
   }) {
     final feedName = _discoveryFeedName(feed);
-    if (busy && works.isEmpty) {
+    if (busy && rawEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (needsLogin && works.isEmpty) {
+    if (needsLogin && rawEmpty) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
@@ -375,10 +570,10 @@ class _DiscoveryFeedView extends StatelessWidget {
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
                   children: [
-                    if (onOpenAccountSettings != null)
+                    if (widget.onOpenAccountSettings != null)
                       FilledButton.icon(
                         key: const Key('discoveryGoToLoginButton'),
-                        onPressed: onOpenAccountSettings,
+                        onPressed: widget.onOpenAccountSettings,
                         icon: const Icon(Icons.login),
                         label: const Text('前往登录'),
                       ),
@@ -395,7 +590,7 @@ class _DiscoveryFeedView extends StatelessWidget {
         ),
       );
     }
-    if (error != null && works.isEmpty) {
+    if (error != null && rawEmpty) {
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
@@ -442,12 +637,23 @@ class _DiscoveryFeedView extends StatelessWidget {
                 color: theme.colorScheme.outline,
               ),
               const SizedBox(height: 12),
-              Text('暂无$feedName', style: theme.textTheme.titleMedium),
+              Text(
+                rawEmpty ? '暂无$feedName' : '没有符合当前筛选条件的作品',
+                style: theme.textTheme.titleMedium,
+              ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: _refreshFeed,
-                icon: const Icon(Icons.refresh),
-                label: const Text('重新加载'),
+                onPressed: rawEmpty
+                    ? _refreshFeed
+                    : () {
+                        _localFilterController.clear();
+                        setState(() {
+                          _hideDownloaded = false;
+                          _localFilterQuery = '';
+                        });
+                      },
+                icon: Icon(rawEmpty ? Icons.refresh : Icons.filter_alt_off),
+                label: Text(rawEmpty ? '重新加载' : '清除筛选'),
               ),
             ],
           ),
@@ -457,15 +663,21 @@ class _DiscoveryFeedView extends StatelessWidget {
 
     return _PaginatedWorkList(
       key: ValueKey(
-        'discoveryFeed-${feed.name}-${state.discoverySubtitleOnly}',
+        'discoveryFeed-${feed.name}-${widget.state.discoverySubtitleOnly}-$_hideDownloaded-${_localFilterQuery.trim()}',
       ),
-      resetKey: '${feed.name}-${state.discoverySubtitleOnly}',
+      resetKey:
+          '${feed.name}-${widget.state.discoverySubtitleOnly}-$_hideDownloaded-${_localFilterQuery.trim()}',
       works: works,
       busy: busy,
       hasMore: hasMore,
       error: error,
       onLoadMore: _loadNextFeedPage,
-      onOpenWork: controller.openWorkResult,
+      onOpenWork: widget.controller.openWorkResult,
+      batchMode: _batchMode,
+      selectedWorkIds: _selectedWorkIds,
+      onToggleSelect: _toggleWorkSelected,
+      quickDownloadingWorkIds: widget.state.quickDownloadingWorkIds,
+      onQuickDownload: _quickDownloadOne,
       padding: const EdgeInsets.fromLTRB(24, 2, 24, 20),
     );
   }
@@ -482,6 +694,11 @@ class _PaginatedWorkList extends StatefulWidget {
     required this.onLoadMore,
     required this.onOpenWork,
     required this.padding,
+    this.batchMode = false,
+    this.selectedWorkIds = const <String>{},
+    this.onToggleSelect,
+    this.quickDownloadingWorkIds = const <String>{},
+    this.onQuickDownload,
   });
 
   final Object resetKey;
@@ -492,6 +709,11 @@ class _PaginatedWorkList extends StatefulWidget {
   final Future<void> Function()? onLoadMore;
   final Future<void> Function(String workId) onOpenWork;
   final EdgeInsets padding;
+  final bool batchMode;
+  final Set<String> selectedWorkIds;
+  final ValueChanged<String>? onToggleSelect;
+  final Set<String> quickDownloadingWorkIds;
+  final ValueChanged<String>? onQuickDownload;
 
   @override
   State<_PaginatedWorkList> createState() => _PaginatedWorkListState();
@@ -610,9 +832,27 @@ class _PaginatedWorkListState extends State<_PaginatedWorkList> {
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
               final work = visibleWorks[index];
+              final upperWorkId = work.workId.toUpperCase();
               return _WorkSummaryCard(
                 work: work,
-                onTap: () => widget.onOpenWork(work.workId),
+                batchMode: widget.batchMode,
+                selected: widget.selectedWorkIds.contains(upperWorkId),
+                onToggleSelect: widget.onToggleSelect == null
+                    ? null
+                    : () => widget.onToggleSelect!(work.workId),
+                quickDownloading: widget.quickDownloadingWorkIds.contains(
+                  upperWorkId,
+                ),
+                onQuickDownload: widget.onQuickDownload == null
+                    ? null
+                    : () => widget.onQuickDownload!(work.workId),
+                onTap: () {
+                  if (widget.batchMode && widget.onToggleSelect != null) {
+                    widget.onToggleSelect!(work.workId);
+                  } else {
+                    widget.onOpenWork(work.workId);
+                  }
+                },
               );
             },
           ),
@@ -715,11 +955,13 @@ class _DiscoveryEmptyState extends StatelessWidget {
 class _SearchResults extends StatelessWidget {
   const _SearchResults({
     required this.controller,
+    required this.state,
     required this.results,
     required this.query,
   });
 
   final AppController controller;
+  final AppState state;
   final List<WorkSummaryView> results;
   final String query;
 
@@ -755,6 +997,10 @@ class _SearchResults extends StatelessWidget {
             error: null,
             onLoadMore: null,
             onOpenWork: controller.openWorkResult,
+            quickDownloadingWorkIds: state.quickDownloadingWorkIds,
+            onQuickDownload: (workId) {
+              controller.quickDownloadWork(workId);
+            },
             padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
           ),
         ),
@@ -764,10 +1010,23 @@ class _SearchResults extends StatelessWidget {
 }
 
 class _WorkSummaryCard extends StatelessWidget {
-  const _WorkSummaryCard({required this.work, required this.onTap});
+  const _WorkSummaryCard({
+    required this.work,
+    required this.onTap,
+    this.batchMode = false,
+    this.selected = false,
+    this.onToggleSelect,
+    this.quickDownloading = false,
+    this.onQuickDownload,
+  });
 
   final WorkSummaryView work;
   final VoidCallback onTap;
+  final bool batchMode;
+  final bool selected;
+  final VoidCallback? onToggleSelect;
+  final bool quickDownloading;
+  final VoidCallback? onQuickDownload;
 
   @override
   Widget build(BuildContext context) {
@@ -782,6 +1041,14 @@ class _WorkSummaryCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (batchMode) ...[
+                Checkbox(
+                  key: Key('selectDiscoveryWork-${work.workId}'),
+                  value: selected,
+                  onChanged: (_) => onToggleSelect?.call(),
+                ),
+                const SizedBox(width: 4),
+              ],
               _CoverImage(url: work.coverUrl, width: 84, height: 84),
               const SizedBox(width: 16),
               Expanded(
@@ -823,6 +1090,20 @@ class _WorkSummaryCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!batchMode && onQuickDownload != null) ...[
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  key: Key('quickDownloadWork-${work.workId}'),
+                  tooltip: '按音频优先级一键下载',
+                  onPressed: quickDownloading ? null : onQuickDownload,
+                  icon: quickDownloading
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_outlined),
+                ),
+              ],
               const Icon(Icons.chevron_right),
             ],
           ),
@@ -837,11 +1118,13 @@ class _WorkDetailPanel extends StatefulWidget {
     required this.controller,
     required this.state,
     required this.work,
+    this.openExternalUrl,
   });
 
   final AppController controller;
   final AppState state;
   final WorkDetailView work;
+  final OpenExternalUrlCallback? openExternalUrl;
 
   @override
   State<_WorkDetailPanel> createState() => _WorkDetailPanelState();
@@ -962,6 +1245,29 @@ class _WorkDetailPanelState extends State<_WorkDetailPanel> {
                         _MetadataRow(
                           label: '总大小',
                           value: formatByteCount(work.totalSizeBytes),
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          key: const Key('openWorkInBrowserButton'),
+                          onPressed: () async {
+                            final url = 'https://asmr.one/work/${work.workId}';
+                            final opener =
+                                widget.openExternalUrl ?? defaultOpenExternalUrl;
+                            try {
+                              await opener(url);
+                            } catch (_) {
+                              if (!context.mounted) {
+                                return;
+                              }
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('无法打开浏览器，请稍后重试。'),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.open_in_new, size: 18),
+                          label: const Text('在 ASMR.one 打开'),
                         ),
                         const SizedBox(height: 12),
                         _DownloadPanel(

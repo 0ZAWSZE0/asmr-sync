@@ -100,6 +100,9 @@ class FakeDownloadGateway implements DownloadGateway {
   Future<void> clearQueues() async {
     clearQueuesCalled = true;
   }
+
+  @override
+  Future<int> clearCompleted() async => 0;
 }
 
 DownloadTaskView automaticTask({

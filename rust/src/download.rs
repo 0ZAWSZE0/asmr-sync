@@ -383,6 +383,94 @@ impl DownloadManager {
         Ok(())
     }
 
+    pub(crate) fn clear_completed(&self) -> Result<usize, AppError> {
+        let _start_guard = self
+            .state
+            .start_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let completed_ids: Vec<String> = self
+            .state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .filter(|task| task.state == DownloadTaskState::Completed)
+            .map(|task| task.task_id.clone())
+            .collect();
+        if completed_ids.is_empty() {
+            return Ok(0);
+        }
+        let connection = Connection::open(&self.state.database_path).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot open the download queue database: {error}"),
+            )
+        })?;
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot configure the download queue database: {error}"),
+                )
+            })?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin clearing completed downloads: {error}"),
+            )
+        })?;
+        for task_id in &completed_ids {
+            transaction
+                .execute(
+                    "DELETE FROM download_tasks WHERE task_id = ?1",
+                    params![task_id],
+                )
+                .map_err(|error| {
+                    AppError::new(
+                        "database_unavailable",
+                        format!("Cannot delete completed download {task_id}: {error}"),
+                    )
+                })?;
+        }
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot finish clearing completed downloads: {error}"),
+            )
+        })?;
+        {
+            let mut tasks = self
+                .state
+                .tasks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut requests = self
+                .state
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut transferred = self
+                .state
+                .network_transferred
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut controls = self
+                .state
+                .controls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for task_id in &completed_ids {
+                tasks.remove(task_id);
+                requests.remove(task_id);
+                transferred.remove(task_id);
+                controls.remove(task_id);
+            }
+        }
+        Ok(completed_ids.len())
+    }
+
     pub(crate) fn tasks(&self) -> Vec<DownloadTaskView> {
         let mut tasks: Vec<_> = self
             .state

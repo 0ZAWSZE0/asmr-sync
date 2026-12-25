@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
 import '../app/bridge_error_messages.dart';
+import '../desktop/desktop_actions.dart';
 import '../ui/formatters.dart';
 
 class DownloadTaskCard extends StatelessWidget {
@@ -9,14 +12,53 @@ class DownloadTaskCard extends StatelessWidget {
     super.key,
     required this.controller,
     required this.task,
+    this.workMetadata,
+    this.libraryRoot = '',
+    this.onOpenFolder,
   });
 
   final AppController controller;
   final DownloadTaskView task;
+  final WorkMetadataBrief? workMetadata;
+  final String libraryRoot;
+  final OpenFolderCallback? onOpenFolder;
+
+  Future<void> _openTaskFolder(BuildContext context) async {
+    final trimmedRoot = libraryRoot.trim();
+    if (trimmedRoot.isEmpty) {
+      return;
+    }
+    final targetPath = '$trimmedRoot${Platform.pathSeparator}${task.workId}';
+    final opener = onOpenFolder ?? defaultOpenFolderInExplorer;
+    try {
+      await opener(targetPath);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      final message = error is StateError ? error.message : '无法打开作品文件夹：$targetPath';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final metadata = workMetadata;
+    final hasTitle = metadata != null && metadata.title.trim().isNotEmpty;
+    final hasCover = metadata != null && metadata.coverUrl.trim().isNotEmpty;
+    final eta = task.state == DownloadTaskState.downloading
+        ? formatEta(
+            task.totalBytes - task.transferredBytes,
+            task.speedBytesPerSecond,
+          )
+        : null;
+    final canOpenFolder =
+        task.state == DownloadTaskState.completed &&
+        libraryRoot.trim().isNotEmpty;
+
     return Card(
       key: Key('downloadTask-${task.taskId}'),
       color: theme.colorScheme.surfaceContainerLowest,
@@ -28,23 +70,80 @@ class DownloadTaskCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (hasCover) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      key: Key('downloadTaskCover-${task.taskId}'),
+                      width: 48,
+                      height: 48,
+                      child: Image.network(
+                        metadata.coverUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: theme.colorScheme.surfaceContainerHigh,
+                          child: const Icon(
+                            Icons.broken_image_outlined,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SelectableText(
-                        task.workId,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                      if (hasTitle) ...[
+                        Text(
+                          metadata.title,
+                          key: Key('downloadTaskTitle-${task.taskId}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        task.overlayDownload ? '覆盖下载' : '新 Work Root 下载',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        const SizedBox(height: 2),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SelectableText(
+                              task.workId,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              task.overlayDownload ? '覆盖下载' : '新作品下载',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
+                      ] else ...[
+                        SelectableText(
+                          task.workId,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          task.overlayDownload ? '覆盖下载' : '新作品下载',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -73,6 +172,12 @@ class DownloadTaskCard extends StatelessWidget {
                   '速度 ${formatTransferRate(task.speedBytesPerSecond)}',
                   key: Key('downloadTaskSpeed-${task.taskId}'),
                 ),
+                if (eta != null)
+                  Text(
+                    eta,
+                    key: Key('downloadTaskEta-${task.taskId}'),
+                    style: TextStyle(color: theme.colorScheme.primary),
+                  ),
                 Text('文件 ${task.completedFiles} / ${task.totalFiles}'),
                 if (task.activeFiles > 0) Text('活动文件 ${task.activeFiles}'),
                 if (task.retryAttempt > 0)
@@ -105,7 +210,8 @@ class DownloadTaskCard extends StatelessWidget {
                 task.canPause ||
                 task.canRetry ||
                 task.canCancel ||
-                task.canCleanupStaging) ...[
+                task.canCleanupStaging ||
+                canOpenFolder) ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 6,
@@ -137,6 +243,13 @@ class DownloadTaskCard extends StatelessWidget {
                       },
                       icon: const Icon(Icons.refresh),
                       label: const Text('重试'),
+                    ),
+                  if (canOpenFolder)
+                    OutlinedButton.icon(
+                      key: Key('openTaskFolder-${task.taskId}'),
+                      onPressed: () => _openTaskFolder(context),
+                      icon: const Icon(Icons.folder_open_outlined),
+                      label: const Text('打开文件夹'),
                     ),
                   if (task.canCancel)
                     TextButton.icon(

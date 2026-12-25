@@ -133,6 +133,9 @@ class FakeDownloadGateway implements DownloadGateway {
     clearQueuesCalled = true;
   }
 
+  @override
+  Future<int> clearCompleted() async => 0;
+
   void emit(DownloadTaskView value) {
     _events.add(value);
   }

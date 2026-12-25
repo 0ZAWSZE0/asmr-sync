@@ -40,6 +40,8 @@ abstract interface class DownloadGateway {
   Future<DownloadTaskView> cleanupStaging(String taskId);
 
   Future<void> clearQueues();
+
+  Future<int> clearCompleted();
 }
 
 abstract interface class AutomaticSourceGateway {
@@ -2042,6 +2044,217 @@ class RustAppController extends AppController implements DesktopLifecycle {
     }
   }
 
+  Map<String, WorkMetadataBrief> _mergeWorkMetadata(
+    Map<String, WorkMetadataBrief> existing,
+    Iterable<WorkMetadataBrief> additions,
+  ) {
+    final next = <String, WorkMetadataBrief>{...existing};
+    for (final item in additions) {
+      final key = item.workId.trim().toUpperCase();
+      if (key.isEmpty) {
+        continue;
+      }
+      next[key] = item;
+    }
+    return Map<String, WorkMetadataBrief>.unmodifiable(next);
+  }
+
+  @override
+  Future<void> pauseAllDownloads() async {
+    final targets = _state.downloadTasks
+        .where((task) => task.canPause)
+        .map((task) => task.taskId)
+        .toList(growable: false);
+    for (final taskId in targets) {
+      await pauseDownload(taskId);
+    }
+  }
+
+  @override
+  Future<void> resumeAllDownloads() async {
+    final targets = _state.downloadTasks
+        .where((task) => task.canResume)
+        .map((task) => task.taskId)
+        .toList(growable: false);
+    for (final taskId in targets) {
+      await resumeDownload(taskId);
+    }
+  }
+
+  @override
+  Future<void> retryAllFailedDownloads() async {
+    final targets = _state.downloadTasks
+        .where((task) => task.canRetry)
+        .map((task) => task.taskId)
+        .toList(growable: false);
+    for (final taskId in targets) {
+      await restartDownload(taskId);
+    }
+  }
+
+  @override
+  Future<int> clearCompletedDownloads() async {
+    final gateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法清除已完成记录。'));
+      return 0;
+    }
+    try {
+      final removed = await gateway.clearCompleted();
+      final remaining = _state.downloadTasks
+          .where((task) => task.state != DownloadTaskState.completed)
+          .toList(growable: false);
+      final clearCurrent =
+          _state.downloadTask?.state == DownloadTaskState.completed;
+      _setState(
+        _state.copyWith(
+          downloadTasks: List<DownloadTaskView>.unmodifiable(remaining),
+          clearDownloadTask: clearCurrent,
+          notice: removed > 0 ? '已清除 $removed 条已完成记录。' : '没有可清除的已完成记录。',
+          clearDownloadError: true,
+        ),
+      );
+      return removed;
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(downloadError: downloadBridgeErrorMessage(error)),
+      );
+      return 0;
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          downloadError: unexpectedOperationMessage(
+            error,
+            fallback: '清除已完成记录失败，请稍后重试。',
+          ),
+        ),
+      );
+      return 0;
+    }
+  }
+
+  @override
+  Future<bool> quickDownloadWork(String workId) async {
+    final normalized = workId.trim().toUpperCase();
+    if (normalized.isEmpty ||
+        _state.quickDownloadingWorkIds.contains(normalized)) {
+      return false;
+    }
+    final application = _application;
+    final gateway = _downloadGateway ??= application == null
+        ? null
+        : RustDownloadGateway(application);
+    if (application == null || gateway == null) {
+      _setState(_state.copyWith(downloadError: '应用尚未成功初始化，无法一键下载。'));
+      return false;
+    }
+
+    _setState(
+      _state.copyWith(
+        quickDownloadingWorkIds: Set<String>.unmodifiable({
+          ..._state.quickDownloadingWorkIds,
+          normalized,
+        }),
+        clearDownloadError: true,
+      ),
+    );
+    try {
+      final work = await application.resolveWork(input: normalized);
+      final detail = _detailView(work);
+      final plan = await gateway.planAudioPriority(detail);
+      if (plan.selectedPaths.isEmpty) {
+        _setState(
+          _state.copyWith(
+            downloadError: '作品 ${detail.workId} 排除规则生效后没有可下载文件。',
+            workMetadataById: _mergeWorkMetadata(_state.workMetadataById, [
+              WorkMetadataBrief(
+                workId: detail.workId,
+                title: detail.title,
+                coverUrl: detail.coverUrl,
+                circle: detail.circle,
+              ),
+            ]),
+          ),
+        );
+        return false;
+      }
+      await _ensureDownloadEvents(gateway);
+      final started = await gateway.start(detail, plan.selectedPaths.toSet());
+      final current = _withMeasuredSpeed(started);
+      _setState(
+        _state.copyWith(
+          downloadTasks: _upsertDownloadTask(_state.downloadTasks, current),
+          downloadTask: _isCurrentDownloadTask(current) ? current : null,
+          workMetadataById: _mergeWorkMetadata(_state.workMetadataById, [
+            WorkMetadataBrief(
+              workId: detail.workId,
+              title: detail.title,
+              coverUrl: detail.coverUrl,
+              circle: detail.circle,
+            ),
+          ]),
+          notice: '已将 ${detail.workId} 加入下载队列（音频优先）。',
+          clearDownloadError: true,
+        ),
+      );
+      unawaited(_refreshDownloadedMarkers());
+      return true;
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(downloadError: downloadBridgeErrorMessage(error)),
+      );
+      return false;
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          downloadError: unexpectedOperationMessage(
+            error,
+            fallback: '一键下载失败，请稍后重试。',
+          ),
+        ),
+      );
+      return false;
+    } finally {
+      final nextBusy = Set<String>.of(_state.quickDownloadingWorkIds)
+        ..remove(normalized);
+      _setState(
+        _state.copyWith(
+          quickDownloadingWorkIds: Set<String>.unmodifiable(nextBusy),
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<BatchQuickDownloadResult> quickDownloadWorks(
+    List<String> workIds,
+  ) async {
+    final seen = <String>{};
+    var started = 0;
+    var failed = 0;
+    String? lastError;
+    for (final rawId in workIds) {
+      final normalized = rawId.trim().toUpperCase();
+      if (normalized.isEmpty || !seen.add(normalized)) {
+        continue;
+      }
+      final ok = await quickDownloadWork(normalized);
+      if (ok) {
+        started++;
+      } else {
+        failed++;
+        lastError = _state.downloadError ?? lastError;
+      }
+    }
+    return BatchQuickDownloadResult(
+      started: started,
+      failed: failed,
+      lastError: lastError,
+    );
+  }
+
   Future<void> _performDownloadTaskAction(
     String taskId, {
     required String operation,
@@ -2927,6 +3140,9 @@ class RustDownloadGateway implements DownloadGateway {
 
   @override
   Future<void> clearQueues() => _application.clearQueues();
+
+  @override
+  Future<int> clearCompleted() => _application.clearCompletedDownloads();
 }
 
 bridge.WorkDetail _bridgeWork(WorkDetailView work) {

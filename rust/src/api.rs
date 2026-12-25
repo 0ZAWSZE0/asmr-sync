@@ -962,6 +962,10 @@ impl ApplicationApi {
         self.inner.clear_queues()
     }
 
+    pub fn clear_completed_downloads(&self) -> Result<i32, AppError> {
+        self.inner.clear_completed_downloads()
+    }
+
     pub fn download_tasks(&self) -> Vec<DownloadTaskView> {
         self.inner.download_tasks()
     }

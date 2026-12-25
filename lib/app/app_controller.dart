@@ -5,6 +5,95 @@ import '../desktop/desktop_ports.dart';
 enum AccountStatus { loggedOut, authenticated, loginExpired }
 
 @immutable
+class WorkMetadataBrief {
+  const WorkMetadataBrief({
+    required this.workId,
+    required this.title,
+    required this.coverUrl,
+    this.circle = '',
+  });
+
+  final String workId;
+  final String title;
+  final String coverUrl;
+  final String circle;
+}
+
+@immutable
+class BatchQuickDownloadResult {
+  const BatchQuickDownloadResult({
+    required this.started,
+    required this.failed,
+    this.lastError,
+  });
+
+  final int started;
+  final int failed;
+  final String? lastError;
+}
+
+WorkMetadataBrief? resolveTaskWorkMetadata(AppState state, String workId) {
+  final normalized = workId.trim().toUpperCase();
+  if (normalized.isEmpty) {
+    return null;
+  }
+  final cached = state.workMetadataById[normalized];
+  if (cached != null) {
+    return cached;
+  }
+  final selected = state.selectedWork;
+  if (selected != null && selected.workId.toUpperCase() == normalized) {
+    return WorkMetadataBrief(
+      workId: selected.workId,
+      title: selected.title,
+      coverUrl: selected.coverUrl,
+      circle: selected.circle,
+    );
+  }
+  for (final item in state.automaticCandidateQueue) {
+    if (item.candidate.workId.toUpperCase() == normalized) {
+      return WorkMetadataBrief(
+        workId: item.candidate.workId,
+        title: item.candidate.title,
+        coverUrl: item.candidate.coverUrl,
+        circle: item.candidate.circle,
+      );
+    }
+  }
+  final preview = state.automaticPreview;
+  if (preview != null) {
+    for (final candidate in preview.candidates) {
+      if (candidate.workId.toUpperCase() == normalized) {
+        return WorkMetadataBrief(
+          workId: candidate.workId,
+          title: candidate.title,
+          coverUrl: candidate.coverUrl,
+          circle: candidate.circle,
+        );
+      }
+    }
+  }
+  for (final list in [
+    state.popularWorks,
+    state.recommendedWorks,
+    state.allWorks,
+    state.searchResults,
+  ]) {
+    for (final work in list) {
+      if (work.workId.toUpperCase() == normalized) {
+        return WorkMetadataBrief(
+          workId: work.workId,
+          title: work.title,
+          coverUrl: work.coverUrl,
+          circle: work.circle,
+        );
+      }
+    }
+  }
+  return null;
+}
+
+@immutable
 class WorkSummaryView {
   const WorkSummaryView({
     required this.workId,
@@ -1142,6 +1231,8 @@ class AppState {
     this.downloadTasks = const <DownloadTaskView>[],
     this.downloadTask,
     this.downloadError,
+    this.workMetadataById = const <String, WorkMetadataBrief>{},
+    this.quickDownloadingWorkIds = const <String>{},
   });
 
   final bool initialized;
@@ -1237,6 +1328,8 @@ class AppState {
   final List<DownloadTaskView> downloadTasks;
   final DownloadTaskView? downloadTask;
   final String? downloadError;
+  final Map<String, WorkMetadataBrief> workMetadataById;
+  final Set<String> quickDownloadingWorkIds;
 
   AutomaticSourceConfig? automaticSource(AutomaticSourceKind kind) {
     for (final source in automaticSources) {
@@ -1346,6 +1439,8 @@ class AppState {
     List<DownloadTaskView>? downloadTasks,
     DownloadTaskView? downloadTask,
     String? downloadError,
+    Map<String, WorkMetadataBrief>? workMetadataById,
+    Set<String>? quickDownloadingWorkIds,
     bool clearAccountUserName = false,
     bool clearAccountError = false,
     bool clearMessages = false,
@@ -1528,6 +1623,9 @@ class AppState {
       downloadError: clearDownloadError
           ? null
           : downloadError ?? this.downloadError,
+      workMetadataById: workMetadataById ?? this.workMetadataById,
+      quickDownloadingWorkIds:
+          quickDownloadingWorkIds ?? this.quickDownloadingWorkIds,
     );
   }
 }
@@ -1636,6 +1734,20 @@ abstract class AppController extends ChangeNotifier {
   Future<void> cleanupDownloadStaging(String taskId) async {}
 
   Future<void> clearQueues() async {}
+
+  Future<void> pauseAllDownloads() async {}
+
+  Future<void> resumeAllDownloads() async {}
+
+  Future<void> retryAllFailedDownloads() async {}
+
+  Future<int> clearCompletedDownloads() async => 0;
+
+  Future<bool> quickDownloadWork(String workId) async => false;
+
+  Future<BatchQuickDownloadResult> quickDownloadWorks(
+    List<String> workIds,
+  ) async => const BatchQuickDownloadResult(started: 0, failed: 0);
 
   Future<void> restartActiveDownload() async {}
 

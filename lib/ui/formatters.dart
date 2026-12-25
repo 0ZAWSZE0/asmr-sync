@@ -207,3 +207,25 @@ int? parseSpeedLimitInputToBytes(String raw, SpeedLimitUnit unit) {
   }
   return (parsed * speedLimitUnitBytes(unit)).round();
 }
+
+String? formatEta(int remainingBytes, int bytesPerSecond) {
+  if (remainingBytes <= 0 || bytesPerSecond <= 0) {
+    return null;
+  }
+  final totalSeconds = (remainingBytes / bytesPerSecond).ceil();
+  if (totalSeconds < 60) {
+    return '剩余约 $totalSeconds 秒';
+  }
+  final totalMinutes = totalSeconds ~/ 60;
+  final seconds = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    return seconds == 0
+        ? '剩余约 $totalMinutes 分钟'
+        : '剩余约 $totalMinutes 分 $seconds 秒';
+  }
+  final hours = totalMinutes ~/ 60;
+  final minutes = totalMinutes % 60;
+  return minutes == 0
+      ? '剩余约 $hours 小时'
+      : '剩余约 $hours 小时 $minutes 分';
+}

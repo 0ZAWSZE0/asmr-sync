@@ -1,20 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../desktop/desktop_actions.dart';
 import '../ui/formatters.dart';
 import 'download_task_card.dart';
 
 enum _DownloadsSubPage { queue, candidates }
+
+enum _DownloadQueueFilter { all, active, paused, failed, completed }
 
 class AutomaticCandidateQueuePage extends StatefulWidget {
   const AutomaticCandidateQueuePage({
     super.key,
     required this.controller,
     required this.state,
+    this.onOpenFolder,
   });
 
   final AppController controller;
   final AppState state;
+  final OpenFolderCallback? onOpenFolder;
 
   @override
   State<AutomaticCandidateQueuePage> createState() =>
@@ -235,7 +240,11 @@ class _AutomaticCandidateQueuePageState
                 _AutomaticScheduleSummary(state: state),
                 const SizedBox(height: 14),
                 if (_subPage == _DownloadsSubPage.queue)
-                  _DownloadQueueSection(controller: controller, state: state)
+                  _DownloadQueueSection(
+                    controller: controller,
+                    state: state,
+                    onOpenFolder: widget.onOpenFolder,
+                  )
                 else ...[
                   if (state.automaticCandidateSources.isNotEmpty) ...[
                     _SourceStatusWrap(sources: state.automaticCandidateSources),
@@ -571,7 +580,7 @@ class _PendingCandidateCard extends StatelessWidget {
                 ),
               ),
               subtitle: Text(
-                'Queue ID ${item.queueId} · 规划文件 ${item.plannedCount} 个',
+                '队列编号 #${item.queueId} · 规划文件 ${item.plannedCount} 个',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -581,7 +590,7 @@ class _PendingCandidateCard extends StatelessWidget {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      '已规划的 Download Selection',
+                      '已规划的下载文件列表',
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -669,25 +678,111 @@ class _CandidateHistorySection extends StatelessWidget {
   }
 }
 
-class _DownloadQueueSection extends StatelessWidget {
-  const _DownloadQueueSection({required this.controller, required this.state});
+class _DownloadQueueSection extends StatefulWidget {
+  const _DownloadQueueSection({
+    required this.controller,
+    required this.state,
+    this.onOpenFolder,
+  });
 
   final AppController controller;
   final AppState state;
+  final OpenFolderCallback? onOpenFolder;
+
+  @override
+  State<_DownloadQueueSection> createState() => _DownloadQueueSectionState();
+}
+
+class _DownloadQueueSectionState extends State<_DownloadQueueSection> {
+  _DownloadQueueFilter _filter = _DownloadQueueFilter.all;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matchesFilter(DownloadTaskView task, _DownloadQueueFilter filter) {
+    return switch (filter) {
+      _DownloadQueueFilter.all => true,
+      _DownloadQueueFilter.active =>
+        task.state == DownloadTaskState.downloading ||
+            task.state == DownloadTaskState.preparing ||
+            task.state == DownloadTaskState.finalizing ||
+            task.state == DownloadTaskState.queued ||
+            task.state == DownloadTaskState.cancelling,
+      _DownloadQueueFilter.paused => task.state == DownloadTaskState.paused,
+      _DownloadQueueFilter.failed =>
+        task.state == DownloadTaskState.failed ||
+            task.state == DownloadTaskState.cancelled,
+      _DownloadQueueFilter.completed =>
+        task.state == DownloadTaskState.completed,
+    };
+  }
+
+  bool _matchesQuery(DownloadTaskView task, WorkMetadataBrief? metadata) {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) {
+      return true;
+    }
+    if (task.workId.toLowerCase().contains(q)) {
+      return true;
+    }
+    final title = metadata?.title.toLowerCase() ?? '';
+    return title.contains(q);
+  }
+
+  Future<void> _clearCompleted() async {
+    final removed = await widget.controller.clearCompletedDownloads();
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(removed > 0 ? '已清除 $removed 条已完成记录。' : '没有可清除的已完成记录。'),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final state = widget.state;
     final theme = Theme.of(context);
     final byId = <String, DownloadTaskView>{
       for (final task in state.downloadTasks) task.taskId: task,
       if (state.downloadTask != null)
         state.downloadTask!.taskId: state.downloadTask!,
     };
-    final tasks = byId.values.toList(growable: false)
+    final allTasks = byId.values.toList(growable: false)
       ..sort((left, right) {
         final rank = _taskRank(left.state).compareTo(_taskRank(right.state));
         return rank != 0 ? rank : left.taskId.compareTo(right.taskId);
       });
+    final activeCount = allTasks
+        .where((t) => _matchesFilter(t, _DownloadQueueFilter.active))
+        .length;
+    final pausedCount = allTasks
+        .where((t) => _matchesFilter(t, _DownloadQueueFilter.paused))
+        .length;
+    final failedCount = allTasks
+        .where((t) => _matchesFilter(t, _DownloadQueueFilter.failed))
+        .length;
+    final completedCount = allTasks
+        .where((t) => _matchesFilter(t, _DownloadQueueFilter.completed))
+        .length;
+    final canPauseAny = allTasks.any((t) => t.canPause);
+    final canResumeAny = allTasks.any((t) => t.canResume);
+    final canRetryAny = allTasks.any((t) => t.canRetry);
+    final filteredTasks = allTasks.where((task) {
+      if (!_matchesFilter(task, _filter)) {
+        return false;
+      }
+      return _matchesQuery(task, resolveTaskWorkMetadata(state, task.workId));
+    }).toList(growable: false);
+
     return Card(
       key: const Key('downloadQueue'),
       child: Padding(
@@ -695,25 +790,154 @@ class _DownloadQueueSection extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('下载队列（${tasks.length}）', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 4),
-            Text(
-              '手动与自动任务统一显示；暂停后保留暂存，失败后可重试或清理。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '下载队列（${allTasks.length}）',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '手动与自动任务统一显示；暂停后保留暂存，失败后可重试或清理。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    key: const Key('downloadQueueSearchField'),
+                    controller: _searchController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText: '按作品 ID 或标题筛选',
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: '清空筛选',
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: const Icon(Icons.clear, size: 16),
+                            )
+                          : null,
+                    ),
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            if (tasks.isEmpty)
+            if (allTasks.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                key: const Key('downloadQueueFilterBar'),
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    key: const Key('queueFilter-all'),
+                    label: Text('全部 (${allTasks.length})'),
+                    selected: _filter == _DownloadQueueFilter.all,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadQueueFilter.all),
+                  ),
+                  ChoiceChip(
+                    key: const Key('queueFilter-active'),
+                    label: Text('进行中 ($activeCount)'),
+                    selected: _filter == _DownloadQueueFilter.active,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadQueueFilter.active),
+                  ),
+                  ChoiceChip(
+                    key: const Key('queueFilter-paused'),
+                    label: Text('已暂停 ($pausedCount)'),
+                    selected: _filter == _DownloadQueueFilter.paused,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadQueueFilter.paused),
+                  ),
+                  ChoiceChip(
+                    key: const Key('queueFilter-failed'),
+                    label: Text('失败/已取消 ($failedCount)'),
+                    selected: _filter == _DownloadQueueFilter.failed,
+                    onSelected: (_) =>
+                        setState(() => _filter = _DownloadQueueFilter.failed),
+                  ),
+                  ChoiceChip(
+                    key: const Key('queueFilter-completed'),
+                    label: Text('已完成 ($completedCount)'),
+                    selected: _filter == _DownloadQueueFilter.completed,
+                    onSelected: (_) => setState(
+                      () => _filter = _DownloadQueueFilter.completed,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                key: const Key('downloadQueueBatchActions'),
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('pauseAllDownloadsButton'),
+                    onPressed: canPauseAny ? controller.pauseAllDownloads : null,
+                    icon: const Icon(Icons.pause_circle_outline, size: 18),
+                    label: const Text('全部暂停'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('resumeAllDownloadsButton'),
+                    onPressed:
+                        canResumeAny ? controller.resumeAllDownloads : null,
+                    icon: const Icon(Icons.play_circle_outline, size: 18),
+                    label: const Text('全部继续'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('retryAllFailedDownloadsButton'),
+                    onPressed:
+                        canRetryAny ? controller.retryAllFailedDownloads : null,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('重试全部失败'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('clearCompletedDownloadsButton'),
+                    onPressed: completedCount > 0 ? _clearCompleted : null,
+                    icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                    label: const Text('清除已完成'),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 10),
+            if (allTasks.isEmpty)
               _EmptyState(message: '当前没有下载任务。')
+            else if (filteredTasks.isEmpty)
+              _EmptyState(message: '没有符合当前筛选条件的下载任务。')
             else
               _PagedList<DownloadTaskView>(
-                key: const Key('downloadQueuePagedList'),
-                items: tasks,
+                key: Key(
+                  'downloadQueuePagedList-${_filter.name}-${_searchQuery.trim()}',
+                ),
+                items: filteredTasks,
                 pageKeyPrefix: 'downloadQueue',
                 unitLabel: '个任务',
-                itemBuilder: (task) =>
-                    DownloadTaskCard(controller: controller, task: task),
+                itemBuilder: (task) => DownloadTaskCard(
+                  controller: controller,
+                  task: task,
+                  workMetadata: resolveTaskWorkMetadata(state, task.workId),
+                  libraryRoot: state.libraryRoot,
+                  onOpenFolder: widget.onOpenFolder,
+                ),
               ),
           ],
         ),

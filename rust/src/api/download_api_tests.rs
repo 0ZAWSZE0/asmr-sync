@@ -78,6 +78,16 @@ impl DownloadFixture {
     fn overlay_staging_root(&self) -> PathBuf {
         self._program_dir.path().join(".asmr-sync-overlay")
     }
+
+    fn reopen(&self) -> ApplicationApi {
+        ApplicationApi::initialize_with_dependencies(
+            self._program_dir.path().to_string_lossy().into_owned(),
+            Arc::new(PlatformVolumeResolver),
+            Arc::new(OfflineAsmrOneApi),
+            Arc::new(EmptyCredentialVault),
+        )
+        .expect("application should reopen")
+    }
 }
 
 fn start_four_way_download_barrier_server() -> (String, thread::JoinHandle<()>) {
@@ -2768,5 +2778,72 @@ fn cancelling_a_paused_but_still_stopping_task_wins_over_the_pause_outcome() {
     assert!(
         Path::new(terminal.staging_path.as_deref().expect("staging path")).is_dir(),
         "cancellation must still preserve staging"
+    );
+}
+
+#[test]
+fn clear_completed_downloads_removes_only_completed_tasks_and_persists() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/done.bin");
+        then.status(200).body("done");
+    });
+    server.mock(|when, then| {
+        when.method(GET).path("/fail.bin");
+        then.status(404).body("missing");
+    });
+    let fixture = DownloadFixture::new();
+    let done_work = work(vec![entry(
+        "done.bin",
+        "done.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/done.bin", server.base_url())),
+    )]);
+    let done_started = fixture
+        .api
+        .start_manual_download(done_work)
+        .expect("done work should start");
+    let done_terminal = wait_for_terminal(&fixture.api, &done_started.task_id);
+    assert_eq!(done_terminal.state, DownloadTaskState::Completed);
+
+    let mut failed_work = work(vec![entry(
+        "fail.bin",
+        "fail.bin",
+        0,
+        false,
+        4,
+        Some(format!("{}/fail.bin", server.base_url())),
+    )]);
+    failed_work.work_id = "RJ01700555".to_owned();
+    let failed_started = fixture
+        .api
+        .start_manual_download(failed_work)
+        .expect("failed work should start");
+    let failed_terminal = wait_for_terminal(&fixture.api, &failed_started.task_id);
+    assert_eq!(failed_terminal.state, DownloadTaskState::Failed);
+
+    let cleared = fixture
+        .api
+        .clear_completed_downloads()
+        .expect("clear completed should succeed");
+    assert_eq!(cleared, 1);
+
+    let remaining = fixture.api.download_tasks();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].work_id, "RJ01700555");
+    assert_eq!(remaining[0].state, DownloadTaskState::Failed);
+
+    // Verify persistence across reopen.
+    let reopened = fixture.reopen();
+    let persisted = reopened.download_tasks();
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(persisted[0].work_id, "RJ01700555");
+    assert_eq!(
+        reopened
+            .clear_completed_downloads()
+            .expect("second clear should be a no-op"),
+        0
     );
 }

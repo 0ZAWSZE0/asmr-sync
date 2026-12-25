@@ -1188,6 +1188,20 @@ impl ApplicationCore {
         Ok(())
     }
 
+    pub(crate) fn clear_completed_downloads(&self) -> Result<i32, AppError> {
+        let removed = self.downloads.clear_completed()?;
+        if removed > 0 {
+            self.logs.record_best_effort(
+                LogLevelView::Info,
+                "completed_downloads_cleared",
+                &format!("已清除 {removed} 条已完成下载记录。"),
+                None,
+                None,
+            );
+        }
+        Ok(i32::try_from(removed).unwrap_or(i32::MAX))
+    }
+
     pub(crate) fn delete_pending_candidate(
         &self,
         queue_id: i64,

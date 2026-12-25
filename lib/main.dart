@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
+import 'desktop/desktop_actions.dart';
 import 'desktop/desktop_integration_coordinator.dart';
 import 'desktop/desktop_ports.dart';
 import 'desktop/theme_preference_store.dart';
@@ -20,6 +21,7 @@ import 'rules/playlist_saved_search_card.dart';
 import 'ui/formatters.dart';
 import 'update/app_update_controller.dart';
 import 'update/app_updater.dart';
+import 'update/app_version.dart';
 import 'update/update_preference_store.dart';
 import 'update/update_section.dart';
 
@@ -176,6 +178,9 @@ class AsmrSyncApp extends StatefulWidget {
     this.desktopIntegration,
     this.updateController,
     this.pickDirectory,
+    this.openFolder,
+    this.openExternalUrl,
+    this.onExportDiagnostics,
     this.initialThemeMode = ThemeMode.light,
     this.onThemeModeChanged,
     this.onWindowDarkModeChanged,
@@ -185,6 +190,9 @@ class AsmrSyncApp extends StatefulWidget {
   final DesktopIntegrationCoordinator? desktopIntegration;
   final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
+  final OpenFolderCallback? openFolder;
+  final OpenExternalUrlCallback? openExternalUrl;
+  final ExportDiagnosticsCallback? onExportDiagnostics;
   final ThemeMode initialThemeMode;
   final Future<void> Function(ThemeMode mode)? onThemeModeChanged;
   final Future<void> Function(bool darkMode)? onWindowDarkModeChanged;
@@ -313,6 +321,9 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
         controller: widget.controller,
         updateController: widget.updateController,
         pickDirectory: widget.pickDirectory,
+        openFolder: widget.openFolder,
+        openExternalUrl: widget.openExternalUrl,
+        onExportDiagnostics: widget.onExportDiagnostics,
         themeMode: _themeMode,
         onThemeModeChanged: _setThemeMode,
       ),
@@ -325,6 +336,9 @@ class _AppHome extends StatefulWidget {
     required this.controller,
     this.updateController,
     this.pickDirectory,
+    this.openFolder,
+    this.openExternalUrl,
+    this.onExportDiagnostics,
     required this.themeMode,
     required this.onThemeModeChanged,
   });
@@ -332,6 +346,9 @@ class _AppHome extends StatefulWidget {
   final AppController controller;
   final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
+  final OpenFolderCallback? openFolder;
+  final OpenExternalUrlCallback? openExternalUrl;
+  final ExportDiagnosticsCallback? onExportDiagnostics;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
@@ -384,6 +401,18 @@ class _AppHomeState extends State<_AppHome> {
     final showUpdateBanner =
         hasAvailableUpdate && !updateController!.bannerDismissed;
     final availableVersion = updateController?.state.latestRelease?.version;
+    final downloadActiveOrQueuedCount = state.downloadTasks
+        .where((task) => task.isActive)
+        .length;
+    final downloadFailedCount = state.downloadTasks
+        .where((task) => task.state == DownloadTaskState.failed)
+        .length;
+    final downloadsBadgeCount =
+        downloadActiveOrQueuedCount + downloadFailedCount;
+    final showSettingsBadge =
+        hasAvailableUpdate ||
+        state.accountStatus == AccountStatus.loginExpired ||
+        state.libraryRoot.trim().isEmpty;
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -408,10 +437,25 @@ class _AppHomeState extends State<_AppHome> {
                 selectedIcon: Icon(Icons.explore),
                 label: Text('发现'),
               ),
-              const NavigationRailDestination(
-                icon: Icon(Icons.download_outlined),
-                selectedIcon: Icon(Icons.download),
-                label: Text('下载'),
+              NavigationRailDestination(
+                icon: Badge(
+                  key: const Key('downloadsNavBadge'),
+                  isLabelVisible: downloadsBadgeCount > 0,
+                  label: Text('$downloadsBadgeCount'),
+                  backgroundColor: downloadFailedCount > 0
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.primary,
+                  child: const Icon(Icons.download_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: downloadsBadgeCount > 0,
+                  label: Text('$downloadsBadgeCount'),
+                  backgroundColor: downloadFailedCount > 0
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.primary,
+                  child: const Icon(Icons.download),
+                ),
+                label: const Text('下载'),
               ),
               const NavigationRailDestination(
                 icon: Icon(Icons.rule_outlined),
@@ -421,11 +465,11 @@ class _AppHomeState extends State<_AppHome> {
               NavigationRailDestination(
                 icon: Badge(
                   key: const Key('settingsUpdateBadge'),
-                  isLabelVisible: hasAvailableUpdate,
+                  isLabelVisible: showSettingsBadge,
                   child: const Icon(Icons.settings_outlined),
                 ),
                 selectedIcon: Badge(
-                  isLabelVisible: hasAvailableUpdate,
+                  isLabelVisible: showSettingsBadge,
                   child: const Icon(Icons.settings),
                 ),
                 label: const Text('设置'),
@@ -508,10 +552,12 @@ class _AppHomeState extends State<_AppHome> {
                       controller: widget.controller,
                       state: state,
                       onOpenAccountSettings: _openAccountSettings,
+                      openExternalUrl: widget.openExternalUrl,
                     ),
                     2 => AutomaticCandidateQueuePage(
                       controller: widget.controller,
                       state: state,
+                      onOpenFolder: widget.openFolder,
                     ),
                     3 => _RulesPage(controller: widget.controller, state: state),
                     4 => _SettingsPage(
@@ -519,6 +565,8 @@ class _AppHomeState extends State<_AppHome> {
                       state: state,
                       updateController: updateController,
                       pickDirectory: widget.pickDirectory,
+                      openFolder: widget.openFolder,
+                      onExportDiagnostics: widget.onExportDiagnostics,
                       themeMode: widget.themeMode,
                       onThemeModeChanged: widget.onThemeModeChanged,
                       subPage: _settingsSubPage,
@@ -1012,6 +1060,8 @@ class _SettingsPage extends StatefulWidget {
     required this.state,
     this.updateController,
     this.pickDirectory,
+    this.openFolder,
+    this.onExportDiagnostics,
     required this.themeMode,
     required this.onThemeModeChanged,
     required this.subPage,
@@ -1022,6 +1072,8 @@ class _SettingsPage extends StatefulWidget {
   final AppState state;
   final AppUpdateController? updateController;
   final DirectoryPickerCallback? pickDirectory;
+  final OpenFolderCallback? openFolder;
+  final ExportDiagnosticsCallback? onExportDiagnostics;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final _SettingsSubPage subPage;
@@ -1505,7 +1557,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                   key: const Key('notificationsEnabledSwitch'),
                   contentPadding: EdgeInsets.zero,
                   title: const Text('启用 Windows 通知'),
-                  subtitle: const Text('每日摘要、下载失败、空间不足和登录失效通知；Work 完成不会单独通知。'),
+                  subtitle: const Text('每日摘要、下载失败、空间不足和登录失效通知；作品完成不会单独通知。'),
                   value: state.notificationsEnabled,
                   onChanged: widget.controller.setNotificationsEnabledDraft,
                 ),
@@ -1626,7 +1678,7 @@ class _SettingsPageState extends State<_SettingsPage> {
           children: [
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 12,
+              spacing: 10,
               runSpacing: 8,
               children: [
                 Text('日志与诊断', style: theme.textTheme.titleLarge),
@@ -1637,6 +1689,92 @@ class _SettingsPageState extends State<_SettingsPage> {
                       : widget.controller.refreshLogs,
                   icon: const Icon(Icons.refresh, size: 18),
                   label: const Text('刷新'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('openLogsDirectoryButton'),
+                  onPressed: state.logsDirectory.trim().isEmpty
+                      ? null
+                      : () async {
+                          final opener =
+                              widget.openFolder ?? defaultOpenFolderInExplorer;
+                          try {
+                            await opener(state.logsDirectory);
+                          } catch (error) {
+                            if (!context.mounted) {
+                              return;
+                            }
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  error is StateError
+                                      ? error.message
+                                      : '无法打开日志目录。',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: const Text('打开日志目录'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('exportLogsButton'),
+                  onPressed: state.logsDirectory.trim().isEmpty
+                      ? null
+                      : () async {
+                          final report = formatDiagnosticsReport(
+                            state: state,
+                            logs: state.logs,
+                            appVersion:
+                                widget.updateController?.state.currentVersion ??
+                                kAppVersion,
+                          );
+                          final exporter =
+                              widget.onExportDiagnostics ??
+                              exportDiagnosticsReportFile;
+                          try {
+                            final file = await exporter(
+                              logsDirectory: state.logsDirectory,
+                              reportContent: report,
+                            );
+                            if (!context.mounted) {
+                              return;
+                            }
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('已导出诊断日志：${file.path}')),
+                            );
+                          } catch (_) {
+                            if (!context.mounted) {
+                              return;
+                            }
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('导出诊断日志失败，请检查目录权限。')),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('导出诊断日志'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('copyLogsButton'),
+                  onPressed: () async {
+                    final report = formatDiagnosticsReport(
+                      state: state,
+                      logs: state.logs,
+                      appVersion:
+                          widget.updateController?.state.currentVersion ??
+                          kAppVersion,
+                    );
+                    await Clipboard.setData(ClipboardData(text: report));
+                    if (!context.mounted) {
+                      return;
+                    }
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已复制诊断日志摘要。')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_outlined, size: 18),
+                  label: const Text('复制日志摘要'),
                 ),
               ],
             ),
@@ -1933,7 +2071,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                                   keyboardType: TextInputType.number,
                                   decoration: const InputDecoration(
                                     border: OutlineInputBorder(),
-                                    labelText: '同时下载的 Work 数',
+                                    labelText: '同时下载的作品数',
                                     helperText: '1 到 8',
                                   ),
                                   onChanged: widget
@@ -1950,7 +2088,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                                   keyboardType: TextInputType.number,
                                   decoration: const InputDecoration(
                                     border: OutlineInputBorder(),
-                                    labelText: '每个 Work 并行文件数',
+                                    labelText: '每个作品并行文件数',
                                     helperText: '1 到 16',
                                   ),
                                   onChanged:
@@ -2198,8 +2336,8 @@ class _LogEntryTile extends StatelessWidget {
         '${localTime.minute.toString().padLeft(2, '0')}:'
         '${localTime.second.toString().padLeft(2, '0')}';
     final contextParts = [
-      if (entry.workId != null) 'Work ${entry.workId}',
-      if (entry.taskId != null) 'Task ${entry.taskId}',
+      if (entry.workId != null) '作品 ${entry.workId}',
+      if (entry.taskId != null) '任务 ${entry.taskId}',
     ];
     return Padding(
       key: Key('logEntry-${entry.id}'),
