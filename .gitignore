@@ -18,6 +18,7 @@ temp/
 # Local artifacts
 output/
 .playwright-cli/
+.scratch/debug-*
 
 # IDE / OS
 .idea/

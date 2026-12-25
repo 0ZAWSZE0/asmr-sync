@@ -52,6 +52,9 @@ class Win32Window {
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
 
+  // Applies native light or dark title-bar colors and window controls.
+  void SetTheme(bool dark_mode);
+
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
@@ -87,10 +90,11 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
-  // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+  // Apply the selected light or dark window frame styling.
+  static void UpdateTheme(HWND const window, bool dark_mode);
 
   bool quit_on_close_ = false;
+  bool dark_mode_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

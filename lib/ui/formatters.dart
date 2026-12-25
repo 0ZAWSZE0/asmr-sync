@@ -1,5 +1,14 @@
 import '../app/app_controller.dart';
 
+final RegExp _technicalErrorDetailPattern = RegExp(
+  r'\s*[（(]\s*(?:错误码|error\s*code)\s*[：:]\s*[^）)]+\s*[）)]',
+  caseSensitive: false,
+);
+
+String stripTechnicalErrorDetails(String message) {
+  return message.replaceAll(_technicalErrorDetailPattern, '').trim();
+}
+
 String formatByteCount(int bytes) {
   if (bytes < 1024) {
     return '$bytes B';
@@ -22,6 +31,7 @@ String automaticSourceLabel(AutomaticSourceKind kind) {
   return switch (kind) {
     AutomaticSourceKind.popular => '热门',
     AutomaticSourceKind.recommended => '推荐',
+    AutomaticSourceKind.allWorks => '全部作品',
     AutomaticSourceKind.playlist => '播放列表',
     AutomaticSourceKind.savedSearch => '保存搜索',
   };
@@ -100,23 +110,44 @@ String automaticCandidateQueueDisplayLabel(
 
 String localizedAutomaticSourceMessage(AutomaticSourceResult source) {
   final message = source.message;
-  if (message != null && containsChinese(message)) {
-    return message;
+  if (message != null) {
+    final sanitized = stripTechnicalErrorDetails(message);
+    if (containsChinese(sanitized)) {
+      return sanitized;
+    }
   }
-  final code = source.errorCode ?? 'automatic_source_unavailable';
-  return '${automaticSourceLabel(source.kind)}来源暂不可用，请稍后重试'
-      '（错误码：$code）。';
+  return '${automaticSourceLabel(source.kind)}来源暂不可用，请稍后重试。';
 }
 
 String localizedCandidateSkipReason(AutomaticCandidateSkip skip) {
-  if (containsChinese(skip.reason)) {
-    return skip.reason;
+  final sanitized = stripTechnicalErrorDetails(skip.reason);
+  if (containsChinese(sanitized)) {
+    return sanitized;
   }
   return '${automaticCandidateSkipKindLabel(skip.kind)}，请查看相关配置后重试。';
 }
 
 String localizedCandidateQueueReason(String reason) {
-  return containsChinese(reason) ? reason : '候选任务未完成，请查看下载详情。';
+  final sanitized = stripTechnicalErrorDetails(reason);
+  return containsChinese(sanitized) ? sanitized : '候选任务未完成，请查看下载详情。';
+}
+
+String localizedCandidateFilterReason(CandidateFilterReasonView reason) {
+  final sanitized = stripTechnicalErrorDetails(reason.message);
+  return containsChinese(sanitized) ? sanitized : '该作品未通过来源筛选。';
+}
+
+String localizedAutomaticRunMessage(AutomaticSyncRunSummary run) {
+  final sanitized = stripTechnicalErrorDetails(run.message);
+  if (containsChinese(sanitized)) {
+    return sanitized;
+  }
+  return switch (run.status) {
+    AutomaticSyncRunStatus.completed => '自动同步已完成。',
+    AutomaticSyncRunStatus.budgetExhausted => '今日自动同步额度已用完，剩余候选已保留。',
+    AutomaticSyncRunStatus.paused => '自动同步已暂停，请检查下载任务。',
+    AutomaticSyncRunStatus.failed => '自动同步未完成，请稍后重试。',
+  };
 }
 
 bool containsChinese(String value) {

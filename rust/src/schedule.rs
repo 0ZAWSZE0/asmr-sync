@@ -45,13 +45,17 @@ impl AutomaticScheduleRuntime {
         }
     }
 
-    pub(crate) fn try_begin_sync(&self) -> Option<SyncRunLease<'_>> {
+    pub(crate) fn try_begin_exclusive_operation(&self) -> Option<SyncRunLease<'_>> {
         self.sync_running
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
             .map(|_| SyncRunLease {
                 running: &self.sync_running,
             })
+    }
+
+    pub(crate) fn try_begin_sync(&self) -> Option<SyncRunLease<'_>> {
+        self.try_begin_exclusive_operation()
     }
 }
 

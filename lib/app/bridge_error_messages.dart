@@ -27,6 +27,7 @@ const Map<String, String> _bridgeErrorMessages = {
   'download_not_resumable': '当前任务状态不能继续或重试。',
   'download_not_running': '下载任务当前没有运行，无法暂停。',
   'download_range_error': '服务器未能按断点位置继续传输，请重试或清理暂存后重新下载。',
+  'download_queue_active': '仍有下载正在运行，请先暂停或取消后再清空队列。',
   'download_read_error': '读取下载数据失败，请检查网络后重试。',
   'download_size_overflow': '下载字节数超出支持范围，任务已停止。',
   'download_stopping': '下载正在停止，请稍后再继续。',
@@ -96,8 +97,7 @@ String localizedBridgeError(String? code) {
   if (mapped != null) {
     return mapped;
   }
-  final errorCode = code == null || code.isEmpty ? 'unknown' : code;
-  return '操作失败，请稍后重试（错误码：$errorCode）。';
+  return '操作失败，请稍后重试。';
 }
 
 String unexpectedOperationMessage(
@@ -245,7 +245,8 @@ String downloadFailureMessage(String? code, String rawMessage) {
     'different_volumes' => '媒体库根目录无效，请重新保存设置。',
     'staging_unavailable' ||
     'staging_write_failed' => '无法写入应用临时目录，请检查程序目录权限和磁盘空间。',
-    'finalize_unavailable' || 'finalize_failed' => '无法把文件复制到媒体库目录，请检查磁盘空间和目录权限。',
+    'finalize_unavailable' ||
+    'finalize_failed' => '无法把文件复制到媒体库目录，请检查磁盘空间和目录权限。',
     'overlay_temporary_failed' ||
     'overlay_replace_failed' ||
     'overlay_parent_not_directory' ||

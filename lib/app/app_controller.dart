@@ -12,6 +12,7 @@ class WorkSummaryView {
     required this.circle,
     required this.coverUrl,
     required this.hasSubtitle,
+    this.isDownloaded = false,
   });
 
   final String workId;
@@ -19,6 +20,18 @@ class WorkSummaryView {
   final String circle;
   final String coverUrl;
   final bool hasSubtitle;
+  final bool isDownloaded;
+
+  WorkSummaryView copyWith({bool? isDownloaded}) {
+    return WorkSummaryView(
+      workId: workId,
+      title: title,
+      circle: circle,
+      coverUrl: coverUrl,
+      hasSubtitle: hasSubtitle,
+      isDownloaded: isDownloaded ?? this.isDownloaded,
+    );
+  }
 }
 
 @immutable
@@ -292,7 +305,13 @@ class DownloadTaskView {
   }
 }
 
-enum AutomaticSourceKind { popular, recommended, playlist, savedSearch }
+enum AutomaticSourceKind {
+  popular,
+  recommended,
+  allWorks,
+  playlist,
+  savedSearch,
+}
 
 enum AutomaticSourcePreviewState { disabled, ready, loginRequired, unavailable }
 
@@ -1025,7 +1044,7 @@ class AutomaticScheduleStatus {
       Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
 }
 
-enum DiscoveryFeedKind { popular, recommended }
+enum DiscoveryFeedKind { popular, recommended, allWorks }
 
 @immutable
 class AppState {
@@ -1078,6 +1097,11 @@ class AppState {
     this.recommendedBusy = false,
     this.recommendedLoginRequired = false,
     this.recommendedError,
+    this.allWorks = const [],
+    this.allPage = 0,
+    this.allHasMore = true,
+    this.allBusy = false,
+    this.allError,
     this.exclusionRules = const <ExclusionRuleView>[],
     this.excludedFileRules = const <String, List<ExclusionRuleMatchView>>{},
     this.rulesBusy = false,
@@ -1093,6 +1117,7 @@ class AppState {
     this.automaticCandidateSources = const <AutomaticSourceResult>[],
     this.automaticCandidateBusy = false,
     this.automaticCandidateError,
+    this.queuesClearing = false,
     this.automaticScheduleStatus = const AutomaticScheduleStatus(),
     this.automaticScheduleBusy = false,
     this.automaticSyncRunning = false,
@@ -1167,6 +1192,11 @@ class AppState {
   final bool recommendedBusy;
   final bool recommendedLoginRequired;
   final String? recommendedError;
+  final List<WorkSummaryView> allWorks;
+  final int allPage;
+  final bool allHasMore;
+  final bool allBusy;
+  final String? allError;
   final List<ExclusionRuleView> exclusionRules;
   final Map<String, List<ExclusionRuleMatchView>> excludedFileRules;
   final bool rulesBusy;
@@ -1182,6 +1212,7 @@ class AppState {
   final List<AutomaticSourceResult> automaticCandidateSources;
   final bool automaticCandidateBusy;
   final String? automaticCandidateError;
+  final bool queuesClearing;
   final AutomaticScheduleStatus automaticScheduleStatus;
   final bool automaticScheduleBusy;
   final bool automaticSyncRunning;
@@ -1270,6 +1301,11 @@ class AppState {
     bool? recommendedBusy,
     bool? recommendedLoginRequired,
     String? recommendedError,
+    List<WorkSummaryView>? allWorks,
+    int? allPage,
+    bool? allHasMore,
+    bool? allBusy,
+    String? allError,
     List<ExclusionRuleView>? exclusionRules,
     Map<String, List<ExclusionRuleMatchView>>? excludedFileRules,
     bool? rulesBusy,
@@ -1285,6 +1321,7 @@ class AppState {
     List<AutomaticSourceResult>? automaticCandidateSources,
     bool? automaticCandidateBusy,
     String? automaticCandidateError,
+    bool? queuesClearing,
     AutomaticScheduleStatus? automaticScheduleStatus,
     bool? automaticScheduleBusy,
     bool? automaticSyncRunning,
@@ -1315,6 +1352,7 @@ class AppState {
     bool clearDiscoveryError = false,
     bool clearPopularError = false,
     bool clearRecommendedError = false,
+    bool clearAllError = false,
     bool clearRulesError = false,
     bool clearAutomaticSourcesError = false,
     bool clearAutomaticPreviewError = false,
@@ -1391,7 +1429,9 @@ class AppState {
       popularPage: popularPage ?? this.popularPage,
       popularHasMore: popularHasMore ?? this.popularHasMore,
       popularBusy: popularBusy ?? this.popularBusy,
-      popularError: clearPopularError ? null : popularError ?? this.popularError,
+      popularError: clearPopularError
+          ? null
+          : popularError ?? this.popularError,
       recommendedWorks: recommendedWorks ?? this.recommendedWorks,
       recommendedPage: recommendedPage ?? this.recommendedPage,
       recommendedHasMore: recommendedHasMore ?? this.recommendedHasMore,
@@ -1401,6 +1441,11 @@ class AppState {
       recommendedError: clearRecommendedError
           ? null
           : recommendedError ?? this.recommendedError,
+      allWorks: allWorks ?? this.allWorks,
+      allPage: allPage ?? this.allPage,
+      allHasMore: allHasMore ?? this.allHasMore,
+      allBusy: allBusy ?? this.allBusy,
+      allError: clearAllError ? null : allError ?? this.allError,
       exclusionRules: exclusionRules ?? this.exclusionRules,
       excludedFileRules: clearSelectedWork
           ? const <String, List<ExclusionRuleMatchView>>{}
@@ -1430,6 +1475,7 @@ class AppState {
       automaticCandidateError: clearAutomaticCandidateError
           ? null
           : automaticCandidateError ?? this.automaticCandidateError,
+      queuesClearing: queuesClearing ?? this.queuesClearing,
       automaticScheduleStatus:
           automaticScheduleStatus ?? this.automaticScheduleStatus,
       automaticScheduleBusy:
@@ -1553,6 +1599,8 @@ abstract class AppController extends ChangeNotifier {
 
   Future<void> loadRecommendedWorks({bool refresh = false}) async {}
 
+  Future<void> loadAllWorks({bool refresh = false}) async {}
+
   Future<void> openWorkResult(String workId);
 
   void closeWorkDetail();
@@ -1586,6 +1634,8 @@ abstract class AppController extends ChangeNotifier {
   Future<void> cancelDownload(String taskId) async {}
 
   Future<void> cleanupDownloadStaging(String taskId) async {}
+
+  Future<void> clearQueues() async {}
 
   Future<void> restartActiveDownload() async {}
 

@@ -106,6 +106,15 @@ pub(crate) trait AutomaticSourceService: Send + Sync {
         config: &AutomaticSourceConfigView,
     ) -> Result<Vec<SourceCandidate>, AutomaticSourceError>;
 
+    async fn scan_all_works(
+        &self,
+        _config: &AutomaticSourceConfigView,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        Err(AutomaticSourceError::unavailable(
+            "All Works scanning is not available from this source service.",
+        ))
+    }
+
     async fn scan_recommended(
         &self,
         config: &AutomaticSourceConfigView,
@@ -487,6 +496,43 @@ impl AutomaticSourceService for HttpAutomaticSourceService {
                 }
                 let candidate = work.into_candidate(rank_offset + index)?;
                 candidates.push(candidate);
+            }
+        }
+        apply_metadata_filters(&config.filters, &mut candidates);
+        Ok(candidates)
+    }
+
+    async fn scan_all_works(
+        &self,
+        config: &AutomaticSourceConfigView,
+    ) -> Result<Vec<SourceCandidate>, AutomaticSourceError> {
+        let page_size = u32::try_from(config.top_n.clamp(1, 100)).unwrap_or(100);
+        let top_n = usize::try_from(config.top_n.max(0)).unwrap_or(usize::MAX);
+        let url = self.endpoint_url("works")?;
+        let mut candidates = Vec::new();
+        for page_number in config.page_start..=config.page_end {
+            if candidates.len() >= top_n {
+                break;
+            }
+            let mut page_url = url.clone();
+            page_url
+                .query_pairs_mut()
+                .append_pair("order", "release")
+                .append_pair("sort", "desc")
+                .append_pair("page", &page_number.to_string())
+                .append_pair("pageSize", &page_size.to_string())
+                .append_pair(
+                    "subtitle",
+                    &i32::from(config.filters.subtitle_only).to_string(),
+                );
+            let page: ApiWorkPage = self.get_json(page_url, None).await?;
+            validate_page(&page)?;
+            let rank_offset = candidates.len();
+            for (index, work) in page.works.into_iter().enumerate() {
+                if candidates.len() >= top_n {
+                    break;
+                }
+                candidates.push(work.into_candidate(rank_offset + index)?);
             }
         }
         apply_metadata_filters(&config.filters, &mut candidates);
@@ -2093,5 +2139,48 @@ mod tests {
         assert_eq!(candidate.voice_actors, vec!["Fixture VA"]);
         assert!(candidate.included);
         assert!(candidate.filter_reasons.is_empty());
+    }
+
+    #[tokio::test]
+    async fn all_works_scan_reads_the_newest_first_public_works_page() {
+        let server = MockServer::start_async().await;
+        let all_works = server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/works")
+                    .query_param("order", "release")
+                    .query_param("sort", "desc")
+                    .query_param("page", "2")
+                    .query_param("pageSize", "20")
+                    .query_param("subtitle", "1")
+                    .header("accept", "application/json")
+                    .header("referer", "https://asmr.one/")
+                    .header_missing("authorization");
+                then.status(200).body(include_str!(
+                    "../tests/fixtures/automatic_sources/popular_page.json"
+                ));
+            })
+            .await;
+
+        let service = HttpAutomaticSourceService::new(format!("{}/api", server.base_url()));
+        let candidates = service
+            .scan_all_works(&AutomaticSourceConfigView {
+                kind: AutomaticSourceKind::AllWorks,
+                enabled: true,
+                top_n: 20,
+                page_start: 2,
+                page_end: 2,
+                filters: crate::api::AutomaticSourceFilterView {
+                    subtitle_only: true,
+                    ..crate::api::AutomaticSourceFilterView::default()
+                },
+            })
+            .await
+            .expect("all works scan should succeed");
+
+        all_works.assert_async().await;
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].work_id, "RJ01700554");
+        assert!(candidates[0].included);
     }
 }

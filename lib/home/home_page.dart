@@ -38,22 +38,22 @@ class HomePage extends StatelessWidget {
         .toList(growable: false);
     return SingleChildScrollView(
       key: const Key('homePage'),
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('首页', style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(
             '查看今天的自动候选与所有下载任务的活动状态。',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
           Wrap(
-            spacing: 14,
-            runSpacing: 14,
+            spacing: 10,
+            runSpacing: 10,
             children: [
               _SummaryTile(
                 key: const Key('homeTodayCandidates'),
@@ -89,7 +89,7 @@ class HomePage extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 12),
           _HomeSection(
             title: '今日候选',
             description: '按来源顺序自动挑选；媒体库里已经下载过的作品不会重复下载。',
@@ -111,7 +111,7 @@ class HomePage extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _HomeSection(
             title: '待处理候选',
             description: '候选跨天保留；此处不再计入“今日候选”。',
@@ -136,21 +136,21 @@ class HomePage extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _HomeTaskSection(
             title: '排队中的下载',
             emptyMessage: '没有排队中的下载任务。',
             tasks: queuedTasks,
             controller: controller,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _HomeTaskSection(
             title: '活动任务',
             emptyMessage: '当前没有活动下载。',
             tasks: activeTasks,
             controller: controller,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           _HomeTaskSection(
             title: '失败任务',
             emptyMessage: '当前没有失败任务。',
@@ -184,17 +184,17 @@ class _SummaryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SizedBox(
-      width: 210,
+      width: 190,
       child: Card(
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                Icon(icon, color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
+                Icon(icon, size: 20, color: theme.colorScheme.primary),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -203,7 +203,7 @@ class _SummaryTile extends StatelessWidget {
                       Text(
                         value,
                         key: valueKey,
-                        style: theme.textTheme.headlineSmall,
+                        style: theme.textTheme.titleLarge,
                       ),
                     ],
                   ),
@@ -237,7 +237,7 @@ class _HomeSection extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -260,7 +260,7 @@ class _HomeSection extends StatelessWidget {
                 ?action,
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             if (children.isEmpty)
               Text(
                 emptyMessage,
@@ -297,12 +297,12 @@ class _HomeTaskSection extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             if (tasks.isEmpty)
               Text(
                 emptyMessage,
@@ -313,7 +313,7 @@ class _HomeTaskSection extends StatelessWidget {
             else if (showFullCard)
               for (final task in tasks.take(3)) ...[
                 DownloadTaskCard(controller: controller, task: task),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
               ]
             else
               for (final task in tasks.take(5))

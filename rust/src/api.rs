@@ -102,6 +102,7 @@ pub struct ExcludedFileView {
 pub enum AutomaticSourceKind {
     Popular,
     Recommended,
+    AllWorks,
     Playlist,
     SavedSearch,
 }
@@ -850,6 +851,14 @@ impl ApplicationApi {
         self.inner.search_works(query).await
     }
 
+    pub async fn browse_all_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.inner.browse_all_works(page, subtitle_only).await
+    }
+
     pub async fn browse_popular_works(
         &self,
         page: i32,
@@ -947,6 +956,10 @@ impl ApplicationApi {
 
     pub fn download_task(&self, task_id: String) -> Result<Option<DownloadTaskView>, AppError> {
         Ok(self.inner.download_task(&task_id))
+    }
+
+    pub fn clear_queues(&self) -> Result<(), AppError> {
+        self.inner.clear_queues()
     }
 
     pub fn download_tasks(&self) -> Vec<DownloadTaskView> {
@@ -1077,7 +1090,7 @@ mod tests {
     use tempfile::TempDir;
 
     use crate::application::VolumeResolver;
-    use crate::asmr_one::{AsmrOneApi, HttpAsmrOneApi};
+    use crate::asmr_one::HttpAsmrOneApi;
     use crate::credential_vault::CredentialVault;
 
     use super::*;
@@ -1114,25 +1127,6 @@ mod tests {
     }
 
     struct FakeVolumeResolver;
-
-    struct NoopAsmrOneApi;
-
-    impl AsmrOneApi for NoopAsmrOneApi {
-        fn login(
-            &self,
-            _name: &str,
-            _password: &str,
-        ) -> Result<crate::asmr_one::LoginSession, crate::asmr_one::AsmrOneError> {
-            unreachable!("settings tests do not log in")
-        }
-
-        fn current_user(
-            &self,
-            _token: &str,
-        ) -> Result<Option<crate::asmr_one::UserState>, crate::asmr_one::AsmrOneError> {
-            unreachable!("settings tests do not restore an account")
-        }
-    }
 
     impl VolumeResolver for FakeVolumeResolver {
         fn volume_key(&self, path: &Path) -> Result<String, AppError> {
@@ -1293,6 +1287,37 @@ mod tests {
         let account = api.snapshot().account;
         assert_eq!(account.status, AccountStatus::Authenticated);
         assert_eq!(account.user_name.as_deref(), Some("alice"));
+        current_user.assert();
+    }
+
+    #[test]
+    fn unavailable_startup_validation_opens_logged_out_and_keeps_the_token() {
+        let server = MockServer::start();
+        let current_user = server.mock(|when, then| {
+            when.method(GET)
+                .path("/api/auth/me")
+                .header("authorization", "Bearer saved-jwt");
+            then.status(503)
+                .json_body(json!({ "message": "temporarily unavailable" }));
+        });
+        let vault = Arc::new(FakeCredentialVault::default());
+        *vault
+            .token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("saved-jwt".to_owned());
+        let program_dir = TempDir::new().expect("program directory");
+
+        let api = test_api(program_dir.path(), &server, vault.clone());
+
+        assert_eq!(api.snapshot().account.status, AccountStatus::LoggedOut);
+        assert_eq!(
+            vault
+                .token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_deref(),
+            Some("saved-jwt")
+        );
         current_user.assert();
     }
 

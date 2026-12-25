@@ -336,6 +336,45 @@ async fn refresh_deduplicates_all_source_kinds_and_persists_planned_selection() 
 }
 
 #[tokio::test]
+async fn clear_queues_removes_candidate_history_and_stays_empty_after_restart() {
+    let program_dir = TempDir::new().expect("program directory");
+    let library_root = program_dir.path().join("library");
+    let finalize_directory = program_dir.path().join("finalize");
+    let catalog = Arc::new(FixtureCatalog::default());
+    let api = initialize_api(program_dir.path(), catalog.clone());
+    api.save_settings(
+        library_root.to_string_lossy().into_owned(),
+        finalize_directory.to_string_lossy().into_owned(),
+    )
+    .expect("settings should save");
+    api.save_automatic_source(source_config(AutomaticSourceKind::Popular))
+        .expect("popular source should save");
+
+    let refreshed = api
+        .refresh_automatic_candidates()
+        .await
+        .expect("candidate refresh should succeed");
+    assert!(!refreshed.pending.is_empty());
+
+    api.clear_queues()
+        .expect("combined queue clearing should succeed");
+    assert!(
+        api.automatic_candidate_queue()
+            .expect("candidate queue should load")
+            .is_empty()
+    );
+    assert!(api.download_tasks().is_empty());
+
+    let restarted = initialize_api(program_dir.path(), catalog);
+    assert!(
+        restarted
+            .automatic_candidate_queue()
+            .expect("candidate queue should load after restart")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn preview_uses_queue_planning_and_reports_planned_selection_size() {
     let program_dir = TempDir::new().expect("program directory");
     let library_root = program_dir.path().join("library");

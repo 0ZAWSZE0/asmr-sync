@@ -12,17 +12,19 @@ class AutomaticSourcesCard extends StatefulWidget {
     super.key,
     required this.controller,
     required this.state,
+    this.fixedKind,
   });
 
   final AppController controller;
   final AppState state;
+  final AutomaticSourceKind? fixedKind;
 
   @override
   State<AutomaticSourcesCard> createState() => _AutomaticSourcesCardState();
 }
 
 class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
-  AutomaticSourceKind _kind = AutomaticSourceKind.popular;
+  late AutomaticSourceKind _kind;
   late final TextEditingController _topNController;
   late final TextEditingController _pageStartController;
   late final TextEditingController _pageEndController;
@@ -42,6 +44,7 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   @override
   void initState() {
     super.initState();
+    _kind = widget.fixedKind ?? AutomaticSourceKind.popular;
     _topNController = TextEditingController();
     _pageStartController = TextEditingController();
     _pageEndController = TextEditingController();
@@ -58,6 +61,10 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   @override
   void didUpdateWidget(covariant AutomaticSourcesCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.fixedKind != widget.fixedKind) {
+      _kind = widget.fixedKind ?? AutomaticSourceKind.popular;
+      _loadSelectedSource();
+    }
     final config = _configFor(_kind);
     final signature = _signature(config);
     if (signature != _loadedSignature) {
@@ -183,7 +190,9 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = widget.state;
-    final isRecommended = _kind == AutomaticSourceKind.recommended;
+    final isRecommended =
+        widget.fixedKind == null && _kind == AutomaticSourceKind.recommended;
+    final isAllWorks = _kind == AutomaticSourceKind.allWorks;
     return Card(
       key: const Key('automaticSourcesCard'),
       child: Padding(
@@ -197,10 +206,15 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('热门与推荐来源', style: theme.textTheme.titleLarge),
+                      Text(
+                        isAllWorks ? '全部作品自动下载规则' : '热门与推荐来源',
+                        style: theme.textTheme.titleLarge,
+                      ),
                       const SizedBox(height: 4),
                       Text(
-                        '热门与推荐可独立启停。字幕默认开启，日期等不可靠上游参数在本地按响应字段过滤。',
+                        isAllWorks
+                            ? '按发布时间倒序扫描 ASMR.one 全部作品；Top N、页码、筛选和排除规则只作用于当前来源。'
+                            : '热门与推荐可独立启停。字幕默认开启，日期等不可靠上游参数在本地按响应字段过滤。',
                         style: theme.textTheme.bodySmall,
                       ),
                     ],
@@ -214,24 +228,42 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
               ],
             ),
             const SizedBox(height: 16),
-            SegmentedButton<AutomaticSourceKind>(
-              key: const Key('automaticSourceKindSelector'),
-              segments: const [
-                ButtonSegment(
-                  value: AutomaticSourceKind.popular,
-                  icon: Icon(Icons.local_fire_department_outlined),
-                  label: Text('热门来源'),
+            if (widget.fixedKind == null)
+              SegmentedButton<AutomaticSourceKind>(
+                key: const Key('automaticSourceKindSelector'),
+                segments: const [
+                  ButtonSegment(
+                    value: AutomaticSourceKind.popular,
+                    icon: Icon(Icons.local_fire_department_outlined),
+                    label: Text('热门来源'),
+                  ),
+                  ButtonSegment(
+                    value: AutomaticSourceKind.recommended,
+                    icon: Icon(Icons.auto_awesome_outlined),
+                    label: Text('推荐来源'),
+                  ),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (selection) =>
+                    _selectKind(selection.single),
+                showSelectedIcon: false,
+              )
+            else
+              Container(
+                key: const Key('allWorksSourceMode'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                ButtonSegment(
-                  value: AutomaticSourceKind.recommended,
-                  icon: Icon(Icons.auto_awesome_outlined),
-                  label: Text('推荐来源'),
+                child: const Row(
+                  children: [
+                    Icon(Icons.library_music_outlined),
+                    SizedBox(width: 10),
+                    Expanded(child: Text('全部作品来源无需登录；已存在 Work Root 的作品会自动跳过。')),
+                  ],
                 ),
-              ],
-              selected: {_kind},
-              onSelectionChanged: (selection) => _selectKind(selection.single),
-              showSelectedIcon: false,
-            ),
+              ),
             if (isRecommended) ...[
               const SizedBox(height: 12),
               Container(
@@ -485,10 +517,12 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
             const SizedBox(height: 12),
             AutomaticCandidatePreview(
               preview: state.automaticPreview,
-              sourceKinds: const {
-                AutomaticSourceKind.popular,
-                AutomaticSourceKind.recommended,
-              },
+              sourceKinds: widget.fixedKind == null
+                  ? const {
+                      AutomaticSourceKind.popular,
+                      AutomaticSourceKind.recommended,
+                    }
+                  : {widget.fixedKind!},
             ),
           ],
         ),
@@ -650,13 +684,28 @@ class _AutomaticCandidatePreviewState extends State<AutomaticCandidatePreview> {
             ),
         ],
         if (skipped.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text('未进入可排队候选', style: theme.textTheme.titleSmall),
           const SizedBox(height: 8),
-          for (final item in skipped) ...[
-            _SkippedCandidateCard(skip: item),
-            const SizedBox(height: 8),
-          ],
+          Card(
+            key: const Key('automaticPreviewSkippedSection'),
+            color: theme.colorScheme.surfaceContainerLow,
+            child: ExpansionTile(
+              key: const Key('automaticPreviewSkippedExpansion'),
+              leading: Icon(
+                Icons.visibility_off_outlined,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              title: Text('已排除 / 跳过（${skipped.length}）'),
+              subtitle: const Text('默认折叠，展开后查看未进入可排队候选的作品和原因。'),
+              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final item in skipped) ...[
+                  _SkippedCandidateCard(skip: item),
+                  const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
         ],
       ],
     );
@@ -668,6 +717,93 @@ class _CandidateCard extends StatelessWidget {
 
   final AutomaticCandidate candidate;
 
+  Future<void> _showDetails(BuildContext context) {
+    final theme = Theme.of(context);
+    final sourceLabel = candidate.sourceLabel.isEmpty
+        ? automaticSourceLabel(candidate.source)
+        : candidate.sourceLabel;
+    final sizeLabel = candidate.estimatedSizeBytes == null
+        ? '预计下载大小暂不可用'
+        : '预计下载大小：${formatByteCount(candidate.estimatedSizeBytes!)}'
+              '${candidate.sizeBasis == CandidateSizeBasis.plannedSelection ? '（按实际选择计划）' : ''}';
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('${candidate.workId} 详情'),
+        content: SizedBox(
+          width: 760,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(candidate.title, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 14),
+                _CandidateDetailRow(label: '来源', value: sourceLabel),
+                _CandidateDetailRow(label: '社团', value: candidate.circle),
+                _CandidateDetailRow(
+                  label: '字幕',
+                  value: candidate.hasSubtitle ? '站点标记：有字幕' : '站点标记：无字幕',
+                ),
+                _CandidateDetailRow(
+                  label: '站点信息',
+                  value: _metadataLine(candidate),
+                ),
+                _CandidateDetailRow(label: '下载大小', value: sizeLabel),
+                if (candidate.filterReasons.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '未通过来源筛选',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final reason in candidate.filterReasons)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        localizedCandidateFilterReason(reason),
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ),
+                ],
+                if (candidate.excludedFiles.isNotEmpty) ...[
+                  const Divider(height: 28),
+                  Text(
+                    '排除文件（${candidate.excludedFiles.length}）',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  for (final file in candidate.excludedFiles)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        '${file.path}\n命中：${file.matchedRules.map(_displayMatchRule).join('、')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: Key('closeCandidateDetails-${candidate.workId}'),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -677,6 +813,12 @@ class _CandidateCard extends StatelessWidget {
       AutomaticCandidateStatus.excluded ||
       AutomaticCandidateStatus.evaluationUnavailable => theme.colorScheme.error,
     };
+    final sourceLabel = candidate.sourceLabel.isEmpty
+        ? automaticSourceLabel(candidate.source)
+        : candidate.sourceLabel;
+    final sizeLabel = candidate.estimatedSizeBytes == null
+        ? '预计下载大小暂不可用'
+        : '预计下载大小：${formatByteCount(candidate.estimatedSizeBytes!)}';
     return Card(
       key: Key(
         'automaticCandidate-'
@@ -684,15 +826,16 @@ class _CandidateCard extends StatelessWidget {
       ),
       color: theme.colorScheme.surfaceContainerLowest,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: SizedBox(
-                width: 72,
-                height: 96,
+                key: Key('candidateCover-${candidate.workId}'),
+                width: 56,
+                height: 74,
                 child: candidate.coverUrl.isEmpty
                     ? ColoredBox(
                         color: theme.colorScheme.surfaceContainerHigh,
@@ -708,7 +851,7 @@ class _CandidateCard extends StatelessWidget {
                       ),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -718,7 +861,7 @@ class _CandidateCard extends StatelessWidget {
                       Expanded(
                         child: SelectableText(
                           candidate.workId,
-                          style: theme.textTheme.titleMedium?.copyWith(
+                          style: theme.textTheme.titleSmall?.copyWith(
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -729,78 +872,111 @@ class _CandidateCard extends StatelessWidget {
                         ),
                         labelStyle: TextStyle(color: statusColor),
                         visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                     ],
                   ),
-                  Text(candidate.title, style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      Text(candidate.circle),
-                      Chip(
-                        label: Text(
-                          candidate.sourceLabel.isEmpty
-                              ? automaticSourceLabel(candidate.source)
-                              : candidate.sourceLabel,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        label: Text(
-                          candidate.hasSubtitle ? '站点标记：有字幕' : '站点标记：无字幕',
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
                   Text(
-                    _metadataLine(candidate),
-                    style: theme.textTheme.bodySmall,
+                    candidate.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 3),
                   Text(
-                    candidate.estimatedSizeBytes == null
-                        ? '预计下载大小暂不可用'
-                        : '预计下载大小：${formatByteCount(candidate.estimatedSizeBytes!)}'
-                              '${candidate.sizeBasis == CandidateSizeBasis.plannedSelection ? '（按实际选择计划）' : ''}',
-                    key: Key('candidateSize-${candidate.workId}'),
+                    '${candidate.circle} · $sourceLabel · '
+                    '${candidate.hasSubtitle ? '有字幕' : '无字幕'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  for (final reason in candidate.filterReasons)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        containsChinese(reason.message)
-                            ? reason.message
-                            : '该作品未通过来源筛选。',
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ),
-                  if (candidate.excludedFiles.isNotEmpty) ...[
-                    const SizedBox(height: 6),
+                  if (candidate.filterReasons.isNotEmpty) ...[
+                    const SizedBox(height: 3),
                     Text(
-                      '命中的来源/全局排除规则：',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      localizedCandidateFilterReason(
+                        candidate.filterReasons.first,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.colorScheme.error,
+                        fontSize: theme.textTheme.bodySmall?.fontSize,
                       ),
                     ),
-                    for (final file in candidate.excludedFiles)
-                      Text(
-                        '${file.path}  ←  '
-                        '${file.matchedRules.map(_displayMatchRule).join('、')}',
-                        style: theme.textTheme.bodySmall,
-                      ),
                   ],
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        sizeLabel,
+                        key: Key('candidateSize-${candidate.workId}'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (candidate.excludedFiles.isNotEmpty)
+                        Text(
+                          '排除 ${candidate.excludedFiles.length} 个文件',
+                          key: Key(
+                            'candidateExcludedSummary-${candidate.workId}',
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        ),
+                      TextButton.icon(
+                        key: Key('candidateDetails-${candidate.workId}'),
+                        onPressed: () => _showDetails(context),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        icon: const Icon(Icons.info_outline, size: 16),
+                        label: const Text('查看详情'),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CandidateDetailRow extends StatelessWidget {
+  const _CandidateDetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 76,
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(child: SelectableText(value)),
+        ],
       ),
     );
   }
@@ -814,39 +990,76 @@ class _SkippedCandidateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final candidate = skip.candidate;
     return Card(
-      key: Key('automaticCandidateSkip-${skip.candidate.workId}'),
-      color: theme.colorScheme.surfaceContainerLow,
+      key: Key('automaticCandidateSkip-${candidate.workId}'),
+      color: theme.colorScheme.surfaceContainerLowest,
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+        padding: const EdgeInsets.all(12),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  skip.candidate.workId,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Chip(
-                  label: Text(automaticCandidateSkipKindLabel(skip.kind)),
-                  visualDensity: VisualDensity.compact,
-                  labelStyle: TextStyle(color: theme.colorScheme.error),
-                ),
-              ],
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                key: Key('skippedCandidateCover-${candidate.workId}'),
+                width: 52,
+                height: 68,
+                child: candidate.coverUrl.isEmpty
+                    ? ColoredBox(
+                        color: theme.colorScheme.surfaceContainerHigh,
+                        child: const Icon(Icons.image_not_supported_outlined),
+                      )
+                    : Image.network(
+                        candidate.coverUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: theme.colorScheme.surfaceContainerHigh,
+                          child: const Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
+              ),
             ),
-            const SizedBox(height: 4),
-            Text(skip.candidate.title),
-            const SizedBox(height: 4),
-            Text(
-              localizedCandidateSkipReason(skip),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        candidate.workId,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Chip(
+                        label: Text(automaticCandidateSkipKindLabel(skip.kind)),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        labelStyle: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    candidate.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    localizedCandidateSkipReason(skip),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

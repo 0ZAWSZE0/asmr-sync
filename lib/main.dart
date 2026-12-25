@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app_controller.dart';
 import 'desktop/desktop_integration_coordinator.dart';
 import 'desktop/desktop_ports.dart';
+import 'desktop/theme_preference_store.dart';
+import 'desktop/window_theme_adapter.dart';
 import 'desktop/windows_adapters.dart';
 import 'logs/rust_log_repository.dart';
 import 'app/rust_app_controller.dart';
@@ -23,14 +26,14 @@ const List<String> _uiFontFallbacks = <String>[
   'Noto Sans CJK SC',
 ];
 
-ThemeData _buildAppTheme() {
+ThemeData _buildAppTheme(Brightness brightness) {
   final base = ThemeData(
     colorScheme: ColorScheme.fromSeed(
       seedColor: const Color(0xFF356859),
-      brightness: Brightness.light,
+      brightness: brightness,
     ),
     useMaterial3: true,
-    visualDensity: VisualDensity.standard,
+    visualDensity: VisualDensity.compact,
     fontFamily: _uiFontFamily,
     fontFamilyFallback: _uiFontFallbacks,
   );
@@ -90,9 +93,14 @@ ThemeData _buildAppTheme() {
   );
 }
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final programDirectory = File(Platform.resolvedExecutable).parent.path;
+  final themeStore = ThemePreferenceStore(
+    dataDirectory: '$programDirectory${Platform.pathSeparator}data',
+  );
+  final initialThemeMode = await themeStore.load();
+  final windowTheme = WindowThemeAdapter();
   final notifications = FlutterLocalNotificationsAdapter(
     iconPath:
         '$programDirectory${Platform.pathSeparator}data${Platform.pathSeparator}'
@@ -118,12 +126,19 @@ void main(List<String> args) {
     startHidden: args.contains('--autostart'),
   );
   runApp(
-    AsmrSyncApp(controller: controller, desktopIntegration: desktopIntegration),
+    AsmrSyncApp(
+      controller: controller,
+      desktopIntegration: desktopIntegration,
+      initialThemeMode: initialThemeMode,
+      onThemeModeChanged: themeStore.save,
+      onWindowDarkModeChanged: windowTheme.setDarkMode,
+    ),
   );
 }
 
-typedef DirectoryPickerCallback =
-    Future<String?> Function(String? initialDirectory);
+typedef DirectoryPickerCallback = Future<String?> Function(
+  String? initialDirectory,
+);
 
 const MethodChannel _nativeDialogChannel = MethodChannel(
   'asmr_sync/native_dialog',
@@ -142,22 +157,38 @@ class AsmrSyncApp extends StatefulWidget {
     required this.controller,
     this.desktopIntegration,
     this.pickDirectory,
+    this.initialThemeMode = ThemeMode.light,
+    this.onThemeModeChanged,
+    this.onWindowDarkModeChanged,
   });
 
   final AppController controller;
   final DesktopIntegrationCoordinator? desktopIntegration;
   final DirectoryPickerCallback? pickDirectory;
+  final ThemeMode initialThemeMode;
+  final Future<void> Function(ThemeMode mode)? onThemeModeChanged;
+  final Future<void> Function(bool darkMode)? onWindowDarkModeChanged;
 
   @override
   State<AsmrSyncApp> createState() => _AsmrSyncAppState();
 }
 
-class _AsmrSyncAppState extends State<AsmrSyncApp> {
+class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
+  late ThemeMode _themeMode;
+  late Brightness _systemBrightness;
+
   @override
   void initState() {
     super.initState();
+    _themeMode = widget.initialThemeMode;
+    _systemBrightness =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onControllerChanged);
     _initialize();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _applyWindowDarkMode();
+    });
   }
 
   Future<void> _initialize() async {
@@ -173,10 +204,30 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
       widget.controller.addListener(_onControllerChanged);
       _initialize();
     }
+    if (oldWidget.initialThemeMode != widget.initialThemeMode &&
+        widget.initialThemeMode != _themeMode) {
+      _themeMode = widget.initialThemeMode;
+      _applyWindowDarkMode();
+    }
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    final brightness =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    if (_systemBrightness == brightness) {
+      return;
+    }
+    _systemBrightness = brightness;
+    if (_themeMode == ThemeMode.system && mounted) {
+      setState(() {});
+    }
+    _applyWindowDarkMode();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
   }
@@ -187,25 +238,65 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> {
     }
   }
 
+  Brightness get _effectiveBrightness {
+    return switch (_themeMode) {
+      ThemeMode.light => Brightness.light,
+      ThemeMode.dark => Brightness.dark,
+      ThemeMode.system => _systemBrightness,
+    };
+  }
+
+  void _setThemeMode(ThemeMode mode) {
+    if (_themeMode == mode) {
+      return;
+    }
+    setState(() {
+      _themeMode = mode;
+    });
+    final persist = widget.onThemeModeChanged;
+    if (persist != null) {
+      unawaited(persist(mode));
+    }
+    _applyWindowDarkMode();
+  }
+
+  void _applyWindowDarkMode() {
+    final apply = widget.onWindowDarkModeChanged;
+    if (apply != null) {
+      unawaited(apply(_effectiveBrightness == Brightness.dark));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'ASMR Sync',
       debugShowCheckedModeBanner: false,
-      theme: _buildAppTheme(),
+      theme: _buildAppTheme(Brightness.light),
+      darkTheme: _buildAppTheme(Brightness.dark),
+      themeMode: _themeMode,
       home: _AppHome(
         controller: widget.controller,
         pickDirectory: widget.pickDirectory,
+        themeMode: _themeMode,
+        onThemeModeChanged: _setThemeMode,
       ),
     );
   }
 }
 
 class _AppHome extends StatefulWidget {
-  const _AppHome({required this.controller, this.pickDirectory});
+  const _AppHome({
+    required this.controller,
+    this.pickDirectory,
+    required this.themeMode,
+    required this.onThemeModeChanged,
+  });
 
   final AppController controller;
   final DirectoryPickerCallback? pickDirectory;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
 
   @override
   State<_AppHome> createState() => _AppHomeState();
@@ -301,6 +392,8 @@ class _AppHomeState extends State<_AppHome> {
                 controller: widget.controller,
                 state: state,
                 pickDirectory: widget.pickDirectory,
+                themeMode: widget.themeMode,
+                onThemeModeChanged: widget.onThemeModeChanged,
               ),
               _ => HomePage(
                 controller: widget.controller,
@@ -352,7 +445,12 @@ class _StartupError extends StatelessWidget {
   }
 }
 
-enum _RulesSubPage { exclusions, popularAndRecommended, playlistAndSearch }
+enum _RulesSubPage {
+  exclusions,
+  popularAndRecommended,
+  allWorks,
+  playlistAndSearch,
+}
 
 class _RulesPage extends StatefulWidget {
   const _RulesPage({required this.controller, required this.state});
@@ -396,7 +494,7 @@ class _RulesPageState extends State<_RulesPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerLowest,
             border: Border(
@@ -409,10 +507,10 @@ class _RulesPageState extends State<_RulesPage> {
               Text('规则', style: theme.textTheme.headlineMedium),
               const SizedBox(height: 4),
               Text(
-                '按子页面分别管理全局排除规则、热门与推荐来源以及播放列表与保存搜索。',
+                '按子页面分别管理全局排除规则、热门与推荐、全部作品以及播放列表与保存搜索。',
                 style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               SegmentedButton<_RulesSubPage>(
                 key: const Key('rulesSubPageSwitch'),
                 segments: const [
@@ -425,6 +523,11 @@ class _RulesPageState extends State<_RulesPage> {
                     value: _RulesSubPage.popularAndRecommended,
                     icon: Icon(Icons.local_fire_department_outlined),
                     label: Text('热门与推荐'),
+                  ),
+                  ButtonSegment<_RulesSubPage>(
+                    value: _RulesSubPage.allWorks,
+                    icon: Icon(Icons.library_music_outlined),
+                    label: Text('全部作品'),
                   ),
                   ButtonSegment<_RulesSubPage>(
                     value: _RulesSubPage.playlistAndSearch,
@@ -444,7 +547,7 @@ class _RulesPageState extends State<_RulesPage> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
               child: switch (_subPage) {
@@ -538,6 +641,12 @@ class _RulesPageState extends State<_RulesPage> {
                   controller: widget.controller,
                   state: widget.state,
                 ),
+                _RulesSubPage.allWorks => AutomaticSourcesCard(
+                  key: const Key('allWorksAutomaticSourcesCard'),
+                  controller: widget.controller,
+                  state: widget.state,
+                  fixedKind: AutomaticSourceKind.allWorks,
+                ),
                 _RulesSubPage.playlistAndSearch => PlaylistSavedSearchCard(
                   controller: widget.controller,
                   state: widget.state,
@@ -580,14 +689,11 @@ class _ExclusionRuleRow extends StatelessWidget {
     return ListTile(
       key: Key('exclusionRuleRow-${rule.id}'),
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-      leading: Icon(
-        switch (rule.kind) {
-          ExclusionRuleKind.fileExtension => Icons.description_outlined,
-          ExclusionRuleKind.folderPrefix => Icons.folder_off_outlined,
-          ExclusionRuleKind.pathContains => Icons.text_fields_outlined,
-        },
-        color: theme.colorScheme.primary,
-      ),
+      leading: Icon(switch (rule.kind) {
+        ExclusionRuleKind.fileExtension => Icons.description_outlined,
+        ExclusionRuleKind.folderPrefix => Icons.folder_off_outlined,
+        ExclusionRuleKind.pathContains => Icons.text_fields_outlined,
+      }, color: theme.colorScheme.primary),
       title: Row(
         children: [
           Chip(label: Text(typeLabel), visualDensity: VisualDensity.compact),
@@ -601,13 +707,11 @@ class _ExclusionRuleRow extends StatelessWidget {
           ),
         ],
       ),
-      subtitle: Text(
-        switch (rule.kind) {
-          ExclusionRuleKind.fileExtension => '排除所有使用该扩展名的文件。',
-          ExclusionRuleKind.folderPrefix => '排除该相对文件夹及其所有后代文件。',
-          ExclusionRuleKind.pathContains => '排除文件夹名或文件名中包含该关键词的所有文件（不区分大小写）。',
-        },
-      ),
+      subtitle: Text(switch (rule.kind) {
+        ExclusionRuleKind.fileExtension => '排除所有使用该扩展名的文件。',
+        ExclusionRuleKind.folderPrefix => '排除该相对文件夹及其所有后代文件。',
+        ExclusionRuleKind.pathContains => '排除文件夹名或文件名中包含该关键词的所有文件（不区分大小写）。',
+      }),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -765,11 +869,15 @@ class _SettingsPage extends StatefulWidget {
     required this.controller,
     required this.state,
     this.pickDirectory,
+    required this.themeMode,
+    required this.onThemeModeChanged,
   });
 
   final AppController controller;
   final AppState state;
   final DirectoryPickerCallback? pickDirectory;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
 
   @override
   State<_SettingsPage> createState() => _SettingsPageState();
@@ -1092,7 +1200,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                   if (lastRun != null) ...[
                     const SizedBox(height: 4),
                     Text(
-                      lastRun.message,
+                      localizedAutomaticRunMessage(lastRun),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -1126,72 +1234,128 @@ class _SettingsPageState extends State<_SettingsPage> {
       AutoStartEffectiveState.unavailable => theme.colorScheme.error,
       _ => theme.colorScheme.onSurfaceVariant,
     };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildAppearanceCard(theme),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Windows 后台集成', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 6),
+                Text(
+                  '关闭窗口会隐藏到系统托盘；调度和下载继续运行。请使用托盘菜单中的“退出”真正停止应用。',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('autoStartEnabledSwitch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('登录 Windows 后自动启动'),
+                  subtitle: Text(
+                    state.autoStartStatusMessage,
+                    key: const Key('autoStartStatus'),
+                    style: TextStyle(color: statusColor),
+                  ),
+                  value: state.autoStartEnabled,
+                  onChanged: widget.controller.setAutoStartEnabledDraft,
+                ),
+                SwitchListTile(
+                  key: const Key('notificationsEnabledSwitch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('启用 Windows 通知'),
+                  subtitle: const Text('每日摘要、下载失败、空间不足和登录失效通知；Work 完成不会单独通知。'),
+                  value: state.notificationsEnabled,
+                  onChanged: widget.controller.setNotificationsEnabledDraft,
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: 220,
+                  child: TextField(
+                    key: const Key('logRetentionDaysField'),
+                    controller: _logRetentionController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      labelText: '日志保留天数',
+                      helperText: '1 到 365 天，默认 30 天',
+                    ),
+                    onChanged: (value) {
+                      final days = int.tryParse(value);
+                      if (days != null) {
+                        widget.controller.setLogRetentionDaysDraft(days);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  key: const Key('saveDesktopIntegrationButton'),
+                  onPressed: state.busy ? null : widget.controller.saveSettings,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('保存后台与诊断设置'),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '便携版未使用 MSIX 包身份：通知历史查询和撤销受 Windows 限制；应用退出后点击遗留 toast 的拉起行为需人工 smoke。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAppearanceCard(ThemeData theme) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Windows 后台集成', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 6),
+            Text('外观', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
             Text(
-              '关闭窗口会隐藏到系统托盘；调度和下载继续运行。请使用托盘菜单中的“退出”真正停止应用。',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              key: const Key('autoStartEnabledSwitch'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('登录 Windows 后自动启动'),
-              subtitle: Text(
-                state.autoStartStatusMessage,
-                key: const Key('autoStartStatus'),
-                style: TextStyle(color: statusColor),
-              ),
-              value: state.autoStartEnabled,
-              onChanged: widget.controller.setAutoStartEnabledDraft,
-            ),
-            SwitchListTile(
-              key: const Key('notificationsEnabledSwitch'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('启用 Windows 通知'),
-              subtitle: const Text('每日摘要、下载失败、空间不足和登录失效通知；Work 完成不会单独通知。'),
-              value: state.notificationsEnabled,
-              onChanged: widget.controller.setNotificationsEnabledDraft,
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: 220,
-              child: TextField(
-                key: const Key('logRetentionDaysField'),
-                controller: _logRetentionController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  labelText: '日志保留天数',
-                  helperText: '1 到 365 天，默认 30 天',
-                ),
-                onChanged: (value) {
-                  final days = int.tryParse(value);
-                  if (days != null) {
-                    widget.controller.setLogRetentionDaysDraft(days);
-                  }
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              key: const Key('saveDesktopIntegrationButton'),
-              onPressed: state.busy ? null : widget.controller.saveSettings,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('保存后台与诊断设置'),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '便携版未使用 MSIX 包身份：通知历史查询和撤销受 Windows 限制；应用退出后点击遗留 toast 的拉起行为需人工 smoke。',
+              '配色会立即保存，并同步调整 Windows 标题栏。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<ThemeMode>(
+              key: const Key('themeModeSwitch'),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment<ThemeMode>(
+                  value: ThemeMode.light,
+                  icon: Icon(Icons.light_mode_outlined),
+                  label: Text('浅色'),
+                ),
+                ButtonSegment<ThemeMode>(
+                  value: ThemeMode.dark,
+                  icon: Icon(Icons.dark_mode_outlined),
+                  label: Text('深色'),
+                ),
+                ButtonSegment<ThemeMode>(
+                  value: ThemeMode.system,
+                  icon: Icon(Icons.brightness_auto_outlined),
+                  label: Text('跟随系统'),
+                ),
+              ],
+              selected: <ThemeMode>{widget.themeMode},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  widget.onThemeModeChanged(selection.first);
+                }
+              },
             ),
           ],
         ),
@@ -1345,7 +1509,7 @@ class _SettingsPageState extends State<_SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerLowest,
             border: Border(
@@ -1358,10 +1522,10 @@ class _SettingsPageState extends State<_SettingsPage> {
               Text('设置', style: theme.textTheme.headlineMedium),
               const SizedBox(height: 4),
               Text(
-                '按子页面分别配置存储与账号、自动同步调度、桌面集成与诊断日志。',
+                '按子页面分别配置存储与账号、自动同步调度、外观、桌面集成与诊断日志。',
                 style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               SegmentedButton<_SettingsSubPage>(
                 key: const Key('settingsSubPageSwitch'),
                 segments: const [
@@ -1377,8 +1541,8 @@ class _SettingsPageState extends State<_SettingsPage> {
                   ),
                   ButtonSegment<_SettingsSubPage>(
                     value: _SettingsSubPage.desktop,
-                    icon: Icon(Icons.desktop_windows_outlined),
-                    label: Text('系统集成'),
+                    icon: Icon(Icons.palette_outlined),
+                    label: Text('外观与系统'),
                   ),
                   ButtonSegment<_SettingsSubPage>(
                     value: _SettingsSubPage.logs,
@@ -1398,7 +1562,7 @@ class _SettingsPageState extends State<_SettingsPage> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 980),
               child: switch (_subPage) {
@@ -1409,10 +1573,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '目录与下载设置',
-                            style: theme.textTheme.headlineSmall,
-                          ),
+                          Text('目录与下载设置', style: theme.textTheme.headlineSmall),
                           const SizedBox(height: 8),
                           Text(
                             '目录设置保存在程序目录的 data 文件夹中，不会在媒体库根目录内写入配置或临时文件。',
@@ -1454,162 +1615,163 @@ class _SettingsPageState extends State<_SettingsPage> {
                           ),
                           const SizedBox(height: 24),
                           Text('下载资源限制', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        Text(
-                          '默认同时下载 1 个作品、每个作品并发 2 个文件、失败重试 3 次且不限速。',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 16,
-                          runSpacing: 16,
-                          children: [
-                            SizedBox(
-                              width: 220,
-                              child: TextField(
-                                key: const Key('maxConcurrentWorksField'),
-                                controller: _maxConcurrentWorksController,
-                                enabled: !state.busy,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  labelText: '同时下载的 Work 数',
-                                  helperText: '1 到 8',
-                                ),
-                                onChanged: widget
-                                    .controller
-                                    .setMaxConcurrentWorksDraft,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 220,
-                              child: TextField(
-                                key: const Key('filesPerWorkField'),
-                                controller: _filesPerWorkController,
-                                enabled: !state.busy,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  labelText: '每个 Work 并行文件数',
-                                  helperText: '1 到 16',
-                                ),
-                                onChanged:
-                                    widget.controller.setFilesPerWorkDraft,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 220,
-                              child: TextField(
-                                key: const Key('downloadTimeoutField'),
-                                controller: _timeoutSecondsController,
-                                enabled: !state.busy,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  labelText: '网络超时（秒）',
-                                  helperText: '1 到 3600',
-                                ),
-                                onChanged:
-                                    widget.controller.setTimeoutSecondsDraft,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 220,
-                              child: TextField(
-                                key: const Key('speedLimitField'),
-                                controller: _speedLimitController,
-                                enabled: !state.busy,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  labelText: '限速（字节/秒）',
-                                  helperText: '0 表示不限速',
-                                ),
-                                onChanged: widget
-                                    .controller
-                                    .setSpeedLimitBytesPerSecondDraft,
-                              ),
-                            ),
-                            SizedBox(
-                              width: 220,
-                              child: TextField(
-                                key: const Key('maxRetriesField'),
-                                controller: _maxRetriesController,
-                                enabled: !state.busy,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  border: OutlineInputBorder(),
-                                  labelText: '最大重试次数',
-                                  helperText: '0 到 10',
-                                ),
-                                onChanged: widget.controller.setMaxRetriesDraft,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 16,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              key: const Key('saveSettingsButton'),
-                              onPressed: state.busy
-                                  ? null
-                                  : widget.controller.saveSettings,
-                              icon: state.busy
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.save_outlined),
-                              label: const Text('保存设置'),
-                            ),
-                            if (state.notice != null)
-                              Text(
-                                state.notice!,
-                                style: TextStyle(
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                          ],
-                        ),
-                        if (state.settingsError != null) ...[
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 8),
                           Text(
-                            state.settingsError!,
-                            style: TextStyle(color: theme.colorScheme.error),
+                            '默认同时下载 1 个作品、每个作品并发 2 个文件、失败重试 3 次且不限速。',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 16,
+                            runSpacing: 16,
+                            children: [
+                              SizedBox(
+                                width: 220,
+                                child: TextField(
+                                  key: const Key('maxConcurrentWorksField'),
+                                  controller: _maxConcurrentWorksController,
+                                  enabled: !state.busy,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    labelText: '同时下载的 Work 数',
+                                    helperText: '1 到 8',
+                                  ),
+                                  onChanged: widget
+                                      .controller
+                                      .setMaxConcurrentWorksDraft,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 220,
+                                child: TextField(
+                                  key: const Key('filesPerWorkField'),
+                                  controller: _filesPerWorkController,
+                                  enabled: !state.busy,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    labelText: '每个 Work 并行文件数',
+                                    helperText: '1 到 16',
+                                  ),
+                                  onChanged:
+                                      widget.controller.setFilesPerWorkDraft,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 220,
+                                child: TextField(
+                                  key: const Key('downloadTimeoutField'),
+                                  controller: _timeoutSecondsController,
+                                  enabled: !state.busy,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    labelText: '网络超时（秒）',
+                                    helperText: '1 到 3600',
+                                  ),
+                                  onChanged:
+                                      widget.controller.setTimeoutSecondsDraft,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 220,
+                                child: TextField(
+                                  key: const Key('speedLimitField'),
+                                  controller: _speedLimitController,
+                                  enabled: !state.busy,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    labelText: '限速（字节/秒）',
+                                    helperText: '0 表示不限速',
+                                  ),
+                                  onChanged: widget
+                                      .controller
+                                      .setSpeedLimitBytesPerSecondDraft,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 220,
+                                child: TextField(
+                                  key: const Key('maxRetriesField'),
+                                  controller: _maxRetriesController,
+                                  enabled: !state.busy,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    labelText: '最大重试次数',
+                                    helperText: '0 到 10',
+                                  ),
+                                  onChanged:
+                                      widget.controller.setMaxRetriesDraft,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 16,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                key: const Key('saveSettingsButton'),
+                                onPressed: state.busy
+                                    ? null
+                                    : widget.controller.saveSettings,
+                                icon: state.busy
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.save_outlined),
+                                label: const Text('保存设置'),
+                              ),
+                              if (state.notice != null)
+                                Text(
+                                  state.notice!,
+                                  style: TextStyle(
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (state.settingsError != null) ...[
+                            const SizedBox(height: 16),
+                            Text(
+                              state.settingsError!,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ],
+                          const SizedBox(height: 32),
+                          const Divider(),
+                          const SizedBox(height: 16),
+                          Text('应用数据', style: theme.textTheme.titleMedium),
+                          const SizedBox(height: 8),
+                          _PathRow(label: '数据目录', value: state.dataDirectory),
+                          _PathRow(label: '临时目录', value: state.tempDirectory),
+                          _PathRow(
+                            label: 'SQLite 数据库',
+                            value: state.databasePath,
                           ),
                         ],
-                        const SizedBox(height: 32),
-                        const Divider(),
-                        const SizedBox(height: 16),
-                        Text('应用数据', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 8),
-                        _PathRow(label: '数据目录', value: state.dataDirectory),
-                        _PathRow(label: '临时目录', value: state.tempDirectory),
-                        _PathRow(
-                          label: 'SQLite 数据库',
-                          value: state.databasePath,
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 24),
-                  SizedBox(
-                    width: 320,
-                    child: _AccountSection(
-                      controller: widget.controller,
-                      state: state,
-                      nameController: _accountNameController,
-                      passwordController: _accountPasswordController,
+                    const SizedBox(width: 24),
+                    SizedBox(
+                      width: 320,
+                      child: _AccountSection(
+                        controller: widget.controller,
+                        state: state,
+                        nameController: _accountNameController,
+                        passwordController: _accountPasswordController,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
                 _SettingsSubPage.schedule => _buildAutomaticScheduleSection(
                   context,
                   state,
@@ -1645,7 +1807,10 @@ class _LogEntryTile extends StatelessWidget {
     final color = switch (entry.level) {
       LogLevel.debug => theme.colorScheme.onSurfaceVariant,
       LogLevel.info => theme.colorScheme.primary,
-      LogLevel.warning => Colors.orange.shade800,
+      LogLevel.warning =>
+        theme.brightness == Brightness.dark
+            ? Colors.orange.shade300
+            : Colors.orange.shade800,
       LogLevel.error => theme.colorScheme.error,
     };
     final localTime = entry.occurredAtUtc.toLocal();

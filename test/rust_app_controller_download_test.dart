@@ -7,6 +7,7 @@ import 'package:asmr_sync/app/rust_app_controller.dart';
 import 'package:asmr_sync/src/rust/api.dart' as bridge;
 
 class FakeDownloadGateway implements DownloadGateway {
+  bool clearQueuesCalled = false;
   final StreamController<DownloadTaskView> _events =
       StreamController<DownloadTaskView>.broadcast();
 
@@ -125,6 +126,11 @@ class FakeDownloadGateway implements DownloadGateway {
       errorCode: 'download_cancelled',
       errorMessage: '下载已取消，暂存文件已保留。',
     );
+  }
+
+  @override
+  Future<void> clearQueues() async {
+    clearQueuesCalled = true;
   }
 
   void emit(DownloadTaskView value) {
@@ -842,7 +848,7 @@ void main() {
   });
 
   test(
-    'unknown bridge error codes use a Chinese fallback instead of raw text',
+    'unknown bridge errors use a Chinese fallback without exposing codes',
     () async {
       final gateway = FakeDownloadGateway()
         ..startError = bridge.AppError(
@@ -867,8 +873,11 @@ void main() {
         controller.state.downloadError,
         isNot(contains('Unexpected English bridge failure')),
       );
-      expect(controller.state.downloadError, contains('操作失败'));
-      expect(controller.state.downloadError, contains('future_unmapped_error'));
+      expect(controller.state.downloadError, '操作失败，请稍后重试。');
+      expect(
+        controller.state.downloadError,
+        isNot(contains('future_unmapped_error')),
+      );
     },
   );
 

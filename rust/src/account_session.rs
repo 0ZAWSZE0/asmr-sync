@@ -21,7 +21,8 @@ impl AccountSession {
     pub(crate) fn restore(
         api: Arc<dyn AsmrOneApi>,
         credential_vault: Arc<dyn CredentialVault>,
-    ) -> Result<Self, AppError> {
+    ) -> Result<(Self, Option<AppError>), AppError> {
+        let mut validation_warning = None;
         let (view, credentials) = match credential_vault.read_token()? {
             None => (AccountView::logged_out(), None),
             Some(token) => match api.current_user(&token) {
@@ -40,15 +41,25 @@ impl AccountSession {
                     credential_vault.delete_token()?;
                     (AccountView::login_expired(), None)
                 }
-                Err(error) => return Err(map_api_error(error)),
+                Err(error) => {
+                    // A temporary network or upstream failure must not prevent the
+                    // portable app from opening. Keep the stored token in the vault
+                    // so a later restart can restore the session after connectivity
+                    // returns, but require a fresh login for this process.
+                    validation_warning = Some(map_api_error(error));
+                    (AccountView::logged_out(), None)
+                }
             },
         };
-        Ok(Self {
-            api,
-            credential_vault,
-            view: Mutex::new(view),
-            credentials: Mutex::new(credentials),
-        })
+        Ok((
+            Self {
+                api,
+                credential_vault,
+                view: Mutex::new(view),
+                credentials: Mutex::new(credentials),
+            },
+            validation_warning,
+        ))
     }
 
     pub(crate) fn view(&self) -> AccountView {

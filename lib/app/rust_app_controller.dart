@@ -5,6 +5,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import '../desktop/auto_start_manager.dart';
 import '../desktop/desktop_ports.dart';
+import '../discovery/downloaded_work_lookup.dart';
 import '../logs/rust_log_repository.dart';
 import '../notifications/notification_policy.dart';
 import '../notifications/rust_notification_delivery_store.dart';
@@ -14,6 +15,7 @@ import '../ui/formatters.dart';
 import 'app_controller.dart';
 import 'bridge_error_messages.dart';
 import 'download_event_shutdown.dart';
+import 'download_speed_tracker.dart';
 
 abstract interface class DownloadGateway {
   Future<Stream<DownloadTaskView>> events();
@@ -36,6 +38,8 @@ abstract interface class DownloadGateway {
   Future<DownloadTaskView> cancel(String taskId);
 
   Future<DownloadTaskView> cleanupStaging(String taskId);
+
+  Future<void> clearQueues();
 }
 
 abstract interface class AutomaticSourceGateway {
@@ -102,13 +106,6 @@ abstract interface class AutomaticScheduleGateway {
   Future<AutomaticScheduleStatus> syncNow();
 }
 
-class _DownloadSample {
-  const _DownloadSample({required this.bytes, required this.at});
-
-  final int bytes;
-  final DateTime at;
-}
-
 class RustAppController extends AppController implements DesktopLifecycle {
   RustAppController({
     DownloadGateway? downloadGateway,
@@ -173,7 +170,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
   bool _shuttingDown = false;
   int _authEpoch = 0;
   DownloadTaskView? _latestDownloadTask;
-  final Map<String, _DownloadSample> _downloadSamples = {};
+  final DownloadSpeedTracker _downloadSpeedTracker = DownloadSpeedTracker();
+  final DownloadedWorkLookup _downloadedWorkLookup =
+      const DownloadedWorkLookup();
 
   @override
   AppState get state => _state;
@@ -1422,6 +1421,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
           autoStartStatusMessage: autoStartStatus?.message,
         ),
       );
+      await _refreshDownloadedMarkers();
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
@@ -1467,17 +1467,26 @@ class RustAppController extends AppController implements DesktopLifecycle {
       return;
     }
     _setState(_state.copyWith(discoveryFeed: feed));
-    if (feed == DiscoveryFeedKind.popular &&
+    final shouldLoad = switch (feed) {
+      DiscoveryFeedKind.popular =>
         _state.popularWorks.isEmpty &&
-        !_state.popularBusy &&
-        _state.popularError == null) {
-      unawaited(loadPopularWorks());
-    } else if (feed == DiscoveryFeedKind.recommended &&
+            !_state.popularBusy &&
+            _state.popularError == null,
+      DiscoveryFeedKind.recommended =>
         _state.recommendedWorks.isEmpty &&
-        !_state.recommendedBusy &&
-        _state.recommendedError == null) {
-      unawaited(loadRecommendedWorks());
+            !_state.recommendedBusy &&
+            _state.recommendedError == null,
+      DiscoveryFeedKind.allWorks =>
+        _state.allWorks.isEmpty && !_state.allBusy && _state.allError == null,
+    };
+    if (!shouldLoad) {
+      return;
     }
+    unawaited(switch (feed) {
+      DiscoveryFeedKind.popular => loadPopularWorks(),
+      DiscoveryFeedKind.recommended => loadRecommendedWorks(),
+      DiscoveryFeedKind.allWorks => loadAllWorks(),
+    });
   }
 
   @override
@@ -1486,10 +1495,13 @@ class RustAppController extends AppController implements DesktopLifecycle {
       return;
     }
     _setState(_state.copyWith(discoverySubtitleOnly: value));
-    if (_state.discoveryFeed == DiscoveryFeedKind.popular) {
-      await loadPopularWorks(refresh: true);
-    } else {
-      await loadRecommendedWorks(refresh: true);
+    switch (_state.discoveryFeed) {
+      case DiscoveryFeedKind.popular:
+        return loadPopularWorks(refresh: true);
+      case DiscoveryFeedKind.recommended:
+        return loadRecommendedWorks(refresh: true);
+      case DiscoveryFeedKind.allWorks:
+        return loadAllWorks(refresh: true);
     }
   }
 
@@ -1500,6 +1512,10 @@ class RustAppController extends AppController implements DesktopLifecycle {
   @override
   Future<void> loadRecommendedWorks({bool refresh = false}) =>
       _loadDiscoveryFeed(DiscoveryFeedKind.recommended, refresh: refresh);
+
+  @override
+  Future<void> loadAllWorks({bool refresh = false}) =>
+      _loadDiscoveryFeed(DiscoveryFeedKind.allWorks, refresh: refresh);
 
   @override
   Future<void> submitDiscovery() async {
@@ -1965,6 +1981,67 @@ class RustAppController extends AppController implements DesktopLifecycle {
     );
   }
 
+  @override
+  Future<void> clearQueues() async {
+    if (_state.queuesClearing || _state.automaticSyncRunning) {
+      return;
+    }
+    if (_state.downloadTasks.any((task) => task.isRunning) ||
+        (_state.downloadTask?.isRunning ?? false)) {
+      _setState(
+        _state.copyWith(automaticCandidateError: '请先暂停或取消正在运行的下载，再清空队列。'),
+      );
+      return;
+    }
+    final gateway = _downloadGateway ??= _application == null
+        ? null
+        : RustDownloadGateway(_application!);
+    if (gateway == null) {
+      _setState(_state.copyWith(automaticCandidateError: '应用尚未成功初始化，无法清空队列。'));
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        queuesClearing: true,
+        clearAutomaticCandidateError: true,
+        clearDownloadError: true,
+      ),
+    );
+    try {
+      await gateway.clearQueues();
+      _latestDownloadTask = null;
+      _setState(
+        _state.copyWith(
+          downloadTasks: const <DownloadTaskView>[],
+          clearDownloadTask: true,
+          automaticCandidateQueue: const <AutomaticCandidateQueueItem>[],
+          automaticCandidateSkipped: const <AutomaticCandidateSkip>[],
+          automaticCandidateSources: const <AutomaticSourceResult>[],
+          queuesClearing: false,
+          clearAutomaticCandidateError: true,
+          clearDownloadError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          queuesClearing: false,
+          automaticCandidateError: localizedBridgeError(error.code),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          queuesClearing: false,
+          automaticCandidateError: unexpectedOperationMessage(
+            error,
+            fallback: '清空队列失败，请稍后重试。',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _performDownloadTaskAction(
     String taskId, {
     required String operation,
@@ -2045,25 +2122,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
   }
 
   DownloadTaskView _withMeasuredSpeed(DownloadTaskView task) {
-    final now = DateTime.now();
-    final previous = _downloadSamples[task.taskId];
-    var speed = 0;
-    if (task.state == DownloadTaskState.downloading && previous != null) {
-      final elapsedMs = now.difference(previous.at).inMilliseconds;
-      final delta = task.transferredBytes - previous.bytes;
-      if (elapsedMs > 0 && delta > 0) {
-        speed = ((delta * 1000) / elapsedMs).round();
-      }
-    }
-    if (task.state == DownloadTaskState.downloading) {
-      _downloadSamples[task.taskId] = _DownloadSample(
-        bytes: task.transferredBytes,
-        at: now,
-      );
-    } else {
-      _downloadSamples.remove(task.taskId);
-    }
-    return task.withSpeedBytesPerSecond(speed);
+    return task.withSpeedBytesPerSecond(_downloadSpeedTracker.speedFor(task));
   }
 
   Future<void> _ensureDownloadEvents(DownloadGateway gateway) async {
@@ -2094,6 +2153,11 @@ class RustAppController extends AppController implements DesktopLifecycle {
         (previousTask?.taskId != task.taskId ||
             previousTask?.state != DownloadTaskState.failed)) {
       unawaited(_notifyTaskFailure(task));
+    }
+    if (task.state == DownloadTaskState.completed &&
+        (previousTask?.taskId != task.taskId ||
+            previousTask?.state != DownloadTaskState.completed)) {
+      unawaited(_refreshDownloadedMarkers());
     }
     final candidateQueue = _applyAutomaticCandidateTask(task);
     final current = _state.downloadTask;
@@ -2196,6 +2260,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
 
   @override
   void dispose() {
+    _shuttingDown = true;
     _automaticSchedulePoll?.cancel();
     _downloadEventsSubscription?.cancel();
     super.dispose();
@@ -2269,49 +2334,82 @@ class RustAppController extends AppController implements DesktopLifecycle {
     DiscoveryFeedKind feed, {
     required bool refresh,
   }) async {
-    final isPopular = feed == DiscoveryFeedKind.popular;
-    final currentlyBusy = isPopular ? _state.popularBusy : _state.recommendedBusy;
+    final currentlyBusy = switch (feed) {
+      DiscoveryFeedKind.popular => _state.popularBusy,
+      DiscoveryFeedKind.recommended => _state.recommendedBusy,
+      DiscoveryFeedKind.allWorks => _state.allBusy,
+    };
     if (currentlyBusy) {
       return;
     }
+
     final application = _application;
     if (application == null) {
-      _setState(
-        isPopular
-            ? _state.copyWith(popularError: '应用尚未成功初始化，无法加载热门作品。')
-            : _state.copyWith(recommendedError: '应用尚未成功初始化，无法加载推荐作品。'),
-      );
+      final message = switch (feed) {
+        DiscoveryFeedKind.popular => '应用尚未成功初始化，无法加载热门作品。',
+        DiscoveryFeedKind.recommended => '应用尚未成功初始化，无法加载推荐作品。',
+        DiscoveryFeedKind.allWorks => '应用尚未成功初始化，无法加载全部作品。',
+      };
+      _setState(switch (feed) {
+        DiscoveryFeedKind.popular => _state.copyWith(popularError: message),
+        DiscoveryFeedKind.recommended => _state.copyWith(
+          recommendedError: message,
+        ),
+        DiscoveryFeedKind.allWorks => _state.copyWith(allError: message),
+      });
       return;
     }
 
-    final currentPage = isPopular ? _state.popularPage : _state.recommendedPage;
+    final currentPage = switch (feed) {
+      DiscoveryFeedKind.popular => _state.popularPage,
+      DiscoveryFeedKind.recommended => _state.recommendedPage,
+      DiscoveryFeedKind.allWorks => _state.allPage,
+    };
     final nextPage = refresh || currentPage <= 0 ? 1 : currentPage + 1;
     final subtitleOnly = _state.discoverySubtitleOnly;
 
-    _setState(
-      isPopular
-          ? _state.copyWith(popularBusy: true, clearPopularError: true)
-          : _state.copyWith(
-              recommendedBusy: true,
-              recommendedLoginRequired: false,
-              clearRecommendedError: true,
-            ),
-    );
+    _setState(switch (feed) {
+      DiscoveryFeedKind.popular => _state.copyWith(
+        popularBusy: true,
+        clearPopularError: true,
+      ),
+      DiscoveryFeedKind.recommended => _state.copyWith(
+        recommendedBusy: true,
+        recommendedLoginRequired: false,
+        clearRecommendedError: true,
+      ),
+      DiscoveryFeedKind.allWorks => _state.copyWith(
+        allBusy: true,
+        clearAllError: true,
+      ),
+    });
 
     try {
-      final fetched = isPopular
-          ? await application.browsePopularWorks(
-              page: nextPage,
-              subtitleOnly: subtitleOnly,
-            )
-          : await application.browseRecommendedWorks(
-              page: nextPage,
-              subtitleOnly: subtitleOnly,
-            );
-      final mapped = fetched.map(_summaryView).toList(growable: false);
+      final fetched = switch (feed) {
+        DiscoveryFeedKind.popular => await application.browsePopularWorks(
+          page: nextPage,
+          subtitleOnly: subtitleOnly,
+        ),
+        DiscoveryFeedKind.recommended =>
+          await application.browseRecommendedWorks(
+            page: nextPage,
+            subtitleOnly: subtitleOnly,
+          ),
+        DiscoveryFeedKind.allWorks => await application.browseAllWorks(
+          page: nextPage,
+          subtitleOnly: subtitleOnly,
+        ),
+      };
+      final mapped = await _markDownloadedWorks(
+        fetched.map(_summaryView).toList(growable: false),
+      );
       final existing = refresh || nextPage == 1
           ? const <WorkSummaryView>[]
-          : (isPopular ? _state.popularWorks : _state.recommendedWorks);
+          : switch (feed) {
+              DiscoveryFeedKind.popular => _state.popularWorks,
+              DiscoveryFeedKind.recommended => _state.recommendedWorks,
+              DiscoveryFeedKind.allWorks => _state.allWorks,
+            };
       final seenIds = existing.map((item) => item.workId).toSet();
       final merged = <WorkSummaryView>[
         ...existing,
@@ -2320,55 +2418,77 @@ class RustAppController extends AppController implements DesktopLifecycle {
       ];
       final hasMore = mapped.length >= 20;
 
-      _setState(
-        isPopular
-            ? _state.copyWith(
-                popularBusy: false,
-                popularWorks: merged,
-                popularPage: nextPage,
-                popularHasMore: hasMore,
-                clearPopularError: true,
-              )
-            : _state.copyWith(
-                recommendedBusy: false,
-                recommendedWorks: merged,
-                recommendedPage: nextPage,
-                recommendedHasMore: hasMore,
-                recommendedLoginRequired: false,
-                clearRecommendedError: true,
-              ),
-      );
+      _setState(switch (feed) {
+        DiscoveryFeedKind.popular => _state.copyWith(
+          popularBusy: false,
+          popularWorks: merged,
+          popularPage: nextPage,
+          popularHasMore: hasMore,
+          clearPopularError: true,
+        ),
+        DiscoveryFeedKind.recommended => _state.copyWith(
+          recommendedBusy: false,
+          recommendedWorks: merged,
+          recommendedPage: nextPage,
+          recommendedHasMore: hasMore,
+          recommendedLoginRequired: false,
+          clearRecommendedError: true,
+        ),
+        DiscoveryFeedKind.allWorks => _state.copyWith(
+          allBusy: false,
+          allWorks: merged,
+          allPage: nextPage,
+          allHasMore: hasMore,
+          clearAllError: true,
+        ),
+      });
     } on bridge.AppError catch (error) {
-      final isLoginRequired = !isPopular && error.code == 'login_required';
-      _setState(
-        isPopular
-            ? _state.copyWith(
-                popularBusy: false,
-                popularError: discoveryBridgeErrorMessage(error),
-              )
-            : _state.copyWith(
-                recommendedBusy: false,
-                recommendedLoginRequired: isLoginRequired,
-                recommendedError: isLoginRequired
-                    ? null
-                    : discoveryBridgeErrorMessage(error),
-                accountStatus:
-                    isLoginRequired &&
-                        _state.accountStatus == AccountStatus.authenticated
-                    ? AccountStatus.loginExpired
-                    : null,
-              ),
-      );
+      final isLoginRequired =
+          feed == DiscoveryFeedKind.recommended &&
+          error.code == 'login_required';
+      _setState(switch (feed) {
+        DiscoveryFeedKind.popular => _state.copyWith(
+          popularBusy: false,
+          popularError: discoveryBridgeErrorMessage(error),
+        ),
+        DiscoveryFeedKind.recommended => _state.copyWith(
+          recommendedBusy: false,
+          recommendedLoginRequired: isLoginRequired,
+          recommendedError: isLoginRequired
+              ? null
+              : discoveryBridgeErrorMessage(error),
+          accountStatus:
+              isLoginRequired &&
+                  _state.accountStatus == AccountStatus.authenticated
+              ? AccountStatus.loginExpired
+              : null,
+        ),
+        DiscoveryFeedKind.allWorks => _state.copyWith(
+          allBusy: false,
+          allError: discoveryBridgeErrorMessage(error),
+        ),
+      });
     } catch (error) {
-      final message = unexpectedOperationMessage(
-        error,
-        fallback: isPopular ? '加载热门作品失败，请稍后重试。' : '加载推荐作品失败，请稍后重试。',
-      );
-      _setState(
-        isPopular
-            ? _state.copyWith(popularBusy: false, popularError: message)
-            : _state.copyWith(recommendedBusy: false, recommendedError: message),
-      );
+      final fallback = switch (feed) {
+        DiscoveryFeedKind.popular => '加载热门作品失败，请稍后重试。',
+        DiscoveryFeedKind.recommended => '加载推荐作品失败，请稍后重试。',
+        DiscoveryFeedKind.allWorks => '加载全部作品失败，请稍后重试。',
+      };
+      final message = unexpectedOperationMessage(error, fallback: fallback);
+      _setState(switch (feed) {
+        DiscoveryFeedKind.popular => _state.copyWith(
+          popularBusy: false,
+          popularError: message,
+        ),
+        DiscoveryFeedKind.recommended => _state.copyWith(
+          recommendedBusy: false,
+          recommendedError: message,
+        ),
+        DiscoveryFeedKind.allWorks => _state.copyWith(
+          allBusy: false,
+          allError: message,
+        ),
+      });
     }
   }
 
@@ -2378,11 +2498,14 @@ class RustAppController extends AppController implements DesktopLifecycle {
   ) async {
     try {
       final works = await application.searchWorks(query: query);
+      final results = await _markDownloadedWorks(
+        works.map(_summaryView).toList(growable: false),
+      );
       _setState(
         _state.copyWith(
           discoveryBusy: false,
           discoverySearchPerformed: true,
-          searchResults: works.map(_summaryView).toList(growable: false),
+          searchResults: results,
           clearDiscoveryError: true,
           clearSelectedWork: true,
         ),
@@ -2504,6 +2627,45 @@ class RustAppController extends AppController implements DesktopLifecycle {
       accountUserName: snapshot.account.userName,
       clearAccountUserName: snapshot.account.userName == null,
       clearAccountError: true,
+    );
+  }
+
+  Future<List<WorkSummaryView>> _markDownloadedWorks(
+    List<WorkSummaryView> works,
+  ) async {
+    if (works.isEmpty) {
+      return works;
+    }
+    final downloaded = await _downloadedWorkLookup.findDownloaded(
+      libraryRoot: _state.libraryRoot,
+      workIds: works.map((work) => work.workId),
+    );
+    return [
+      for (final work in works)
+        work.copyWith(isDownloaded: downloaded.contains(work.workId)),
+    ];
+  }
+
+  Future<void> _refreshDownloadedMarkers() async {
+    if (_shuttingDown) {
+      return;
+    }
+    final marked = await Future.wait([
+      _markDownloadedWorks(_state.popularWorks),
+      _markDownloadedWorks(_state.recommendedWorks),
+      _markDownloadedWorks(_state.allWorks),
+      _markDownloadedWorks(_state.searchResults),
+    ]);
+    if (_shuttingDown) {
+      return;
+    }
+    _setState(
+      _state.copyWith(
+        popularWorks: marked[0],
+        recommendedWorks: marked[1],
+        allWorks: marked[2],
+        searchResults: marked[3],
+      ),
     );
   }
 
@@ -2762,6 +2924,9 @@ class RustDownloadGateway implements DownloadGateway {
     final task = await _application.cleanupDownloadStaging(taskId: taskId);
     return _mapDownloadTask(task);
   }
+
+  @override
+  Future<void> clearQueues() => _application.clearQueues();
 }
 
 bridge.WorkDetail _bridgeWork(WorkDetailView work) {
@@ -3381,6 +3546,7 @@ AutomaticSourceKind _automaticSourceKind(bridge.AutomaticSourceKind kind) {
   return switch (kind) {
     bridge.AutomaticSourceKind.popular => AutomaticSourceKind.popular,
     bridge.AutomaticSourceKind.recommended => AutomaticSourceKind.recommended,
+    bridge.AutomaticSourceKind.allWorks => AutomaticSourceKind.allWorks,
     bridge.AutomaticSourceKind.playlist => AutomaticSourceKind.playlist,
     bridge.AutomaticSourceKind.savedSearch => AutomaticSourceKind.savedSearch,
   };
@@ -3392,6 +3558,7 @@ bridge.AutomaticSourceKind _bridgeAutomaticSourceKind(
   return switch (kind) {
     AutomaticSourceKind.popular => bridge.AutomaticSourceKind.popular,
     AutomaticSourceKind.recommended => bridge.AutomaticSourceKind.recommended,
+    AutomaticSourceKind.allWorks => bridge.AutomaticSourceKind.allWorks,
     AutomaticSourceKind.playlist => bridge.AutomaticSourceKind.playlist,
     AutomaticSourceKind.savedSearch => bridge.AutomaticSourceKind.savedSearch,
   };

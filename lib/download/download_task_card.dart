@@ -167,13 +167,16 @@ class DownloadTaskCard extends StatelessWidget {
 }
 
 Color _stateColor(ThemeData theme, DownloadTaskState state) {
+  final isDark = theme.brightness == Brightness.dark;
   return switch (state) {
-    DownloadTaskState.completed => Colors.green.shade700,
+    DownloadTaskState.completed =>
+      isDark ? Colors.green.shade300 : Colors.green.shade700,
     DownloadTaskState.failed => theme.colorScheme.error,
     DownloadTaskState.paused ||
     DownloadTaskState.cancelled => theme.colorScheme.onSurfaceVariant,
     DownloadTaskState.finalizing ||
-    DownloadTaskState.cancelling => Colors.orange.shade800,
+    DownloadTaskState.cancelling =>
+      isDark ? Colors.orange.shade300 : Colors.orange.shade800,
     DownloadTaskState.queued ||
     DownloadTaskState.preparing ||
     DownloadTaskState.downloading => theme.colorScheme.primary,

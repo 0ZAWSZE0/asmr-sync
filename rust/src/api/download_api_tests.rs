@@ -62,11 +62,8 @@ impl DownloadFixture {
             Arc::new(EmptyCredentialVault),
         )
         .expect("application should initialize");
-        api.save_settings(
-            library_root.to_string_lossy().into_owned(),
-            String::new(),
-        )
-        .expect("library settings should be accepted");
+        api.save_settings(library_root.to_string_lossy().into_owned(), String::new())
+            .expect("library settings should be accepted");
         Self {
             _program_dir: program_dir,
             library_root,
@@ -2249,12 +2246,79 @@ fn a_second_download_for_the_same_work_is_rejected_while_staging_is_owned() {
     assert_eq!(error.code, "staging_work_exists");
     assert!(error.message.contains(&first.task_id));
 
+    wait_for_task(&fixture.api, &first.task_id, |task| {
+        task.staging_path
+            .as_deref()
+            .is_some_and(|path| Path::new(path).is_dir())
+    });
+
     fixture
         .api
         .cancel_download(first.task_id.clone())
         .expect("first task should cancel");
     let cancelled = wait_for_terminal(&fixture.api, &first.task_id);
     assert!(Path::new(cancelled.staging_path.as_deref().expect("staging path")).is_dir());
+}
+
+#[test]
+fn clearing_queues_rejects_active_downloads_and_preserves_staging_for_terminal_tasks() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/clear-queue.mp3");
+        then.status(200)
+            .delay(Duration::from_millis(500))
+            .body("clear");
+    });
+    let fixture = DownloadFixture::new();
+    let started = fixture
+        .api
+        .start_manual_download(work(vec![entry(
+            "clear-queue.mp3",
+            "clear-queue.mp3",
+            0,
+            false,
+            5,
+            Some(format!("{}/clear-queue.mp3", server.base_url())),
+        )]))
+        .expect("valid Work should start");
+    wait_for_task(&fixture.api, &started.task_id, |task| {
+        task.state == DownloadTaskState::Downloading
+    });
+
+    let error = fixture
+        .api
+        .clear_queues()
+        .expect_err("active downloads must block queue clearing");
+    assert_eq!(error.code, "download_queue_active");
+
+    fixture
+        .api
+        .cancel_download(started.task_id.clone())
+        .expect("active task should cancel");
+    let cancelled = wait_for_terminal(&fixture.api, &started.task_id);
+    let staging_path = PathBuf::from(
+        cancelled
+            .staging_path
+            .as_deref()
+            .expect("cancelled task keeps a staging path"),
+    );
+    assert!(staging_path.is_dir());
+
+    fixture
+        .api
+        .clear_queues()
+        .expect("terminal download queue should clear");
+    assert!(fixture.api.download_tasks().is_empty());
+    assert!(
+        staging_path.is_dir(),
+        "clearing queue records must not delete staged files"
+    );
+    let database_path = fixture.api.snapshot().database_path;
+    let connection = rusqlite::Connection::open(database_path).expect("queue database");
+    let persisted: i64 = connection
+        .query_row("SELECT COUNT(*) FROM download_tasks", [], |row| row.get(0))
+        .expect("download task count");
+    assert_eq!(persisted, 0);
 }
 
 #[test]

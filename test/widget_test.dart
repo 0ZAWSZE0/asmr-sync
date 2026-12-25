@@ -40,6 +40,7 @@ class FakeAppController extends AppController {
   AutomaticSourcePreview? automaticPreviewResult;
   int previewAutomaticSourcesCalls = 0;
   int refreshAutomaticCandidatesCalls = 0;
+  int clearQueuesCalls = 0;
   String? deletedPendingCandidateQueueId;
   String? downloadedAutomaticCandidateQueueId;
   String? pausedDownloadTaskId;
@@ -417,6 +418,22 @@ class FakeAppController extends AppController {
   }
 
   @override
+  Future<void> clearQueues() async {
+    clearQueuesCalls++;
+    _state = _state.copyWith(
+      downloadTasks: const <DownloadTaskView>[],
+      clearDownloadTask: true,
+      automaticCandidateQueue: const <AutomaticCandidateQueueItem>[],
+      automaticCandidateSkipped: const <AutomaticCandidateSkip>[],
+      automaticCandidateSources: const <AutomaticSourceResult>[],
+      queuesClearing: false,
+      clearAutomaticCandidateError: true,
+      clearDownloadError: true,
+    );
+    notifyListeners();
+  }
+
+  @override
   Future<void> deletePendingCandidate(String queueId) async {
     deletedPendingCandidateQueueId = queueId;
     _state = _state.copyWith(
@@ -616,7 +633,7 @@ void main() {
       app.theme?.textTheme.bodySmall?.fontFamilyFallback,
       contains('Microsoft YaHei'),
     );
-    expect(app.theme?.visualDensity, VisualDensity.standard);
+    expect(app.theme?.visualDensity, VisualDensity.compact);
     expect(app.theme?.textTheme.bodySmall?.fontSize, greaterThanOrEqualTo(13));
     expect(app.theme?.textTheme.bodyMedium?.fontSize, greaterThanOrEqualTo(15));
     expect(
@@ -823,6 +840,149 @@ void main() {
     expect(controller.retriedDownloadTaskId, 'failed-1');
   });
 
+  testWidgets('download queue paginates tasks ten per page', (tester) async {
+    final tasks = List<DownloadTaskView>.generate(
+      12,
+      (index) => downloadTaskFixture(
+        taskId: 'task-${(index + 1).toString().padLeft(2, '0')}',
+        workId: 'RJ0100${(index + 100).toString().padLeft(4, '0')}',
+        state: DownloadTaskState.queued,
+      ),
+    );
+    final controller = FakeAppController(
+      AppState(initialized: true, downloadTasks: tasks),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+
+    expect(find.text('第 1 / 2 页 · 共 12 个任务'), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-task-01')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-task-10')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-task-11')), findsNothing);
+    expect(find.byKey(const Key('downloadTask-task-12')), findsNothing);
+
+    final nextButton = find.byKey(const Key('downloadQueueNextPageButton'));
+    await tester.ensureVisible(nextButton);
+    await tester.tap(nextButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('第 2 / 2 页 · 共 12 个任务'), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-task-01')), findsNothing);
+    expect(find.byKey(const Key('downloadTask-task-11')), findsOneWidget);
+    expect(find.byKey(const Key('downloadTask-task-12')), findsOneWidget);
+  });
+
+  testWidgets(
+    'automatic candidate queue shows open work and paginates pending candidates',
+    (tester) async {
+      AutomaticCandidate candidate(int index) {
+        return AutomaticCandidate(
+          source: AutomaticSourceKind.popular,
+          sourceKey: 'popular',
+          sourceLabel: '热门',
+          sourceRank: index,
+          workId: 'RJ02${index.toString().padLeft(6, '0')}',
+          title: '分页候选 $index',
+          circle: 'Fixture circle',
+          coverUrl: '',
+          hasSubtitle: true,
+          tags: const [],
+          voiceActors: const [],
+          status: AutomaticCandidateStatus.included,
+          filterReasons: const [],
+          excludedFiles: const [],
+          estimatedSizeBytes: 1024,
+          sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+        );
+      }
+
+      AutomaticCandidateQueueItem item(
+        int queueId,
+        AutomaticCandidateQueueStatus status,
+      ) {
+        return AutomaticCandidateQueueItem(
+          queueId: queueId,
+          candidate: candidate(queueId),
+          status: status,
+          plannedPaths: const ['track.mp3'],
+          plannedCount: 1,
+          plannedSizeBytes: 1024,
+        );
+      }
+
+      final queue = <AutomaticCandidateQueueItem>[
+        item(100, AutomaticCandidateQueueStatus.completed),
+        for (var index = 1; index <= 12; index++)
+          item(index, AutomaticCandidateQueueStatus.pending),
+        item(101, AutomaticCandidateQueueStatus.failed),
+        item(102, AutomaticCandidateQueueStatus.skipped),
+      ];
+      final controller = FakeAppController(
+        AppState(initialized: true, automaticCandidateQueue: queue),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(AsmrSyncApp(controller: controller));
+      await tester.pump();
+      await tester.tap(find.text('下载'));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('downloadsSubPageSwitch')),
+          matching: find.textContaining('自动候选'),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('候选队列（12）'), findsOneWidget);
+      expect(find.text('历史记录（3）'), findsOneWidget);
+      expect(find.text('第 1 / 2 页 · 共 12 个候选'), findsOneWidget);
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-10')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-11')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('pendingCandidate-100')), findsNothing);
+
+      final nextButton = find.byKey(const Key('candidateQueueNextPageButton'));
+      await tester.ensureVisible(nextButton);
+      await tester.tap(nextButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('第 2 / 2 页 · 共 12 个候选'), findsOneWidget);
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-11')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('downloadAutomaticCandidate-12')),
+        findsOneWidget,
+      );
+
+      final historyExpansion = find.byKey(
+        const Key('candidateHistoryExpansion'),
+      );
+      await tester.ensureVisible(historyExpansion);
+      await tester.tap(historyExpansion);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('pendingCandidate-100')), findsOneWidget);
+      expect(find.byKey(const Key('pendingCandidate-101')), findsOneWidget);
+      expect(find.byKey(const Key('pendingCandidate-102')), findsOneWidget);
+    },
+  );
+
   testWidgets('download task errors never render raw upstream English', (
     tester,
   ) async {
@@ -847,7 +1007,8 @@ void main() {
     await tester.tap(find.text('下载'));
     await tester.pump();
 
-    expect(find.textContaining('unknown_download_failure'), findsOneWidget);
+    expect(find.text('操作失败，请稍后重试。'), findsWidgets);
+    expect(find.textContaining('unknown_download_failure'), findsNothing);
     expect(find.textContaining('HTTP 403'), findsNothing);
     expect(find.textContaining('disc/track.mp3'), findsNothing);
   });
@@ -907,9 +1068,15 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.textContaining('asmr_one_unavailable'), findsOneWidget);
+    expect(find.textContaining('asmr_one_unavailable'), findsNothing);
+    expect(find.textContaining('热门来源暂不可用'), findsOneWidget);
     expect(find.textContaining('HTTP 503'), findsNothing);
     expect(find.textContaining('connection refused'), findsNothing);
+    expect(find.textContaining('规划失败'), findsNothing);
+
+    await tester.tap(find.textContaining('已排除 / 跳过'));
+    await tester.pumpAndSettle();
+
     expect(find.textContaining('规划失败'), findsWidgets);
   });
 
@@ -1094,9 +1261,52 @@ void main() {
     expect(find.byKey(const Key('candidateDownloadButton')), findsNothing);
   });
 
-  testWidgets('user can review and save Library Root settings', (
+  testWidgets('rules page configures the dedicated all works source', (
     tester,
   ) async {
+    const allWorks = AutomaticSourceConfig(
+      kind: AutomaticSourceKind.allWorks,
+      enabled: false,
+      topN: 100,
+      pageStart: 1,
+      pageEnd: 1,
+      filters: AutomaticSourceFilterConfig(subtitleOnly: true),
+    );
+    final controller = FakeAppController(
+      const AppState(initialized: true, automaticSources: [allWorks]),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('规则'));
+    await tester.pump();
+    expect(find.text('全部作品'), findsOneWidget);
+
+    await tester.tap(find.text('全部作品'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('allWorksAutomaticSourcesCard')),
+      findsOneWidget,
+    );
+    expect(find.text('全部作品自动下载规则'), findsOneWidget);
+    expect(find.byKey(const Key('allWorksSourceMode')), findsOneWidget);
+    expect(find.byKey(const Key('automaticSourceKindSelector')), findsNothing);
+    expect(find.byKey(const Key('automaticTopNField')), findsOneWidget);
+    expect(find.byKey(const Key('automaticSubtitleSwitch')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('automaticTopNField')), '25');
+    final saveButton = find.byKey(const Key('saveAutomaticSourceButton'));
+    await tester.ensureVisible(saveButton);
+    await tester.tap(saveButton);
+    await tester.pump();
+
+    expect(controller.savedAutomaticSource?.kind, AutomaticSourceKind.allWorks);
+    expect(controller.savedAutomaticSource?.topN, 25);
+  });
+
+  testWidgets('user can review and save Library Root settings', (tester) async {
     final controller = FakeAppController(
       const AppState(initialized: true, libraryRoot: r'D:\Media\ASMR'),
     );
@@ -1635,11 +1845,43 @@ void main() {
       );
       expect(find.textContaining('0 / 5'), findsOneWidget);
       expect(find.byKey(const Key('pendingCandidate-7')), findsOneWidget);
-      expect(find.text('RJ01700554'), findsNWidgets(2));
-      expect(find.text('持久化候选作品'), findsNWidgets(2));
+      expect(find.text('RJ01700554'), findsOneWidget);
+      expect(find.text('持久化候选作品'), findsOneWidget);
       expect(find.byKey(const Key('candidatePlannedCount-7')), findsOneWidget);
-      expect(find.text('2 个'), findsOneWidget);
+      expect(find.text('计划 2 个'), findsOneWidget);
       expect(find.byKey(const Key('candidatePlannedSize-7')), findsOneWidget);
+      expect(find.byKey(const Key('pendingCandidateCover-7')), findsOneWidget);
+      expect(
+        find.byKey(const Key('candidatePlannedPath-7-disc/track.mp3')),
+        findsNothing,
+      );
+      expect(find.text('已跳过（1）'), findsOneWidget);
+      expect(
+        find.byKey(const Key('skippedCandidate-popular-RJ01700554')),
+        findsNothing,
+      );
+
+      final candidateDetails = find.byKey(
+        const Key('candidateDetailsExpansion-7'),
+      );
+      await tester.ensureVisible(candidateDetails);
+      await tester.tap(candidateDetails);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('candidatePlannedPath-7-disc/track.mp3')),
+        findsOneWidget,
+      );
+
+      final skippedExpansion = find.byKey(
+        const Key('skippedCandidatesExpansion'),
+      );
+      await tester.ensureVisible(skippedExpansion);
+      await tester.tap(skippedExpansion);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('skippedCandidate-popular-RJ01700554')),
+        findsOneWidget,
+      );
       expect(find.text('已下载'), findsOneWidget);
       expect(find.text('媒体库根目录已存在该 Work 的直接子目录。'), findsOneWidget);
       expect(find.text('开始下载'), findsNothing);
@@ -1663,6 +1905,71 @@ void main() {
       expect(find.byKey(const Key('pendingCandidate-7')), findsNothing);
     },
   );
+
+  testWidgets('clear queues requires confirmation and clears both queues', (
+    tester,
+  ) async {
+    final candidate = AutomaticCandidate(
+      source: AutomaticSourceKind.popular,
+      sourceKey: 'popular',
+      sourceLabel: '热门',
+      sourceRank: 0,
+      workId: 'RJ01700554',
+      title: '待清空候选',
+      circle: 'Fixture circle',
+      coverUrl: '',
+      hasSubtitle: true,
+      tags: const [],
+      voiceActors: const [],
+      status: AutomaticCandidateStatus.included,
+      filterReasons: const [],
+      excludedFiles: const [],
+      estimatedSizeBytes: 1234,
+      sizeBasis: CandidateSizeBasis.remoteFileTreeTotal,
+    );
+    final controller = FakeAppController(
+      AppState(
+        initialized: true,
+        downloadTasks: [
+          downloadTaskFixture(
+            taskId: 'task-clear',
+            workId: 'RJ01700554',
+            state: DownloadTaskState.completed,
+          ),
+        ],
+        automaticCandidateQueue: [
+          AutomaticCandidateQueueItem(
+            queueId: 8,
+            candidate: candidate,
+            status: AutomaticCandidateQueueStatus.pending,
+            plannedPaths: const ['disc/track.mp3'],
+            plannedCount: 1,
+            plannedSizeBytes: 1234,
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('下载'));
+    await tester.pump();
+
+    final clearButton = find.byKey(const Key('clearQueuesButton'));
+    expect(clearButton, findsOneWidget);
+    await tester.tap(clearButton);
+    await tester.pumpAndSettle();
+    expect(find.text('清空下载与自动候选队列？'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('confirmClearQueuesButton')));
+    await tester.pumpAndSettle();
+
+    expect(controller.clearQueuesCalls, 1);
+    expect(controller.state.downloadTasks, isEmpty);
+    expect(controller.state.automaticCandidateQueue, isEmpty);
+    expect(find.text('当前没有下载任务。'), findsOneWidget);
+  });
 
   testWidgets('candidate card starts only the selected automatic Work', (
     tester,
@@ -1791,11 +2098,12 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('候选队列（4）'), findsOneWidget);
+      expect(find.text('候选队列（2）'), findsOneWidget);
       expect(find.textContaining('待处理 1'), findsOneWidget);
       expect(find.text('活动 · 下载中'), findsOneWidget);
-      expect(find.text('历史 · 已完成'), findsOneWidget);
-      expect(find.text('历史 · 失败'), findsOneWidget);
+      expect(find.text('历史记录（2）'), findsOneWidget);
+      expect(find.text('历史 · 已完成'), findsNothing);
+      expect(find.text('历史 · 失败'), findsNothing);
       expect(
         find.byKey(const Key('downloadAutomaticCandidate-1')),
         findsOneWidget,
@@ -1812,6 +2120,16 @@ void main() {
         find.byKey(const Key('downloadAutomaticCandidate-4')),
         findsNothing,
       );
+
+      final historyExpansion = find.byKey(
+        const Key('candidateHistoryExpansion'),
+      );
+      await tester.ensureVisible(historyExpansion);
+      await tester.tap(historyExpansion);
+      await tester.pumpAndSettle();
+
+      expect(find.text('历史 · 已完成'), findsOneWidget);
+      expect(find.text('历史 · 失败'), findsOneWidget);
     },
   );
 
@@ -1919,7 +2237,9 @@ void main() {
           resumedTasks: 0,
           startedNewWorks: 1,
           skippedCandidates: 0,
-          message: '自动同步完成：恢复 0 个任务，启动 1 个新自动作品。',
+          message:
+              '自动同步完成：恢复 0 个任务，启动 1 个新自动作品'
+              '（错误码：automatic_sync_finished）。',
         ),
       );
       addTearDown(controller.dispose);
@@ -1944,7 +2264,12 @@ void main() {
       expect(controller.syncNowCalls, 1);
       expect(find.textContaining('启动 2 / 5'), findsOneWidget);
       expect(find.textContaining('18 B / 20.0 GB'), findsOneWidget);
+      expect(
+        controller.state.automaticScheduleStatus.lastRun?.message,
+        contains('automatic_sync_finished'),
+      );
       expect(find.text('自动同步完成：恢复 0 个任务，启动 1 个新自动作品。'), findsOneWidget);
+      expect(find.textContaining('automatic_sync_finished'), findsNothing);
     },
   );
 
@@ -1982,6 +2307,49 @@ void main() {
     expect(find.textContaining('无法连接 ASMR.one'), findsOneWidget);
   });
 
+  testWidgets('settings switch themes and update the native title bar', (
+    tester,
+  ) async {
+    final controller = FakeAppController(const AppState(initialized: true));
+    final persistedModes = <ThemeMode>[];
+    final windowDarkModes = <bool>[];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AsmrSyncApp(
+        controller: controller,
+        initialThemeMode: ThemeMode.light,
+        onThemeModeChanged: (mode) async {
+          persistedModes.add(mode);
+        },
+        onWindowDarkModeChanged: (darkMode) async {
+          windowDarkModes.add(darkMode);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(windowDarkModes.last, isFalse);
+
+    await tester.tap(find.text('设置'));
+    await tester.pump();
+    await tester.tap(find.text('外观与系统'));
+    await tester.pump();
+
+    final themeSwitch = find.byKey(const Key('themeModeSwitch'));
+    expect(themeSwitch, findsOneWidget);
+    await tester.tap(
+      find.descendant(of: themeSwitch, matching: find.text('深色')),
+    );
+    await tester.pumpAndSettle();
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.dark);
+    expect(app.theme?.brightness, Brightness.light);
+    expect(app.darkTheme?.brightness, Brightness.dark);
+    expect(persistedModes.last, ThemeMode.dark);
+    expect(windowDarkModes.last, isTrue);
+  });
+
   testWidgets(
     'settings expose Windows integration controls and diagnostic logs',
     (tester) async {
@@ -1997,7 +2365,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('设置'));
       await tester.pump();
-      await tester.tap(find.text('系统集成'));
+      await tester.tap(find.text('外观与系统'));
       await tester.pump();
 
       expect(find.byKey(const Key('autoStartEnabledSwitch')), findsOneWidget);

@@ -459,7 +459,20 @@ impl ApplicationCore {
         let playlist_sources = load_playlist_sources(&connection)?;
         let saved_search_rules = load_saved_search_rules(&connection)?;
         let download_settings = Arc::new(Mutex::new(settings.download.clone()));
-        let account = AccountSession::restore(asmr_one_api, credential_vault)?;
+        let (account, account_restore_warning) =
+            AccountSession::restore(asmr_one_api, credential_vault)?;
+        if let Some(error) = account_restore_warning {
+            logs.record_best_effort(
+                LogLevelView::Warning,
+                "account_session_restore_failed",
+                &format!(
+                    "无法验证已保存的登录状态（{}）：{}",
+                    error.code, error.message
+                ),
+                None,
+                None,
+            );
+        }
         if account.view().status == crate::api::AccountStatus::LoginExpired {
             logs.record_best_effort(
                 LogLevelView::Warning,
@@ -980,10 +993,12 @@ impl ApplicationCore {
     ) -> Result<Vec<AutomaticSourceConfigView>, AppError> {
         if !matches!(
             config.kind,
-            AutomaticSourceKind::Popular | AutomaticSourceKind::Recommended
+            AutomaticSourceKind::Popular
+                | AutomaticSourceKind::Recommended
+                | AutomaticSourceKind::AllWorks
         ) {
             return Err(invalid_automatic_source(
-                "Only popular and recommendation configurations use this API.",
+                "Only feed Automatic Source configurations use this API.",
             ));
         }
         let config = normalize_automatic_source_config(config)?;
@@ -1130,6 +1145,47 @@ impl ApplicationCore {
     ) -> Result<Vec<AutomaticCandidateQueueItemView>, AppError> {
         let connection = open_database(&self.database_path)?;
         load_all_candidates(&connection)
+    }
+
+    pub(crate) fn clear_queues(&self) -> Result<(), AppError> {
+        let Some(_lease) = self.schedule_runtime.try_begin_exclusive_operation() else {
+            return Err(AppError::new(
+                "automatic_sync_in_progress",
+                "Automatic synchronization is running and cannot be cleared.",
+            ));
+        };
+        self.downloads.clear_queue()?;
+        let connection = open_database(&self.database_path)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot begin clearing the automatic candidate queue: {error}"),
+            )
+        })?;
+        transaction
+            .execute("DELETE FROM automatic_candidate_queue", [])
+            .map_err(candidate_queue_storage_error)?;
+        transaction
+            .execute("DELETE FROM automatic_task_network_usage", [])
+            .map_err(candidate_queue_storage_error)?;
+        transaction.commit().map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot finish clearing the automatic candidate queue: {error}"),
+            )
+        })?;
+        self.candidate_tree_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.logs.record_best_effort(
+            LogLevelView::Info,
+            "queues_cleared",
+            "下载队列与自动候选队列已清空。",
+            None,
+            None,
+        );
+        Ok(())
     }
 
     pub(crate) fn delete_pending_candidate(
@@ -1501,6 +1557,9 @@ impl ApplicationCore {
             let scan = match config.kind {
                 AutomaticSourceKind::Popular => {
                     self.automatic_source_service.scan_popular(&config).await
+                }
+                AutomaticSourceKind::AllWorks => {
+                    self.automatic_source_service.scan_all_works(&config).await
                 }
                 AutomaticSourceKind::Recommended => {
                     let Some(credentials) = credentials.as_ref() else {
@@ -2104,6 +2163,14 @@ impl ApplicationCore {
         self.catalog.search_works(&query).await
     }
 
+    pub(crate) async fn browse_all_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.catalog.browse_all_works(page, subtitle_only).await
+    }
+
     pub(crate) async fn browse_popular_works(
         &self,
         page: i32,
@@ -2127,10 +2194,7 @@ impl ApplicationCore {
         subtitle_only: bool,
     ) -> Result<Vec<WorkSummary>, AppError> {
         let credentials = self.account.credentials().ok_or_else(|| {
-            AppError::new(
-                "login_required",
-                "个性化推荐需要先登录 ASMR.one 账号。",
-            )
+            AppError::new("login_required", "个性化推荐需要先登录 ASMR.one 账号。")
         })?;
         let config = discovery_feed_config(AutomaticSourceKind::Recommended, page, subtitle_only);
         let candidates = self
@@ -2184,13 +2248,8 @@ impl ApplicationCore {
         })?;
         let library_path = validate_existing_writable_directory(library_root, "Library Root")
             .map_err(download_settings_error)?;
-        self.downloads.start(
-            work,
-            &self.temp_directory,
-            &library_path,
-            true,
-            None,
-        )
+        self.downloads
+            .start(work, &self.temp_directory, &library_path, true, None)
     }
 
     pub(crate) fn download_task(&self, task_id: &str) -> Option<DownloadTaskView> {
@@ -2634,6 +2693,7 @@ fn automatic_source_identity(kind: AutomaticSourceKind) -> (String, String) {
     match kind {
         AutomaticSourceKind::Popular => ("popular".to_owned(), "热门".to_owned()),
         AutomaticSourceKind::Recommended => ("recommended".to_owned(), "推荐".to_owned()),
+        AutomaticSourceKind::AllWorks => ("all-works".to_owned(), "全部作品".to_owned()),
         AutomaticSourceKind::Playlist => ("playlist".to_owned(), "播放列表".to_owned()),
         AutomaticSourceKind::SavedSearch => ("saved-search".to_owned(), "保存搜索".to_owned()),
     }
@@ -2787,8 +2847,7 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                  UNIQUE(rule_kind, value)
              );
              CREATE TABLE IF NOT EXISTS automatic_sources (
-                 source_kind TEXT PRIMARY KEY NOT NULL
-                     CHECK (source_kind IN ('popular', 'recommended')),
+                 source_kind TEXT PRIMARY KEY NOT NULL,
                  config_json TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS playlist_sources (
@@ -2870,6 +2929,43 @@ fn initialize_schema(connection: &Connection) -> Result<(), AppError> {
                 AppError::new(
                     "database_unavailable",
                     format!("Cannot migrate exclusion_rules schema: {error}"),
+                )
+            })?;
+    }
+    let automatic_sources_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'automatic_sources'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot inspect automatic_sources schema: {error}"),
+            )
+        })?;
+    if automatic_sources_sql
+        .as_deref()
+        .is_some_and(|sql| sql.contains("CHECK") && !sql.contains("all_works"))
+    {
+        connection
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+                 CREATE TABLE automatic_sources_new (
+                     source_kind TEXT PRIMARY KEY NOT NULL,
+                     config_json TEXT NOT NULL
+                 );
+                 INSERT INTO automatic_sources_new (source_kind, config_json)
+                 SELECT source_kind, config_json FROM automatic_sources;
+                 DROP TABLE automatic_sources;
+                 ALTER TABLE automatic_sources_new RENAME TO automatic_sources;
+                 COMMIT;",
+            )
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot migrate automatic_sources schema: {error}"),
                 )
             })?;
     }
@@ -3227,6 +3323,7 @@ fn load_automatic_sources(
     let mut sources = vec![
         default_automatic_source(AutomaticSourceKind::Popular),
         default_automatic_source(AutomaticSourceKind::Recommended),
+        default_automatic_source(AutomaticSourceKind::AllWorks),
     ];
     let mut statement = connection
         .prepare("SELECT source_kind, config_json FROM automatic_sources")
@@ -3250,6 +3347,7 @@ fn load_automatic_sources(
         let expected_kind = match kind.as_str() {
             "popular" => AutomaticSourceKind::Popular,
             "recommended" => AutomaticSourceKind::Recommended,
+            "all_works" => AutomaticSourceKind::AllWorks,
             _ => {
                 return Err(AppError::new(
                     "database_unavailable",
@@ -3548,6 +3646,7 @@ fn automatic_source_kind_storage(kind: AutomaticSourceKind) -> &'static str {
     match kind {
         AutomaticSourceKind::Popular => "popular",
         AutomaticSourceKind::Recommended => "recommended",
+        AutomaticSourceKind::AllWorks => "all_works",
         AutomaticSourceKind::Playlist => "playlist",
         AutomaticSourceKind::SavedSearch => "saved_search",
     }
@@ -3557,8 +3656,9 @@ fn automatic_source_sort_key(kind: AutomaticSourceKind) -> u8 {
     match kind {
         AutomaticSourceKind::Popular => 0,
         AutomaticSourceKind::Recommended => 1,
-        AutomaticSourceKind::Playlist => 2,
-        AutomaticSourceKind::SavedSearch => 3,
+        AutomaticSourceKind::AllWorks => 2,
+        AutomaticSourceKind::Playlist => 3,
+        AutomaticSourceKind::SavedSearch => 4,
     }
 }
 

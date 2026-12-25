@@ -274,10 +274,7 @@ async fn application_api_acceptance_runs_http_planning_queue_download_and_exact_
     let library_root = program_dir.path().join("library");
     let api = initialize_http_api(program_dir.path(), &server);
     let snapshot = api
-        .save_settings(
-            library_root.to_string_lossy().into_owned(),
-            String::new(),
-        )
+        .save_settings(library_root.to_string_lossy().into_owned(), String::new())
         .expect("directory settings should save");
     assert!(!Path::new(&snapshot.database_path).starts_with(&library_root));
     api.save_automatic_source(popular_source_config())

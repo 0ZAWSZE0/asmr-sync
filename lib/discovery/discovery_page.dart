@@ -40,6 +40,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
           !s.recommendedBusy &&
           s.recommendedError == null) {
         widget.controller.loadRecommendedWorks();
+      } else if (s.discoveryFeed == DiscoveryFeedKind.allWorks &&
+          s.allWorks.isEmpty &&
+          !s.allBusy &&
+          s.allError == null) {
+        widget.controller.loadAllWorks();
       }
     });
   }
@@ -72,7 +77,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(32, 24, 32, 20),
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 14),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerLowest,
             border: Border(
@@ -83,12 +88,12 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('发现作品', style: theme.textTheme.headlineMedium),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                 '输入 RJ/VJ/BJ 编号、ASMR.one 作品链接，或使用标题搜索。',
                 style: theme.textTheme.bodyMedium,
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -107,7 +112,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                                 state.searchResults.isNotEmpty
                             ? IconButton(
                                 key: const Key('discoveryClearButton'),
-                                tooltip: '清空搜索并返回热门/推荐',
+                                tooltip: '清空搜索并返回发现列表',
                                 onPressed: state.discoveryBusy
                                     ? null
                                     : widget.controller.clearDiscoverySearch,
@@ -171,6 +176,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       return _SearchResults(
         controller: widget.controller,
         results: state.searchResults,
+        query: state.discoveryQuery,
       );
     }
     return _DiscoveryFeedView(controller: widget.controller, state: state);
@@ -186,13 +192,29 @@ class _DiscoveryFeedView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isPopular = state.discoveryFeed == DiscoveryFeedKind.popular;
-    final works = isPopular ? state.popularWorks : state.recommendedWorks;
-    final busy = isPopular ? state.popularBusy : state.recommendedBusy;
-    final hasMore = isPopular ? state.popularHasMore : state.recommendedHasMore;
-    final error = isPopular ? state.popularError : state.recommendedError;
+    final feed = state.discoveryFeed;
+    final works = switch (feed) {
+      DiscoveryFeedKind.popular => state.popularWorks,
+      DiscoveryFeedKind.recommended => state.recommendedWorks,
+      DiscoveryFeedKind.allWorks => state.allWorks,
+    };
+    final busy = switch (feed) {
+      DiscoveryFeedKind.popular => state.popularBusy,
+      DiscoveryFeedKind.recommended => state.recommendedBusy,
+      DiscoveryFeedKind.allWorks => state.allBusy,
+    };
+    final hasMore = switch (feed) {
+      DiscoveryFeedKind.popular => state.popularHasMore,
+      DiscoveryFeedKind.recommended => state.recommendedHasMore,
+      DiscoveryFeedKind.allWorks => state.allHasMore,
+    };
+    final error = switch (feed) {
+      DiscoveryFeedKind.popular => state.popularError,
+      DiscoveryFeedKind.recommended => state.recommendedError,
+      DiscoveryFeedKind.allWorks => state.allError,
+    };
     final needsLogin =
-        !isPopular &&
+        feed == DiscoveryFeedKind.recommended &&
         (state.recommendedLoginRequired ||
             (state.accountStatus != AccountStatus.authenticated &&
                 works.isEmpty &&
@@ -202,7 +224,7 @@ class _DiscoveryFeedView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(32, 16, 32, 12),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 10),
           child: Wrap(
             spacing: 12,
             runSpacing: 10,
@@ -227,8 +249,13 @@ class _DiscoveryFeedView extends StatelessWidget {
                         icon: Icon(Icons.recommend_outlined),
                         label: Text('推荐作品'),
                       ),
+                      ButtonSegment<DiscoveryFeedKind>(
+                        value: DiscoveryFeedKind.allWorks,
+                        icon: Icon(Icons.library_music_outlined),
+                        label: Text('All works'),
+                      ),
                     ],
-                    selected: <DiscoveryFeedKind>{state.discoveryFeed},
+                    selected: <DiscoveryFeedKind>{feed},
                     onSelectionChanged: (selection) {
                       if (selection.isNotEmpty) {
                         controller.setDiscoveryFeed(selection.first);
@@ -248,11 +275,7 @@ class _DiscoveryFeedView extends StatelessWidget {
               ),
               OutlinedButton.icon(
                 key: const Key('discoveryFeedRefreshButton'),
-                onPressed: busy
-                    ? null
-                    : () => isPopular
-                          ? controller.loadPopularWorks(refresh: true)
-                          : controller.loadRecommendedWorks(refresh: true),
+                onPressed: busy ? null : _refreshFeed,
                 icon: busy && works.isEmpty
                     ? const SizedBox.square(
                         dimension: 16,
@@ -268,7 +291,7 @@ class _DiscoveryFeedView extends StatelessWidget {
           child: _buildFeedBody(
             context,
             theme: theme,
-            isPopular: isPopular,
+            feed: feed,
             works: works,
             busy: busy,
             hasMore: hasMore,
@@ -280,16 +303,36 @@ class _DiscoveryFeedView extends StatelessWidget {
     );
   }
 
+  void _refreshFeed() {
+    switch (state.discoveryFeed) {
+      case DiscoveryFeedKind.popular:
+        controller.loadPopularWorks(refresh: true);
+      case DiscoveryFeedKind.recommended:
+        controller.loadRecommendedWorks(refresh: true);
+      case DiscoveryFeedKind.allWorks:
+        controller.loadAllWorks(refresh: true);
+    }
+  }
+
+  Future<void> _loadNextFeedPage() {
+    return switch (state.discoveryFeed) {
+      DiscoveryFeedKind.popular => controller.loadPopularWorks(),
+      DiscoveryFeedKind.recommended => controller.loadRecommendedWorks(),
+      DiscoveryFeedKind.allWorks => controller.loadAllWorks(),
+    };
+  }
+
   Widget _buildFeedBody(
     BuildContext context, {
     required ThemeData theme,
-    required bool isPopular,
+    required DiscoveryFeedKind feed,
     required List<WorkSummaryView> works,
     required bool busy,
     required bool hasMore,
     required String? error,
     required bool needsLogin,
   }) {
+    final feedName = _discoveryFeedName(feed);
     if (busy && works.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -317,8 +360,7 @@ class _DiscoveryFeedView extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
-                  onPressed: () =>
-                      controller.loadRecommendedWorks(refresh: true),
+                  onPressed: _refreshFeed,
                   icon: const Icon(Icons.refresh),
                   label: const Text('重试加载'),
                 ),
@@ -343,10 +385,7 @@ class _DiscoveryFeedView extends StatelessWidget {
                   color: theme.colorScheme.error,
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  isPopular ? '无法加载热门作品' : '无法加载推荐作品',
-                  style: theme.textTheme.titleMedium,
-                ),
+                Text('无法加载$feedName', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 Text(
                   error,
@@ -355,9 +394,7 @@ class _DiscoveryFeedView extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 FilledButton.icon(
-                  onPressed: () => isPopular
-                      ? controller.loadPopularWorks(refresh: true)
-                      : controller.loadRecommendedWorks(refresh: true),
+                  onPressed: _refreshFeed,
                   icon: const Icon(Icons.refresh),
                   label: const Text('重试'),
                 ),
@@ -380,15 +417,10 @@ class _DiscoveryFeedView extends StatelessWidget {
                 color: theme.colorScheme.outline,
               ),
               const SizedBox(height: 12),
-              Text(
-                isPopular ? '暂无热门作品' : '暂无推荐作品',
-                style: theme.textTheme.titleMedium,
-              ),
+              Text('暂无$feedName', style: theme.textTheme.titleMedium),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: () => isPopular
-                    ? controller.loadPopularWorks(refresh: true)
-                    : controller.loadRecommendedWorks(refresh: true),
+                onPressed: _refreshFeed,
                 icon: const Icon(Icons.refresh),
                 label: const Text('重新加载'),
               ),
@@ -398,54 +430,229 @@ class _DiscoveryFeedView extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(32, 4, 32, 32),
-      itemCount: works.length + 1,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        if (index < works.length) {
-          final work = works[index];
-          return _WorkSummaryCard(
-            work: work,
-            onTap: () => controller.openWorkResult(work.workId),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Column(
-            children: [
-              if (error != null) ...[
-                Text(
-                  error,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-                const SizedBox(height: 8),
-              ],
-              if (busy)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: CircularProgressIndicator(),
-                )
-              else if (hasMore)
-                OutlinedButton.icon(
-                  key: const Key('discoveryLoadMoreButton'),
-                  onPressed: () => isPopular
-                      ? controller.loadPopularWorks()
-                      : controller.loadRecommendedWorks(),
-                  icon: const Icon(Icons.expand_more),
-                  label: const Text('加载更多'),
-                )
-              else
-                Text(
-                  '已显示全部 ${works.length} 个作品',
-                  style: theme.textTheme.bodySmall,
-                ),
-            ],
-          ),
-        );
-      },
+    return _PaginatedWorkList(
+      key: ValueKey(
+        'discoveryFeed-${feed.name}-${state.discoverySubtitleOnly}',
+      ),
+      resetKey: '${feed.name}-${state.discoverySubtitleOnly}',
+      works: works,
+      busy: busy,
+      hasMore: hasMore,
+      error: error,
+      onLoadMore: _loadNextFeedPage,
+      onOpenWork: controller.openWorkResult,
+      padding: const EdgeInsets.fromLTRB(24, 2, 24, 20),
     );
   }
+}
+
+class _PaginatedWorkList extends StatefulWidget {
+  const _PaginatedWorkList({
+    super.key,
+    required this.resetKey,
+    required this.works,
+    required this.busy,
+    required this.hasMore,
+    required this.error,
+    required this.onLoadMore,
+    required this.onOpenWork,
+    required this.padding,
+  });
+
+  final Object resetKey;
+  final List<WorkSummaryView> works;
+  final bool busy;
+  final bool hasMore;
+  final String? error;
+  final Future<void> Function()? onLoadMore;
+  final Future<void> Function(String workId) onOpenWork;
+  final EdgeInsets padding;
+
+  @override
+  State<_PaginatedWorkList> createState() => _PaginatedWorkListState();
+}
+
+class _PaginatedWorkListState extends State<_PaginatedWorkList> {
+  static const int _pageSize = 10;
+
+  final ScrollController _scrollController = ScrollController();
+  int _pageIndex = 0;
+  bool _pendingNextPage = false;
+
+  int get _pageCount =>
+      widget.works.isEmpty ? 0 : ((widget.works.length - 1) ~/ _pageSize) + 1;
+
+  @override
+  void didUpdateWidget(covariant _PaginatedWorkList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resetKey != widget.resetKey) {
+      _pageIndex = 0;
+      _pendingNextPage = false;
+      return;
+    }
+    if (_pendingNextPage && widget.works.length > oldWidget.works.length) {
+      _pageIndex += 1;
+      _pendingNextPage = false;
+    } else if (_pendingNextPage &&
+        !widget.busy &&
+        widget.works.length == oldWidget.works.length) {
+      _pendingNextPage = false;
+    }
+    final lastPage = _pageCount == 0 ? 0 : _pageCount - 1;
+    if (_pageIndex > lastPage) {
+      _pageIndex = lastPage;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _goToPage(int pageIndex) {
+    setState(() => _pageIndex = pageIndex);
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    });
+  }
+
+  void _goPrevious() {
+    if (widget.busy || _pageIndex == 0) {
+      return;
+    }
+    _goToPage(_pageIndex - 1);
+  }
+
+  Future<void> _goNext() async {
+    if (widget.busy || _pendingNextPage) {
+      return;
+    }
+    if (_pageIndex + 1 < _pageCount) {
+      _goToPage(_pageIndex + 1);
+      return;
+    }
+    if (!widget.hasMore || widget.onLoadMore == null) {
+      return;
+    }
+    setState(() => _pendingNextPage = true);
+    try {
+      await widget.onLoadMore!();
+    } finally {
+      if (mounted && _pendingNextPage) {
+        setState(() {
+          _pendingNextPage = false;
+          final lastPage = _pageCount == 0 ? 0 : _pageCount - 1;
+          if (_pageIndex < lastPage) {
+            _pageIndex += 1;
+          }
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final start = _pageIndex * _pageSize;
+    final proposedEnd = start + _pageSize;
+    final end = proposedEnd < widget.works.length
+        ? proposedEnd
+        : widget.works.length;
+    final visibleWorks = start < end
+        ? widget.works.sublist(start, end)
+        : const <WorkSummaryView>[];
+    final showPagination = _pageCount > 1 || widget.hasMore;
+    final canGoNext =
+        !widget.busy &&
+        !_pendingNextPage &&
+        (_pageIndex + 1 < _pageCount ||
+            (widget.hasMore && widget.onLoadMore != null));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ListView.separated(
+            controller: _scrollController,
+            padding: widget.padding,
+            itemCount: visibleWorks.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final work = visibleWorks[index];
+              return _WorkSummaryCard(
+                work: work,
+                onTap: () => widget.onOpenWork(work.workId),
+              );
+            },
+          ),
+        ),
+        if (showPagination)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 6, 24, 12),
+            child: Column(
+              children: [
+                if (widget.error != null) ...[
+                  Text(
+                    widget.error!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      key: const Key('discoveryPreviousPageButton'),
+                      tooltip: '上一页',
+                      onPressed: widget.busy || _pageIndex == 0
+                          ? null
+                          : _goPrevious,
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    Text(
+                      '第 ${_pageIndex + 1} / $_pageCount${widget.hasMore ? '+' : ''} 页'
+                      ' · 每页 $_pageSize 个',
+                      key: const Key('discoveryPaginationLabel'),
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    IconButton(
+                      key: const Key('discoveryNextPageButton'),
+                      tooltip: '下一页',
+                      onPressed: canGoNext ? _goNext : null,
+                      icon: widget.busy || _pendingNextPage
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chevron_right),
+                    ),
+                  ],
+                ),
+                Text(
+                  '第 ${start + 1}-$end 个 · 已加载 ${widget.works.length} 个',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+String _discoveryFeedName(DiscoveryFeedKind feed) {
+  return switch (feed) {
+    DiscoveryFeedKind.popular => '热门作品',
+    DiscoveryFeedKind.recommended => '推荐作品',
+    DiscoveryFeedKind.allWorks => '全部作品',
+  };
 }
 
 class _DiscoveryEmptyState extends StatelessWidget {
@@ -471,7 +678,7 @@ class _DiscoveryEmptyState extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onClearSearch,
               icon: const Icon(Icons.arrow_back),
-              label: const Text('返回热门/推荐'),
+              label: const Text('返回发现列表'),
             ),
           ],
         ),
@@ -481,10 +688,15 @@ class _DiscoveryEmptyState extends StatelessWidget {
 }
 
 class _SearchResults extends StatelessWidget {
-  const _SearchResults({required this.controller, required this.results});
+  const _SearchResults({
+    required this.controller,
+    required this.results,
+    required this.query,
+  });
 
   final AppController controller;
   final List<WorkSummaryView> results;
+  final String query;
 
   @override
   Widget build(BuildContext context) {
@@ -504,23 +716,21 @@ class _SearchResults extends StatelessWidget {
               TextButton.icon(
                 onPressed: controller.clearDiscoverySearch,
                 icon: const Icon(Icons.arrow_back),
-                label: const Text('返回热门/推荐'),
+                label: const Text('返回发现列表'),
               ),
             ],
           ),
         ),
         Expanded(
-          child: ListView.separated(
+          child: _PaginatedWorkList(
+            resetKey: '$query-${results.length}',
+            works: results,
+            busy: false,
+            hasMore: false,
+            error: null,
+            onLoadMore: null,
+            onOpenWork: controller.openWorkResult,
             padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
-            itemCount: results.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final work = results[index];
-              return _WorkSummaryCard(
-                work: work,
-                onTap: () => controller.openWorkResult(work.workId),
-              );
-            },
           ),
         ),
       ],
@@ -572,14 +782,17 @@ class _WorkSummaryCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Row(
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(
-                          work.workId,
-                          style: theme.textTheme.labelLarge,
-                        ),
-                        const SizedBox(width: 10),
+                        Text(work.workId, style: theme.textTheme.labelLarge),
                         _SubtitleBadge(hasSubtitle: work.hasSubtitle),
+                        if (work.isDownloaded)
+                          _DownloadedBadge(
+                            key: Key('workDownloadedBadge-${work.workId}'),
+                          ),
                       ],
                     ),
                   ],
@@ -627,9 +840,7 @@ class _WorkDetailPanelState extends State<_WorkDetailPanel> {
       return false;
     }
     final key = _pathKey(entry.path);
-    return _collapsedDirectoryKeys.any(
-      (dirKey) => key.startsWith('$dirKey/'),
-    );
+    return _collapsedDirectoryKeys.any((dirKey) => key.startsWith('$dirKey/'));
   }
 
   void _toggleDirectoryCollapsed(String path) {
@@ -653,8 +864,7 @@ class _WorkDetailPanelState extends State<_WorkDetailPanel> {
         .toSet();
     final hasDirectories = directoryKeys.isNotEmpty;
     final allCollapsed =
-        hasDirectories &&
-        directoryKeys.every(_collapsedDirectoryKeys.contains);
+        hasDirectories && directoryKeys.every(_collapsedDirectoryKeys.contains);
     final excludedFilesCount = work.tree
         .where(
           (entry) =>
@@ -707,7 +917,7 @@ class _WorkDetailPanelState extends State<_WorkDetailPanel> {
                           width: 286,
                           height: 286,
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 12),
                         Text(
                           work.title,
                           key: const Key('workDetailTitle'),
@@ -728,7 +938,7 @@ class _WorkDetailPanelState extends State<_WorkDetailPanel> {
                           label: '总大小',
                           value: formatByteCount(work.totalSizeBytes),
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 12),
                         _DownloadPanel(
                           controller: controller,
                           state: state,
@@ -1585,10 +1795,7 @@ class _ExtensionSelectionChip extends StatelessWidget {
     if (!hasExcludedFiles) {
       return chip;
     }
-    return Tooltip(
-      message: '命中全局排除规则，点击可临时覆盖勾选',
-      child: chip,
-    );
+    return Tooltip(message: '命中全局排除规则，点击可临时覆盖勾选', child: chip);
   }
 }
 
@@ -1636,6 +1843,36 @@ class _SubtitleBadge extends StatelessWidget {
         child: Text(
           hasSubtitle ? '含中文字幕' : '无字幕',
           style: TextStyle(color: color, fontSize: 12),
+        ),
+      ),
+    );
+  }
+}
+
+class _DownloadedBadge extends StatelessWidget {
+  const _DownloadedBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.brightness == Brightness.dark
+        ? Colors.green.shade300
+        : Colors.green.shade700;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.download_done, size: 14, color: color),
+            const SizedBox(width: 4),
+            Text('已下载', style: TextStyle(color: color, fontSize: 12)),
+          ],
         ),
       ),
     );

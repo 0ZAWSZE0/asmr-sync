@@ -29,6 +29,7 @@ class FakeDiscoveryController extends AppController {
   bool clearSelectionRequested = false;
   int popularLoadCalls = 0;
   int recommendedLoadCalls = 0;
+  int allWorksLoadCalls = 0;
   bool lastRefreshFlag = false;
 
   @override
@@ -111,6 +112,8 @@ class FakeDiscoveryController extends AppController {
     } else if (feed == DiscoveryFeedKind.recommended &&
         _state.recommendedWorks.isEmpty) {
       loadRecommendedWorks();
+    } else if (feed == DiscoveryFeedKind.allWorks && _state.allWorks.isEmpty) {
+      loadAllWorks();
     }
   }
 
@@ -129,6 +132,12 @@ class FakeDiscoveryController extends AppController {
   @override
   Future<void> loadRecommendedWorks({bool refresh = false}) async {
     recommendedLoadCalls += 1;
+    lastRefreshFlag = refresh;
+  }
+
+  @override
+  Future<void> loadAllWorks({bool refresh = false}) async {
+    allWorksLoadCalls += 1;
     lastRefreshFlag = refresh;
   }
 
@@ -258,6 +267,19 @@ const detail = WorkDetailView(
     ),
   ],
 );
+
+List<WorkSummaryView> makeSummaries(String prefix, int count) {
+  return [
+    for (var index = 1; index <= count; index += 1)
+      WorkSummaryView(
+        workId: '$prefix${index.toString().padLeft(4, '0')}',
+        title: '$prefix 作品 $index',
+        circle: '$prefix 社团',
+        coverUrl: '',
+        hasSubtitle: index.isEven,
+      ),
+  ];
+}
 
 void main() {
   testWidgets('user can search by title and select a work result', (
@@ -804,7 +826,7 @@ void main() {
     expect(find.text('未找到该作品，请检查作品 ID 或链接。'), findsOneWidget);
   });
 
-  testWidgets('discovery page displays popular and recommended works', (
+  testWidgets('discovery page displays popular, recommended, and all works', (
     tester,
   ) async {
     const popularWork = WorkSummaryView(
@@ -813,6 +835,7 @@ void main() {
       circle: '热门社团',
       coverUrl: '',
       hasSubtitle: true,
+      isDownloaded: true,
     );
     const recommendedWork = WorkSummaryView(
       workId: 'RJ02000002',
@@ -820,6 +843,13 @@ void main() {
       circle: '推荐社团',
       coverUrl: '',
       hasSubtitle: false,
+    );
+    const allWork = WorkSummaryView(
+      workId: 'RJ03000003',
+      title: '全部作品示例',
+      circle: '全部社团',
+      coverUrl: '',
+      hasSubtitle: true,
     );
     final controller = FakeDiscoveryController(
       const AppState(
@@ -832,6 +862,9 @@ void main() {
         recommendedWorks: [recommendedWork],
         recommendedPage: 1,
         recommendedHasMore: false,
+        allWorks: [allWork],
+        allPage: 1,
+        allHasMore: false,
       ),
     );
     addTearDown(controller.dispose);
@@ -843,17 +876,154 @@ void main() {
 
     expect(find.text('热门作品'), findsOneWidget);
     expect(find.text('推荐作品'), findsOneWidget);
+    expect(find.text('All works'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('All works')).dx,
+      greaterThan(tester.getCenter(find.text('推荐作品')).dx),
+    );
     expect(find.text('热门作品示例'), findsOneWidget);
-    expect(find.byKey(const Key('discoveryLoadMoreButton')), findsOneWidget);
+    expect(
+      find.byKey(const Key('workDownloadedBadge-RJ01000001')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('discoveryPaginationLabel')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('discoveryLoadMoreButton')));
+    await tester.tap(find.byKey(const Key('discoveryNextPageButton')));
     await tester.pump();
     expect(controller.popularLoadCalls, 1);
 
     await tester.tap(find.text('推荐作品'));
     await tester.pump();
     expect(find.text('推荐作品示例'), findsOneWidget);
-    expect(find.text('已显示全部 1 个作品'), findsOneWidget);
+    expect(
+      find.byKey(const Key('workDownloadedBadge-RJ02000002')),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('All works'));
+    await tester.pump();
+    expect(find.text('全部作品示例'), findsOneWidget);
+    expect(controller.allWorksLoadCalls, 0);
+  });
+
+  testWidgets('all works tab loads the feed on first selection', (
+    tester,
+  ) async {
+    final controller = FakeDiscoveryController(
+      const AppState(
+        initialized: true,
+        popularWorks: [
+          WorkSummaryView(
+            workId: 'RJ01000001',
+            title: '热门作品示例',
+            circle: '热门社团',
+            coverUrl: '',
+            hasSubtitle: false,
+          ),
+        ],
+        popularPage: 1,
+        popularHasMore: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+    await tester.tap(find.text('All works'));
+    await tester.pump();
+
+    expect(controller.allWorksLoadCalls, 1);
+  });
+
+  testWidgets('popular, recommended, and all works lists paginate locally', (
+    tester,
+  ) async {
+    final popularWorks = makeSummaries('热门', 15);
+    final recommendedWorks = makeSummaries('推荐', 15);
+    final allWorks = makeSummaries('全部', 15);
+    final controller = FakeDiscoveryController(
+      AppState(
+        initialized: true,
+        accountStatus: AccountStatus.authenticated,
+        popularWorks: popularWorks,
+        popularPage: 1,
+        popularHasMore: false,
+        recommendedWorks: recommendedWorks,
+        recommendedPage: 1,
+        recommendedHasMore: false,
+        allWorks: allWorks,
+        allPage: 1,
+        allHasMore: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    void expectSecondPage(String prefix) {
+      expect(find.text('$prefix 作品 1'), findsNothing);
+      expect(find.text('$prefix 作品 11'), findsOneWidget);
+      expect(find.textContaining('第 2 / 2 页'), findsOneWidget);
+    }
+
+    final firstPageTop = tester
+        .getTopLeft(find.byKey(const Key('workResult-热门0001')))
+        .dy;
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1000));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('discoveryNextPageButton')));
+    await tester.pumpAndSettle();
+    expectSecondPage('热门');
+    expect(
+      tester.getTopLeft(find.byKey(const Key('workResult-热门0011'))).dy,
+      closeTo(firstPageTop, 1),
+    );
+
+    await tester.tap(find.text('推荐作品'));
+    await tester.pump();
+    expect(find.text('推荐 作品 1'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('discoveryNextPageButton')));
+    await tester.pump();
+    expectSecondPage('推荐');
+
+    await tester.tap(find.text('All works'));
+    await tester.pump();
+    expect(find.text('全部 作品 1'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('discoveryNextPageButton')));
+    await tester.pump();
+    expectSecondPage('全部');
+  });
+
+  testWidgets('search results use the same pagination controls', (
+    tester,
+  ) async {
+    final results = makeSummaries('搜索', 15);
+    final controller = FakeDiscoveryController(
+      const AppState(initialized: true),
+    );
+    addTearDown(controller.dispose);
+    controller.setSearchOutcome(results: results);
+    controller.setDiscoveryQueryDraft('分页搜索');
+
+    await tester.pumpWidget(AsmrSyncApp(controller: controller));
+    await tester.pump();
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+
+    expect(find.text('搜索 作品 1'), findsOneWidget);
+    expect(find.textContaining('第 1 / 2 页'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('discoveryNextPageButton')));
+    await tester.pump();
+
+    expect(find.text('搜索 作品 1'), findsNothing);
+    expect(find.text('搜索 作品 11'), findsOneWidget);
+    expect(find.textContaining('第 2 / 2 页'), findsOneWidget);
   });
 
   testWidgets(

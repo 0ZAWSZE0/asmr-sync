@@ -50,6 +50,7 @@ class FakeCandidateQueueGateway implements CandidateQueueGateway {
 class FakeDownloadGateway implements DownloadGateway {
   final StreamController<DownloadTaskView> eventsController =
       StreamController<DownloadTaskView>.broadcast();
+  bool clearQueuesCalled = false;
 
   @override
   Future<Stream<DownloadTaskView>> events() async => eventsController.stream;
@@ -93,6 +94,11 @@ class FakeDownloadGateway implements DownloadGateway {
   @override
   Future<DownloadTaskView> cleanupStaging(String taskId) {
     throw UnimplementedError();
+  }
+
+  @override
+  Future<void> clearQueues() async {
+    clearQueuesCalled = true;
   }
 }
 
@@ -231,6 +237,41 @@ void main() {
       expect(controller.state.automaticCandidateQueue, [refreshed]);
     },
   );
+  test(
+    'controller clears download and automatic candidate records together',
+    () async {
+      final downloads = FakeDownloadGateway();
+      final controller = RustAppController(
+        downloadGateway: downloads,
+        initialState: AppState(
+          initialized: true,
+          downloadTasks: [automaticTask(state: DownloadTaskState.completed)],
+          automaticCandidateQueue: [pending()],
+          automaticCandidateSkipped: [
+            AutomaticCandidateSkip(
+              candidate: candidate(workId: 'RJ01700009'),
+              kind: AutomaticCandidateSkipKind.alreadyDownloaded,
+              reason: '媒体库已存在直接子目录。',
+            ),
+          ],
+        ),
+      );
+      addTearDown(() async {
+        await downloads.eventsController.close();
+        controller.dispose();
+      });
+
+      await controller.clearQueues();
+
+      expect(downloads.clearQueuesCalled, isTrue);
+      expect(controller.state.downloadTasks, isEmpty);
+      expect(controller.state.downloadTask, isNull);
+      expect(controller.state.automaticCandidateQueue, isEmpty);
+      expect(controller.state.automaticCandidateSkipped, isEmpty);
+      expect(controller.state.queuesClearing, isFalse);
+    },
+  );
+
   test('controller executes one candidate and reflects download progress and failure', () async {
     final first = pending();
     final active = AutomaticCandidateQueueItem(

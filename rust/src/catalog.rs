@@ -14,6 +14,17 @@ pub(crate) trait CatalogService: Send + Sync {
     async fn resolve_work(&self, input: &str) -> Result<WorkDetail, AppError>;
     async fn search_works(&self, query: &str) -> Result<Vec<WorkSummary>, AppError>;
 
+    async fn browse_all_works(
+        &self,
+        _page: i32,
+        _subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        Err(AppError::new(
+            "catalog_unavailable",
+            "The catalog does not support browsing all works.",
+        ))
+    }
+
     async fn candidate_remote_tree(
         &self,
         _internal_work_id: i64,
@@ -140,6 +151,16 @@ impl CatalogService for CatalogClient {
             .collect()
     }
 
+    async fn browse_all_works(
+        &self,
+        page: i32,
+        subtitle_only: bool,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        let works_url = self.works_url(page, subtitle_only)?;
+        let works: ApiSearchResponse = self.get_json(works_url).await?;
+        works.works.into_iter().map(WorkSummary::try_from).collect()
+    }
+
     async fn candidate_remote_tree(
         &self,
         internal_work_id: i64,
@@ -175,6 +196,17 @@ impl CatalogClient {
                 format!("Cannot build an ASMR.one request URL: {error}"),
             )
         })
+    }
+
+    fn works_url(&self, page: i32, subtitle_only: bool) -> Result<Url, AppError> {
+        let mut url = self.endpoint_url("api/works")?;
+        url.query_pairs_mut()
+            .append_pair("order", "release")
+            .append_pair("sort", "desc")
+            .append_pair("page", &page.max(1).to_string())
+            .append_pair("pageSize", "20")
+            .append_pair("subtitle", if subtitle_only { "1" } else { "0" });
+        Ok(url)
     }
 
     fn search_url(&self, query: &str) -> Result<Url, AppError> {
@@ -776,6 +808,24 @@ mod tests {
                 .expect("an empty search is a valid result")
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn browse_all_works_requests_the_selected_page_and_subtitle_filter() {
+        let url = "https://fixture.asmr.test/api/works?order=release&sort=desc&page=2&pageSize=20&subtitle=1";
+        let (client, transport) = client_with_responses([(
+            url,
+            include_str!("../tests/fixtures/catalog/search_rj.json"),
+        )]);
+
+        let results = client
+            .browse_all_works(2, true)
+            .await
+            .expect("all works should load");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].work_id, "RJ01700554");
+        assert_eq!(transport.requests(), vec![url.to_owned()]);
     }
 
     #[test]

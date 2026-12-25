@@ -42,6 +42,13 @@ ASMR Sync 第三方软件声明
    相关 DLL 受 Microsoft 的可再分发条款约束，不属于 ASMR Sync 项目代码。
    上游: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist
 
+8. Kikoeru 应用图标
+   文件: src/statics/icons/icon-512x512.png、src/statics/icons/favicon.ico
+   Copyright Kikoeru contributors
+   License: GNU General Public License v3.0
+   上游: https://github.com/yodhcn/kikoeru-quasar
+   许可证: https://www.gnu.org/licenses/gpl-3.0.txt
+
 BSD 3-Clause 许可文本
 --------------------
 Redistribution and use in source and binary forms, with or without

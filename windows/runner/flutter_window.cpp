@@ -137,6 +137,19 @@ bool FlutterWindow::OnCreate() {
                  result) {
         if (call.method_name() == "pickDirectory") {
           HandlePickDirectory(GetHandle(), call.arguments(), std::move(result));
+        } else if (call.method_name() == "setWindowTheme") {
+          bool dark_mode = false;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            const auto it = map->find(flutter::EncodableValue("darkMode"));
+            if (it != map->end()) {
+              if (const auto* value = std::get_if<bool>(&it->second)) {
+                dark_mode = *value;
+              }
+            }
+          }
+          SetTheme(dark_mode);
+          result->Success();
         } else {
           result->NotImplemented();
         }

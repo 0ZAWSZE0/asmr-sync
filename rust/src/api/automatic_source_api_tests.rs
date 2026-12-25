@@ -80,7 +80,7 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
     let api = initialize_test_api(program_dir.path()).expect("application should initialize");
 
     let defaults = api.snapshot().automatic_sources;
-    assert_eq!(defaults.len(), 2);
+    assert_eq!(defaults.len(), 3);
     let popular = defaults
         .iter()
         .find(|source| source.kind == AutomaticSourceKind::Popular)
@@ -89,6 +89,10 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
         .iter()
         .find(|source| source.kind == AutomaticSourceKind::Recommended)
         .expect("recommended source should exist by default");
+    let all_works = defaults
+        .iter()
+        .find(|source| source.kind == AutomaticSourceKind::AllWorks)
+        .expect("all works source should exist by default");
     assert!(!popular.enabled);
     assert_eq!(popular.top_n, 100);
     assert_eq!((popular.page_start, popular.page_end), (1, 1));
@@ -97,6 +101,10 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
     assert!(!recommended.enabled);
     assert_eq!(recommended.top_n, 100);
     assert!(recommended.filters.subtitle_only);
+    assert!(!all_works.enabled);
+    assert_eq!(all_works.top_n, 100);
+    assert_eq!((all_works.page_start, all_works.page_end), (1, 1));
+    assert!(all_works.filters.subtitle_only);
 
     let saved = api
         .save_automatic_source(popular_config())
@@ -123,6 +131,16 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
                 && source == &recommended)
     );
 
+    let mut all_works = popular_config();
+    all_works.kind = AutomaticSourceKind::AllWorks;
+    all_works.top_n = 25;
+    all_works.page_start = 2;
+    all_works.page_end = 2;
+    let saved = api
+        .save_automatic_source(all_works.clone())
+        .expect("valid All Works configuration should save");
+    assert!(saved.iter().any(|source| source == &all_works));
+
     let restarted = initialize_test_api(program_dir.path()).expect("application should restart");
     let restarted_sources = restarted.snapshot().automatic_sources;
     assert_eq!(
@@ -138,6 +156,13 @@ fn automatic_source_defaults_are_observable_and_configuration_survives_restart()
             .find(|source| source.kind == AutomaticSourceKind::Recommended)
             .expect("recommendation source should persist"),
         &recommended
+    );
+    assert_eq!(
+        restarted_sources
+            .iter()
+            .find(|source| source.kind == AutomaticSourceKind::AllWorks)
+            .expect("All Works source should persist"),
+        &all_works
     );
 }
 
@@ -1467,6 +1492,16 @@ fn stored_source_configs_from_the_previous_schema_migrate_on_load() {
     drop(api);
 
     let connection = rusqlite::Connection::open(database_path).expect("open fixture database");
+    connection
+        .execute_batch(
+            "DROP TABLE automatic_sources;
+             CREATE TABLE automatic_sources (
+                 source_kind TEXT PRIMARY KEY NOT NULL
+                     CHECK (source_kind IN ('popular', 'recommended')),
+                 config_json TEXT NOT NULL
+             );",
+        )
+        .expect("recreate legacy automatic_sources schema");
     let old_automatic = serde_json::json!({
         "kind": "Popular",
         "enabled": true,

@@ -19,7 +19,7 @@ use crate::api::{
 use crate::frb_generated::StreamSink;
 
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 const OVERLAY_STAGING_ROOT_NAME: &str = ".asmr-sync-overlay";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -309,6 +309,78 @@ impl DownloadManager {
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    pub(crate) fn clear_queue(&self) -> Result<(), AppError> {
+        let _start_guard = self
+            .state
+            .start_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let has_running_task = self
+            .state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|task| {
+                matches!(
+                    task.state,
+                    DownloadTaskState::Preparing
+                        | DownloadTaskState::Downloading
+                        | DownloadTaskState::Finalizing
+                        | DownloadTaskState::Cancelling
+                )
+            });
+        if has_running_task
+            || (!self.wait_for_idle(Duration::from_secs(2))
+                && !self
+                    .state
+                    .active_tasks
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_empty())
+        {
+            return Err(AppError::new(
+                "download_queue_active",
+                "Pause or cancel active downloads before clearing the queue.",
+            ));
+        }
+        let connection = Connection::open(&self.state.database_path).map_err(|error| {
+            AppError::new(
+                "database_unavailable",
+                format!("Cannot open the download queue database: {error}"),
+            )
+        })?;
+        connection
+            .execute("DELETE FROM download_tasks", [])
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot clear the download queue: {error}"),
+                )
+            })?;
+        self.state
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.state
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.state
+            .network_transferred
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.state
+            .controls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        Ok(())
     }
 
     pub(crate) fn tasks(&self) -> Vec<DownloadTaskView> {
@@ -2054,7 +2126,7 @@ fn run_download(
             task.current_file_size_bytes = 0;
         },
     );
-    refresh_task_progress(state, request, 0, None);
+    refresh_task_progress(state, request, 0, None, None);
 
     thread::scope(|scope| {
         for _ in 0..worker_count {
@@ -2073,12 +2145,13 @@ fn run_download(
                             request,
                             active_files.load(Ordering::SeqCst),
                             None,
+                            None,
                         );
                         continue;
                     }
 
                     let active = active_files.fetch_add(1, Ordering::SeqCst) + 1;
-                    refresh_task_progress(state, request, active, Some(&file.display_path));
+                    refresh_task_progress(state, request, active, Some(&file.display_path), None);
                     let result = download_file(
                         state,
                         request,
@@ -2091,7 +2164,7 @@ fn run_download(
                         settings.speed_limit_bytes_per_second,
                     );
                     let active = active_files.fetch_sub(1, Ordering::SeqCst) - 1;
-                    refresh_task_progress(state, request, active, None);
+                    refresh_task_progress(state, request, active, None, None);
                     if let Err(error) = result {
                         {
                             let mut failure = first_failure
@@ -2125,7 +2198,7 @@ fn run_download(
             ))
         }));
     }
-    refresh_task_progress(state, request, 0, None);
+    refresh_task_progress(state, request, 0, None, None);
 
     check_control(control)?;
     update_state(
@@ -2162,6 +2235,7 @@ fn refresh_task_progress(
     request: &DownloadRequest,
     active_files: i32,
     current_path: Option<&str>,
+    current_file_bytes_override: Option<u64>,
 ) {
     let mut completed_files = 0_i32;
     let mut transferred_bytes = 0_u64;
@@ -2185,7 +2259,7 @@ fn refresh_task_progress(
             .unwrap_or(0);
         transferred_bytes = transferred_bytes.saturating_add(partial_bytes);
         if current_path == Some(file.display_path.as_str()) {
-            current_file_bytes = partial_bytes;
+            current_file_bytes = current_file_bytes_override.unwrap_or(partial_bytes);
             current_file_size_bytes = file.size_bytes;
         }
     }
@@ -2578,10 +2652,13 @@ fn download_file_once(
                 .get(&request.task_id)
                 .map(|task| task.active_files)
                 .unwrap_or(1);
-            refresh_task_progress(state, request, active_files, Some(&file.display_path));
-            let _ = state.update_task(&request.task_id, |task| {
-                task.current_file_bytes = i64::try_from(written).unwrap_or(i64::MAX);
-            });
+            refresh_task_progress(
+                state,
+                request,
+                active_files,
+                Some(&file.display_path),
+                Some(written),
+            );
             last_progress = Instant::now();
         }
     };

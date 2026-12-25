@@ -7,7 +7,7 @@
 
 namespace {
 
-/// Window attribute that enables dark mode window decorations.
+/// Window attributes that control the native title bar.
 ///
 /// Redefined in case the developer's machine has a Windows SDK older than
 /// version 10.0.22000.0.
@@ -15,16 +15,21 @@ namespace {
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
-/// Registry key for app theme preference.
-///
-/// A value of 0 indicates apps should use dark mode. A non-zero or missing
-/// value indicates apps should use light mode.
-constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
-  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
+// Keep the native title bar distinct from the matching Flutter surface color in
+// both themes while preserving dark-mode window controls and readable text.
+constexpr COLORREF kLightWindowCaptionColor = RGB(0xE9, 0xF2, 0xEC);
+constexpr COLORREF kLightWindowTextColor = RGB(0x1A, 0x1F, 0x1B);
+constexpr COLORREF kDarkWindowCaptionColor = RGB(0x18, 0x21, 0x1D);
+constexpr COLORREF kDarkWindowTextColor = RGB(0xE7, 0xF0, 0xEA);
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -144,7 +149,7 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
-  UpdateTheme(window);
+  UpdateTheme(window, false);
 
   return OnCreate();
 }
@@ -214,7 +219,7 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
-      UpdateTheme(hwnd);
+      UpdateTheme(hwnd, dark_mode_);
       return 0;
   }
 
@@ -263,6 +268,11 @@ void Win32Window::SetQuitOnClose(bool quit_on_close) {
   quit_on_close_ = quit_on_close;
 }
 
+void Win32Window::SetTheme(bool dark_mode) {
+  dark_mode_ = dark_mode;
+  UpdateTheme(window_handle_, dark_mode_);
+}
+
 bool Win32Window::OnCreate() {
   // No-op; provided for subclasses.
   return true;
@@ -272,17 +282,18 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
-void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
-  DWORD light_mode_size = sizeof(light_mode);
-  LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-                               kGetPreferredBrightnessRegValue,
-                               RRF_RT_REG_DWORD, nullptr, &light_mode,
-                               &light_mode_size);
+void Win32Window::UpdateTheme(HWND const window, bool dark_mode) {
+  const BOOL enable_dark_mode = dark_mode ? TRUE : FALSE;
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
 
-  if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
-  }
+  const COLORREF caption_color =
+      dark_mode ? kDarkWindowCaptionColor : kLightWindowCaptionColor;
+  DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &caption_color,
+                        sizeof(caption_color));
+
+  const COLORREF text_color =
+      dark_mode ? kDarkWindowTextColor : kLightWindowTextColor;
+  DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &text_color,
+                        sizeof(text_color));
 }
