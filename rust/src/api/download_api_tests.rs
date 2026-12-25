@@ -624,7 +624,13 @@ fn selected_manual_download_downloads_only_the_chosen_subset_without_subtitle_fi
     assert_eq!(while_notes_downloads.total_bytes, 16);
 
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(completed.completed_files, 2);
     assert_eq!(completed.total_files, 2);
     assert_eq!(
@@ -800,7 +806,13 @@ fn first_download_exposes_the_complete_work_root_only_after_all_files_succeed() 
     );
 
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert!(!completed.overlay_download);
     assert_eq!(completed.completed_files, 2);
     assert_eq!(completed.total_files, 2);
@@ -845,7 +857,13 @@ fn backslash_separated_remote_paths_are_normalized_inside_the_work_root() {
         .expect("normalizable path should start");
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(
         std::fs::read(
             fixture
@@ -1188,7 +1206,13 @@ fn overlay_replacement_staging_stays_outside_the_work_root_during_finalize() {
     stop.store(true, Ordering::SeqCst);
     watcher.join().expect("overlay staging watcher");
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert!(
         observed_external_staging.load(Ordering::SeqCst),
         "finalize must use a same-volume replacement area outside the Work Root"
@@ -1344,7 +1368,13 @@ fn manual_download_into_an_existing_work_root_replaces_only_selected_files() {
     assert!(started.overlay_download);
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert!(completed.overlay_download);
     assert_eq!(
         std::fs::read(target.join("disc/selected.mp3")).expect("replaced selected file"),
@@ -1804,7 +1834,13 @@ fn pause_and_resume_preserve_completed_files_and_range_download_the_partial_file
         .expect("paused task should resume");
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(completed.transferred_bytes, 15);
     assert_eq!(
         std::fs::read(fixture.work_root("RJ01700554").join("resume.bin")).expect("resumed file"),
@@ -2091,7 +2127,13 @@ fn overlay_download_starts_without_a_saved_finalize_directory() {
         .expect("an existing Work Root must allow Overlay Download without finalize settings");
     assert!(started.overlay_download);
     let completed = wait_for_terminal(&api, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(
         std::fs::read(work_root.join("overlay-no-finalize.mp3")).expect("replaced file"),
         b"new-audio"
@@ -2137,7 +2179,13 @@ fn new_work_downloads_directly_without_finalize_directory() {
         .start_manual_download(work)
         .expect("a new Work Root should download directly without finalize settings");
     let completed = wait_for_terminal(&api, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     request.assert_calls(1);
     assert!(!program_dir.path().join("temp/RJ01700554").exists());
     assert_eq!(
@@ -2367,7 +2415,13 @@ fn staging_work_root_uses_the_program_temp_directory_and_is_removed_after_commit
     );
 
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert!(!fixture._program_dir.path().join("temp/RJ01700554").exists());
     assert!(
         fixture
@@ -2497,7 +2551,13 @@ fn paused_task_metadata_and_range_progress_survive_application_restart() {
         .resume_download(started.task_id.clone())
         .expect("restored task should resume");
     let completed = wait_for_terminal(&restarted, &started.task_id);
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(
         std::fs::read(library_root.join("RJ01700554/restart.bin"))
             .expect("resumed file after restart"),
@@ -2552,7 +2612,13 @@ fn failed_task_can_restart_from_preserved_staging_without_a_partial_work_root() 
     );
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     accepted.assert_calls(1);
     assert_eq!(
         std::fs::read(
@@ -2629,7 +2695,13 @@ fn new_work_finalize_failure_leaves_no_partial_root_and_restart_recovers() {
     );
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert_eq!(
         std::fs::read(fixture.work_root("RJ01700554").join("finalize-failure.bin"))
             .expect("recovered final file"),
@@ -2672,7 +2744,13 @@ fn configured_speed_limit_is_applied_to_downloaded_bytes() {
         .expect("valid Work should start");
     let completed = wait_for_terminal(&fixture.api, &started.task_id);
 
-    assert_eq!(completed.state, DownloadTaskState::Completed);
+    assert_eq!(
+        completed.state,
+        DownloadTaskState::Completed,
+        "overlay task failed: code={:?} message={:?}",
+        completed.error_code,
+        completed.error_message
+    );
     assert!(
         started_at.elapsed() >= Duration::from_millis(1_700),
         "a 2 KB file at 1 KB/s should take roughly two seconds: {:?}",

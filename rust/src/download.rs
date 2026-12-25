@@ -2511,7 +2511,7 @@ fn download_file_once(
         resume_from = 0;
     }
     if resume_from == file.size_bytes {
-        fs::rename(&partial, &destination).map_err(|error| {
+        rename_file_with_retry(&partial, &destination).map_err(|error| {
             DownloadRunError::Failed(AppError::new(
                 "staging_write_failed",
                 format!(
@@ -2796,7 +2796,7 @@ fn download_file_once(
             ),
         )));
     }
-    fs::rename(&partial, &destination).map_err(|error| {
+    rename_file_with_retry(&partial, &destination).map_err(|error| {
         DownloadRunError::Failed(AppError::new(
             "staging_write_failed",
             format!(
@@ -3248,6 +3248,37 @@ fn is_plain_directory(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
+fn retry_transient_windows_io<F, T>(mut op: F) -> std::io::Result<T>
+where
+    F: FnMut() -> std::io::Result<T>,
+{
+    const MAX_ATTEMPTS: usize = 10;
+    const RETRY_DELAY: Duration = Duration::from_millis(20);
+    for attempt in 1..=MAX_ATTEMPTS {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if attempt < MAX_ATTEMPTS && matches!(error.raw_os_error(), Some(5 | 32 | 33)) =>
+            {
+                thread::sleep(RETRY_DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("retry loop always returns on the final attempt")
+}
+
+#[cfg(windows)]
+fn rename_file_with_retry(source: &Path, destination: &Path) -> std::io::Result<()> {
+    retry_transient_windows_io(|| fs::rename(source, destination))
+}
+
+#[cfg(not(windows))]
+fn rename_file_with_retry(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
+}
+
+#[cfg(windows)]
 fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -3264,18 +3295,20 @@ fn replace_file_atomically(source: &Path, destination: &Path) -> std::io::Result
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let succeeded = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if succeeded == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    retry_transient_windows_io(|| {
+        let succeeded = unsafe {
+            MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if succeeded == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
 }
 
 #[cfg(not(windows))]

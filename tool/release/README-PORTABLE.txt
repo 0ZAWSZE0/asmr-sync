@@ -17,15 +17,19 @@ ASMR Sync 便携版（Windows x64）
   的短期同卷替换暂存，位于媒体库之外，应用会在成功、失败、取消和下次启动时清理。
 
 升级与备份
-- 先退出 ASMR Sync，并确认任务管理器中没有 asmr_sync.exe。
-- 升级时不要删除或替换整个 data\、temp\ 目录。推荐解压新版本到临时目录，
-  然后仅用新版本中的 asmr_sync.exe、*.dll、data\app.so、data\icudtl.dat 和
-  data\flutter_assets\ 覆盖旧便携目录。
+- 推荐通过应用内「设置 → 版本更新」检查并安装新版本：更新器会自动校验 SHA-256、
+  替换 asmr_sync.exe、*.dll、data\app.so、data\icudtl.dat 与 data\flutter_assets\，
+  并完整保留 data\asmr_sync.sqlite3*、data\logs\、data\*.json 和 temp\。
+- 手动升级时请先退出 ASMR Sync，并确认任务管理器中没有 asmr_sync.exe。
+  不要删除或替换整个 data\、temp\ 目录，只用新版本程序与运行时文件覆盖。
+- 若 GitHub 仓库为私有仓库，可在「设置 → 版本更新」填写只读 GitHub Token。
+- 当前版本只需配置媒体库根目录（Library Root），无需手动配置 finalize 目录。
+  新作品在全部文件下载校验后从 temp\RJxxxx 直接复制提交到媒体库，失败或取消会自动
+  清理半成品目录。
 - 不要把 data\ 或 temp\ 指向 Library Root；媒体库中只应出现 Work Root。
-- finalize 可以留空，此时只能对已有 RJxxxx Work Root 执行 Manual Overlay；
-  下载新 Work 或运行自动同步前必须配置同卷 finalize。
 - 移动整个便携目录后首次启动会自动校正登录自启路径（该行为的真实系统效果
   仍需按人工清单验证）。
+- 发布包目前未进行代码签名，在干净 Windows 11 机器上首次运行可能触发 SmartScreen 提示。
 
 Windows 与运行库前置条件
 - 目标系统：Windows 10/11 x64。
