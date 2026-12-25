@@ -2925,3 +2925,43 @@ fn clear_completed_downloads_removes_only_completed_tasks_and_persists() {
         0
     );
 }
+
+#[test]
+fn terminal_task_state_is_already_persisted_when_observed_in_memory() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(GET).path("/short.bin");
+        then.status(200).body("short");
+    });
+    for iteration in 0..5 {
+        let fixture = DownloadFixture::new();
+        let failing = work(vec![entry(
+            "short.bin",
+            "short.bin",
+            0,
+            false,
+            99,
+            Some(format!("{}/short.bin", server.base_url())),
+        )]);
+        let started = fixture
+            .api
+            .start_manual_download(failing)
+            .expect("task should start");
+        let terminal = wait_for_terminal(&fixture.api, &started.task_id);
+        assert_eq!(
+            terminal.state,
+            DownloadTaskState::Failed,
+            "iteration {iteration}: expected Failed terminal state"
+        );
+        let reopened = fixture.reopen();
+        let persisted = reopened
+            .download_task(started.task_id)
+            .expect("persisted lookup should succeed")
+            .expect("persisted task should exist");
+        assert_eq!(
+            persisted.state,
+            DownloadTaskState::Failed,
+            "iteration {iteration}: terminal state must be committed to SQLite before appearing in memory"
+        );
+    }
+}

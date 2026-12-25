@@ -353,6 +353,14 @@ impl DownloadManager {
             )
         })?;
         connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|error| {
+                AppError::new(
+                    "database_unavailable",
+                    format!("Cannot configure the download queue database: {error}"),
+                )
+            })?;
+        connection
             .execute("DELETE FROM download_tasks", [])
             .map_err(|error| {
                 AppError::new(
@@ -687,14 +695,14 @@ impl DownloadManager {
     }
 
     pub(crate) fn automatic_paused_tasks(&self) -> Vec<(i64, DownloadTaskView)> {
-        let requests = self
-            .state
-            .requests
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let tasks = self
             .state
             .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let requests = self
+            .state
+            .requests
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut paused = tasks
@@ -1002,11 +1010,34 @@ impl DownloadManagerState {
                 .tasks
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let task = tasks.get_mut(task_id)?;
-            update(task);
-            task.clone()
+            let mut updated = tasks.get(task_id)?.clone();
+            update(&mut updated);
+            let request = self
+                .requests
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .cloned();
+            let network_transferred_bytes = self
+                .network_transferred
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(task_id)
+                .copied()
+                .unwrap_or_default();
+            if let Some(request) = request {
+                let record = PersistedDownloadTask {
+                    request: (*request).clone(),
+                    task: updated.clone(),
+                    network_transferred_bytes,
+                };
+                let _ = save_download_task(&self.database_path, &record);
+            }
+            if let Some(entry) = tasks.get_mut(task_id) {
+                *entry = updated.clone();
+            }
+            updated
         };
-        let _ = self.persist_task(task_id);
         if let Some(observer) = self.lifecycle_observer.as_deref() {
             observer.task_observed(&task);
             let queue_id = self
@@ -1081,36 +1112,30 @@ impl DownloadManagerState {
     }
 
     fn persist_task(&self, task_id: &str) -> Result<(), AppError> {
-        let record = {
-            let task = self
-                .tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(task_id)
-                .cloned();
-            let request = self
-                .requests
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(task_id)
-                .cloned();
-            let network_transferred_bytes = self
-                .network_transferred
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get(task_id)
-                .copied()
-                .unwrap_or_default();
-            match (task, request) {
-                (Some(task), Some(request)) => Some(PersistedDownloadTask {
-                    request: (*request).clone(),
-                    task,
-                    network_transferred_bytes,
-                }),
-                _ => None,
-            }
-        };
-        if let Some(record) = record {
+        let tasks = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let task = tasks.get(task_id).cloned();
+        let request = self
+            .requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(task_id)
+            .cloned();
+        let network_transferred_bytes = self
+            .network_transferred
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(task_id)
+            .copied()
+            .unwrap_or_default();
+        if let (Some(task), Some(request)) = (task, request) {
+            let record = PersistedDownloadTask {
+                request: (*request).clone(),
+                task,
+                network_transferred_bytes,
+            };
             save_download_task(&self.database_path, &record)?;
         }
         Ok(())
