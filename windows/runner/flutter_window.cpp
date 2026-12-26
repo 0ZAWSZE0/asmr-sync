@@ -105,8 +105,13 @@ void HandlePickDirectory(
 
 }  // namespace
 
+UINT RegisterShowExistingWindowMessage() {
+  return ::RegisterWindowMessageW(kShowExistingWindowMessageName);
+}
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+    : project_(project),
+      show_window_message_(RegisterShowExistingWindowMessage()) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -189,6 +194,21 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
+  }
+
+  if (show_window_message_ != 0 && message == show_window_message_) {
+    if (!::IsWindowVisible(hwnd)) {
+      ::ShowWindow(hwnd, SW_SHOW);
+    }
+    if (::IsIconic(hwnd)) {
+      ::ShowWindow(hwnd, SW_RESTORE);
+    }
+    ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    ::SetForegroundWindow(hwnd);
+    return 0;
   }
 
   switch (message) {

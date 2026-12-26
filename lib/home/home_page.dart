@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_controller.dart';
+import '../desktop/desktop_actions.dart';
 import '../download/download_task_card.dart';
 import '../ui/formatters.dart';
 
@@ -15,6 +16,8 @@ class HomePage extends StatelessWidget {
     required this.onOpenDiscover,
     this.onOpenAccountSettings,
     this.onOpenRules,
+    this.onOpenFolder,
+    this.onOpenWork,
   });
 
   final AppController controller;
@@ -23,6 +26,41 @@ class HomePage extends StatelessWidget {
   final VoidCallback onOpenDiscover;
   final VoidCallback? onOpenAccountSettings;
   final VoidCallback? onOpenRules;
+  final OpenFolderCallback? onOpenFolder;
+  final Future<void> Function(String workId)? onOpenWork;
+
+  Future<void> _openLibraryFolder(BuildContext context) async {
+    final path = state.libraryRoot.trim();
+    if (path.isEmpty) {
+      return;
+    }
+    try {
+      await (onOpenFolder ?? defaultOpenFolderInExplorer)(path);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法打开媒体库目录：$error')));
+    }
+  }
+
+  Future<void> _quickDownloadCandidate(
+    BuildContext context,
+    String workId,
+  ) async {
+    final ok = await controller.quickDownloadWork(workId);
+    if (!context.mounted) {
+      return;
+    }
+    final message = ok
+        ? '已将 $workId 加入下载队列（音频优先）。'
+        : (controller.state.downloadError ?? '一键下载 $workId 失败。');
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,6 +141,13 @@ class HomePage extends StatelessWidget {
                     icon: const Icon(Icons.search),
                     label: const Text('查找作品'),
                   ),
+                  if (state.libraryRoot.trim().isNotEmpty)
+                    OutlinedButton.icon(
+                      key: const Key('homeOpenLibraryButton'),
+                      onPressed: () => _openLibraryFolder(context),
+                      icon: const Icon(Icons.folder_open_outlined),
+                      label: const Text('打开媒体库'),
+                    ),
                 ],
               ),
             ],
@@ -163,6 +208,7 @@ class HomePage extends StatelessWidget {
               (task) => task.state == DownloadTaskState.downloading,
             ),
             totalActiveSpeed: totalActiveSpeed,
+            libraryStorageInfo: state.libraryStorageInfo,
           ),
           const SizedBox(height: 12),
           _HomeSection(
@@ -177,12 +223,45 @@ class HomePage extends StatelessWidget {
             children: [
               for (final candidate in previewCandidates.take(5))
                 ListTile(
+                  key: Key('homePreviewCandidate-${candidate.workId}'),
                   dense: true,
                   leading: const Icon(Icons.auto_awesome_outlined),
                   title: Text('${candidate.workId} · ${candidate.title}'),
                   subtitle: Text(
                     '${candidate.sourceLabel.isEmpty ? automaticSourceLabel(candidate.source) : candidate.sourceLabel}'
                     ' · 预计 ${candidate.estimatedSizeBytes == null ? '大小未知' : formatByteCount(candidate.estimatedSizeBytes!)}',
+                  ),
+                  onTap: onOpenWork == null
+                      ? null
+                      : () => onOpenWork!(candidate.workId),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: Key('homeQuickDownload-${candidate.workId}'),
+                        tooltip: '一键下载（音频优先）',
+                        onPressed:
+                            state.quickDownloadingWorkIds.contains(
+                              candidate.workId.toUpperCase(),
+                            )
+                            ? null
+                            : () => _quickDownloadCandidate(
+                                context,
+                                candidate.workId,
+                              ),
+                        icon: state.quickDownloadingWorkIds.contains(
+                          candidate.workId.toUpperCase(),
+                        )
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.download_outlined, size: 18),
+                      ),
+                      if (onOpenWork != null) const Icon(Icons.chevron_right),
+                    ],
                   ),
                 ),
             ],
@@ -199,6 +278,7 @@ class HomePage extends StatelessWidget {
             children: [
               for (final item in pendingCandidates.take(5))
                 ListTile(
+                  key: Key('homePendingCandidate-${item.candidate.workId}'),
                   dense: true,
                   leading: const Icon(Icons.movie_filter_outlined),
                   title: Text(
@@ -209,6 +289,12 @@ class HomePage extends StatelessWidget {
                     ' · 计划 ${item.plannedCount} 个文件'
                     ' · ${formatByteCount(item.plannedSizeBytes)}',
                   ),
+                  onTap: onOpenWork == null
+                      ? null
+                      : () => onOpenWork!(item.candidate.workId),
+                  trailing: onOpenWork == null
+                      ? null
+                      : const Icon(Icons.chevron_right),
                 ),
             ],
           ),
@@ -218,6 +304,9 @@ class HomePage extends StatelessWidget {
             emptyMessage: '没有排队中的下载任务。',
             tasks: queuedTasks,
             controller: controller,
+            state: state,
+            onOpenDownloads: onOpenDownloads,
+            onOpenFolder: onOpenFolder,
           ),
           const SizedBox(height: 12),
           _HomeTaskSection(
@@ -225,6 +314,9 @@ class HomePage extends StatelessWidget {
             emptyMessage: '当前没有活动下载。',
             tasks: activeTasks,
             controller: controller,
+            state: state,
+            onOpenDownloads: onOpenDownloads,
+            onOpenFolder: onOpenFolder,
           ),
           const SizedBox(height: 12),
           _HomeTaskSection(
@@ -232,6 +324,9 @@ class HomePage extends StatelessWidget {
             emptyMessage: '当前没有失败任务。',
             tasks: failedTasks,
             controller: controller,
+            state: state,
+            onOpenDownloads: onOpenDownloads,
+            onOpenFolder: onOpenFolder,
             showFullCard: true,
           ),
         ],
@@ -360,12 +455,14 @@ class _OperationalStatusCard extends StatelessWidget {
     required this.config,
     required this.hasActiveDownloading,
     required this.totalActiveSpeed,
+    this.libraryStorageInfo,
   });
 
   final AutomaticScheduleStatus schedule;
   final AutomaticScheduleConfig config;
   final bool hasActiveDownloading;
   final int totalActiveSpeed;
+  final LibraryStorageInfo? libraryStorageInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -422,6 +519,29 @@ class _OperationalStatusCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             LinearProgressIndicator(value: progress),
+            if (libraryStorageInfo?.exists == true) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.storage_outlined,
+                    size: 16,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '媒体库已收录 ${libraryStorageInfo!.downloadedWorkCount} 部作品'
+                      '${libraryStorageInfo!.availableBytes != null ? ' · 磁盘剩余 ${formatByteCount(libraryStorageInfo!.availableBytes!)}' : ''}',
+                      key: const Key('homeLibraryStorageLine'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -548,6 +668,9 @@ class _HomeTaskSection extends StatelessWidget {
     required this.emptyMessage,
     required this.tasks,
     required this.controller,
+    required this.state,
+    required this.onOpenDownloads,
+    this.onOpenFolder,
     this.showFullCard = false,
   });
 
@@ -555,6 +678,9 @@ class _HomeTaskSection extends StatelessWidget {
   final String emptyMessage;
   final List<DownloadTaskView> tasks;
   final AppController controller;
+  final AppState state;
+  final VoidCallback onOpenDownloads;
+  final OpenFolderCallback? onOpenFolder;
   final bool showFullCard;
 
   @override
@@ -577,30 +703,60 @@ class _HomeTaskSection extends StatelessWidget {
               )
             else if (showFullCard)
               for (final task in tasks.take(3)) ...[
-                DownloadTaskCard(controller: controller, task: task),
+                DownloadTaskCard(
+                  controller: controller,
+                  task: task,
+                  workMetadata: resolveTaskWorkMetadata(state, task.workId),
+                  libraryRoot: state.libraryRoot,
+                  onOpenFolder: onOpenFolder,
+                ),
                 const SizedBox(height: 6),
               ]
             else
               for (final task in tasks.take(5))
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.download_outlined),
-                  title: Text(task.workId),
-                  subtitle: Text(
-                    '${downloadTaskStateLabel(task.state)}'
-                    ' · ${formatByteCount(task.transferredBytes)} / '
-                    '${formatByteCount(task.totalBytes)}'
-                    ' · 速度 ${formatTransferRate(task.speedBytesPerSecond)}',
-                  ),
-                  trailing: task.state == DownloadTaskState.downloading
-                      ? IconButton(
-                          tooltip: '暂停',
-                          onPressed: () {
-                            controller.pauseDownload(task.taskId);
-                          },
-                          icon: const Icon(Icons.pause),
-                        )
-                      : null,
+                Builder(
+                  builder: (context) {
+                    final metadata = resolveTaskWorkMetadata(
+                      state,
+                      task.workId,
+                    );
+                    final eta =
+                        task.state == DownloadTaskState.downloading
+                        ? formatEta(
+                            task.totalBytes - task.transferredBytes,
+                            task.speedBytesPerSecond,
+                          )
+                        : null;
+                    return ListTile(
+                      key: Key('homeTaskRow-${task.taskId}'),
+                      dense: true,
+                      leading: const Icon(Icons.download_outlined),
+                      title: Text(
+                        metadata == null
+                            ? task.workId
+                            : '${task.workId} · ${metadata.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${downloadTaskStateLabel(task.state)}'
+                        ' · ${formatByteCount(task.transferredBytes)} / '
+                        '${formatByteCount(task.totalBytes)}'
+                        ' · 速度 ${formatTransferRate(task.speedBytesPerSecond)}'
+                        '${eta != null ? ' · $eta' : ''}',
+                      ),
+                      onTap: onOpenDownloads,
+                      trailing: task.state == DownloadTaskState.downloading
+                          ? IconButton(
+                              tooltip: '暂停',
+                              onPressed: () {
+                                controller.pauseDownload(task.taskId);
+                              },
+                              icon: const Icon(Icons.pause),
+                            )
+                          : const Icon(Icons.chevron_right),
+                    );
+                  },
                 ),
           ],
         ),

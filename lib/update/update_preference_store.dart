@@ -11,11 +11,13 @@ class UpdatePreferences {
     this.autoCheckOnStartup = true,
     this.githubToken,
     this.repository = kDefaultUpdateRepository,
+    this.skippedVersion,
   });
 
   final bool autoCheckOnStartup;
   final String? githubToken;
   final String repository;
+  final String? skippedVersion;
 
   bool get hasGitHubToken =>
       githubToken != null && githubToken!.trim().isNotEmpty;
@@ -25,11 +27,16 @@ class UpdatePreferences {
     String? githubToken,
     bool clearGitHubToken = false,
     String? repository,
+    String? skippedVersion,
+    bool clearSkippedVersion = false,
   }) {
     return UpdatePreferences(
       autoCheckOnStartup: autoCheckOnStartup ?? this.autoCheckOnStartup,
       githubToken: clearGitHubToken ? null : (githubToken ?? this.githubToken),
       repository: repository ?? this.repository,
+      skippedVersion: clearSkippedVersion
+          ? null
+          : (skippedVersion ?? this.skippedVersion),
     );
   }
 }
@@ -54,16 +61,22 @@ class UpdatePreferenceStore {
       final autoCheck = decoded['auto_check_on_startup'];
       final token = decoded['github_token'];
       final repository = decoded['repository'];
+      final skippedVersion = decoded['skipped_version'];
       final trimmedToken = token is String && token.trim().isNotEmpty
           ? token.trim()
           : null;
       final trimmedRepo = repository is String && repository.trim().isNotEmpty
           ? repository.trim()
           : kDefaultUpdateRepository;
+      final trimmedSkipped =
+          skippedVersion is String && skippedVersion.trim().isNotEmpty
+          ? skippedVersion.trim()
+          : null;
       return UpdatePreferences(
         autoCheckOnStartup: autoCheck is bool ? autoCheck : true,
         githubToken: trimmedToken,
         repository: trimmedRepo,
+        skippedVersion: trimmedSkipped,
       );
     } on FileSystemException {
       return const UpdatePreferences();
@@ -81,6 +94,9 @@ class UpdatePreferenceStore {
           : preferences.repository.trim(),
       if (preferences.hasGitHubToken)
         'github_token': preferences.githubToken!.trim(),
+      if (preferences.skippedVersion != null &&
+          preferences.skippedVersion!.trim().isNotEmpty)
+        'skipped_version': preferences.skippedVersion!.trim(),
     };
     await _file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(payload),

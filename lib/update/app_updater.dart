@@ -18,6 +18,44 @@ class AppUpdateException implements Exception {
   String toString() => message;
 }
 
+class AppUpdateCancelledException implements Exception {
+  const AppUpdateCancelledException();
+
+  @override
+  String toString() => '更新下载已取消。';
+}
+
+class UpdateCancellationToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  bool get isCancelled => _cancelled;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void cancel() {
+    if (_cancelled) {
+      return;
+    }
+    _cancelled = true;
+    final snapshot = List<void Function()>.of(_listeners);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      try {
+        listener();
+      } catch (_) {
+        // Cancellation listeners must not interrupt cancellation propagation.
+      }
+    }
+  }
+}
+
 @immutable
 class AppUpdateRelease {
   const AppUpdateRelease({
@@ -92,6 +130,7 @@ class AppUpdateState {
     this.autoCheckOnStartup = true,
     this.repository = kDefaultUpdateRepository,
     this.hasGitHubToken = false,
+    this.skippedVersion,
   });
 
   final String currentVersion;
@@ -106,6 +145,21 @@ class AppUpdateState {
   final bool autoCheckOnStartup;
   final String repository;
   final bool hasGitHubToken;
+  final String? skippedVersion;
+
+  bool get isCurrentUpdateSkipped {
+    final latest = latestRelease?.version;
+    final skipped = skippedVersion;
+    if (latest == null || skipped == null) {
+      return false;
+    }
+    final latestParsed = SemanticVersion.tryParse(latest);
+    final skippedParsed = SemanticVersion.tryParse(skipped);
+    if (latestParsed == null || skippedParsed == null) {
+      return false;
+    }
+    return latestParsed.compareTo(skippedParsed) == 0;
+  }
 
   bool get hasAvailableUpdate {
     final release = latestRelease;
@@ -151,6 +205,8 @@ class AppUpdateState {
     bool? autoCheckOnStartup,
     String? repository,
     bool? hasGitHubToken,
+    String? skippedVersion,
+    bool clearSkippedVersion = false,
   }) {
     return AppUpdateState(
       currentVersion: currentVersion ?? this.currentVersion,
@@ -171,6 +227,9 @@ class AppUpdateState {
       autoCheckOnStartup: autoCheckOnStartup ?? this.autoCheckOnStartup,
       repository: repository ?? this.repository,
       hasGitHubToken: hasGitHubToken ?? this.hasGitHubToken,
+      skippedVersion: clearSkippedVersion
+          ? null
+          : (skippedVersion ?? this.skippedVersion),
     );
   }
 }
@@ -185,6 +244,7 @@ abstract interface class AppUpdateGateway {
     required AppUpdateRelease release,
     required String tempDirectory,
     String? githubToken,
+    UpdateCancellationToken? cancellationToken,
     void Function(int receivedBytes, int totalBytes)? onDownloadProgress,
     void Function(AppUpdateStatus stage)? onStageChanged,
   });
@@ -514,9 +574,13 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
     required AppUpdateRelease release,
     required String tempDirectory,
     String? githubToken,
+    UpdateCancellationToken? cancellationToken,
     void Function(int receivedBytes, int totalBytes)? onDownloadProgress,
     void Function(AppUpdateStatus stage)? onStageChanged,
   }) async {
+    if (cancellationToken?.isCancelled == true) {
+      throw const AppUpdateCancelledException();
+    }
     final token = _normalizeToken(githubToken);
     final sanitizedVersion = release.version.replaceAll(
       _unsafeStageNameChars,
@@ -541,7 +605,22 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
     );
 
     final client = HttpClient()..connectionTimeout = _requestTimeout;
+    cancellationToken?.addListener(() => client.close(force: true));
+    Future<void> cleanupStageDir() async {
+      try {
+        if (await stageVersionDir.exists()) {
+          await stageVersionDir.delete(recursive: true);
+        }
+      } catch (_) {
+        // Best-effort cleanup after cancellation.
+      }
+    }
+
     try {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       onStageChanged?.call(AppUpdateStatus.downloading);
       final assetUseApi = token != null && release.assetApiUrl.isNotEmpty;
       final assetUri = Uri.parse(
@@ -554,6 +633,10 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
         githubToken: token,
         timeout: _downloadTimeout,
       );
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.drain<void>();
         throw AppUpdateException('下载更新包失败，HTTP 状态码 ${response.statusCode}。');
@@ -566,6 +649,9 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
       final sink = zipFile.openWrite();
       try {
         await for (final chunk in response.timeout(_downloadTimeout)) {
+          if (cancellationToken?.isCancelled == true) {
+            throw const AppUpdateCancelledException();
+          }
           sink.add(chunk);
           receivedBytes += chunk.length;
           onDownloadProgress?.call(receivedBytes, totalBytes);
@@ -573,6 +659,11 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
         await sink.flush();
       } finally {
         await sink.close();
+      }
+
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
       }
 
       final hasChecksum =
@@ -619,6 +710,11 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
         }
       }
 
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
+
       onStageChanged?.call(AppUpdateStatus.extracting);
       await extractDir.create(recursive: true);
       await _extractZip(zipFile.path, extractDir.path);
@@ -628,14 +724,39 @@ class GitHubReleaseUpdateGateway implements AppUpdateGateway {
         stagedPackageDir: packageRoot.path,
         stageVersionDir: stageVersionDir.path,
       );
+    } on AppUpdateCancelledException {
+      await cleanupStageDir();
+      rethrow;
     } on AppUpdateException {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       rethrow;
     } on TimeoutException {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       throw const AppUpdateException('下载更新包超时，请检查网络后重试。');
     } on SocketException {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       throw const AppUpdateException('无法连接到 GitHub，请检查网络连接或代理设置后重试。');
     } on HttpException {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
       throw const AppUpdateException('无法连接到 GitHub，请检查网络连接或代理设置后重试。');
+    } catch (_) {
+      if (cancellationToken?.isCancelled == true) {
+        await cleanupStageDir();
+        throw const AppUpdateCancelledException();
+      }
+      rethrow;
     } finally {
       client.close(force: true);
     }

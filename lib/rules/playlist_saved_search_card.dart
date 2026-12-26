@@ -9,10 +9,14 @@ class PlaylistSavedSearchCard extends StatefulWidget {
     super.key,
     required this.controller,
     required this.state,
+    this.onOpenAccountSettings,
+    this.onOpenWork,
   });
 
   final AppController controller;
   final AppState state;
+  final VoidCallback? onOpenAccountSettings;
+  final Future<void> Function(String workId)? onOpenWork;
 
   @override
   State<PlaylistSavedSearchCard> createState() =>
@@ -25,6 +29,28 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
   final Map<String, TextEditingController> _maxPageControllers =
       <String, TextEditingController>{};
   String _loadedPlaylistSignature = '';
+  bool _lastPlaylistDirty = false;
+
+  String _currentPlaylistSignature() {
+    final ids = _selected.keys.toList()..sort();
+    return [
+      for (final id in ids)
+        '$id|${_maxPageControllers[id]?.text.trim() ?? _selected[id]!.maxPages}|'
+            '${_selected[id]!.filters.exclusionRules.map((r) => '${r.kind}:${r.value}').join(',')}',
+    ].join(';');
+  }
+
+  bool get _isPlaylistDirty =>
+      _currentPlaylistSignature() != _loadedPlaylistSignature;
+
+  void _onMaxPagesChanged() {
+    final dirty = _isPlaylistDirty;
+    if (dirty != _lastPlaylistDirty && mounted) {
+      setState(() {
+        _lastPlaylistDirty = dirty;
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -35,8 +61,9 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
   @override
   void didUpdateWidget(covariant PlaylistSavedSearchCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final signature = _playlistSourceSignature(widget.state.playlistSources);
-    if (signature != _loadedPlaylistSignature) {
+    final oldSaved = _playlistSourceSignature(oldWidget.state.playlistSources);
+    final newSaved = _playlistSourceSignature(widget.state.playlistSources);
+    if (newSaved != oldSaved) {
       _loadSavedPlaylists();
     }
     _ensureOptionControllers();
@@ -62,6 +89,8 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
       widget.state.playlistSources,
     );
     _ensureOptionControllers();
+    _loadedPlaylistSignature = _currentPlaylistSignature();
+    _lastPlaylistDirty = false;
   }
 
   void _ensureOptionControllers() {
@@ -75,10 +104,11 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
   }
 
   TextEditingController _controllerFor(String id, int value) {
-    return _maxPageControllers.putIfAbsent(
-      id,
-      () => TextEditingController(text: value.toString()),
-    );
+    return _maxPageControllers.putIfAbsent(id, () {
+      final controller = TextEditingController(text: value.toString());
+      controller.addListener(_onMaxPagesChanged);
+      return controller;
+    });
   }
 
   void _togglePlaylist(PlaylistOption option, bool selected) {
@@ -156,6 +186,15 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
       }
     }
     await widget.controller.savePlaylistSources(ordered);
+    if (!mounted) {
+      return;
+    }
+    if (widget.state.playlistSourcesError == null) {
+      setState(() {
+        _loadedPlaylistSignature = _currentPlaylistSignature();
+        _lastPlaylistDirty = false;
+      });
+    }
   }
 
   Future<void> _editSavedSearchRule([SavedSearchRule? rule]) async {
@@ -232,7 +271,60 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
                   color: theme.colorScheme.secondaryContainer,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Text('登录后可加载账号可见的播放列表/收藏夹；当前已保存的选择不会被清除。'),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('登录后可加载账号可见的播放列表/收藏夹；当前已保存的选择不会被清除。'),
+                    if (widget.onOpenAccountSettings != null)
+                      FilledButton.tonalIcon(
+                        key: const Key('playlistGoToLoginButton'),
+                        onPressed: widget.onOpenAccountSettings,
+                        icon: const Icon(Icons.login, size: 18),
+                        label: const Text('前往登录'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (_isPlaylistDirty) ...[
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('playlistSourcesUnsavedBanner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.edit_note_outlined,
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '播放列表选择有未保存的更改',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      key: const Key('playlistSourcesQuickSaveButton'),
+                      onPressed: state.playlistSourcesBusy
+                          ? null
+                          : _savePlaylistSources,
+                      child: const Text('立即保存'),
+                    ),
+                  ],
+                ),
               ),
             ],
             if (state.playlistOptionsError != null) ...[
@@ -436,6 +528,21 @@ class _PlaylistSavedSearchCardState extends State<PlaylistSavedSearchCard> {
               sourceKinds: const {
                 AutomaticSourceKind.playlist,
                 AutomaticSourceKind.savedSearch,
+              },
+              onOpenWork: widget.onOpenWork,
+              quickDownloadingWorkIds: state.quickDownloadingWorkIds,
+              onQuickDownload: (workId) async {
+                final ok = await widget.controller.quickDownloadWork(workId);
+                if (!context.mounted) {
+                  return;
+                }
+                final message = ok
+                    ? '已将 $workId 加入下载队列（音频优先）。'
+                    : (widget.controller.state.downloadError ??
+                          '一键下载 $workId 失败。');
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text(message)));
               },
             ),
           ],

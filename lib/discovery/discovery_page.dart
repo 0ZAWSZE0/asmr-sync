@@ -787,16 +787,26 @@ class _PaginatedWorkListState extends State<_PaginatedWorkList> {
     if (!widget.hasMore || widget.onLoadMore == null) {
       return;
     }
+    var threw = false;
     setState(() => _pendingNextPage = true);
     try {
       await widget.onLoadMore!();
+    } catch (_) {
+      threw = true;
+      rethrow;
     } finally {
-      if (mounted && _pendingNextPage) {
-        setState(() {
-          _pendingNextPage = false;
-          final lastPage = _pageCount == 0 ? 0 : _pageCount - 1;
-          if (_pageIndex < lastPage) {
-            _pageIndex += 1;
+      if (mounted && threw && _pendingNextPage) {
+        setState(() => _pendingNextPage = false);
+      } else if (mounted && _pendingNextPage) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pendingNextPage) {
+            setState(() {
+              _pendingNextPage = false;
+              final lastPage = _pageCount == 0 ? 0 : _pageCount - 1;
+              if (_pageIndex < lastPage) {
+                _pageIndex += 1;
+              }
+            });
           }
         });
       }
@@ -952,7 +962,7 @@ class _DiscoveryEmptyState extends StatelessWidget {
   }
 }
 
-class _SearchResults extends StatelessWidget {
+class _SearchResults extends StatefulWidget {
   const _SearchResults({
     required this.controller,
     required this.state,
@@ -966,8 +976,97 @@ class _SearchResults extends StatelessWidget {
   final String query;
 
   @override
+  State<_SearchResults> createState() => _SearchResultsState();
+}
+
+class _SearchResultsState extends State<_SearchResults> {
+  final TextEditingController _localFilterController = TextEditingController();
+  bool _hideDownloaded = false;
+  String _localFilterQuery = '';
+  bool _batchMode = false;
+  final Set<String> _selectedWorkIds = <String>{};
+
+  @override
+  void didUpdateWidget(covariant _SearchResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query) {
+      _localFilterController.clear();
+      _hideDownloaded = false;
+      _localFilterQuery = '';
+      _batchMode = false;
+      _selectedWorkIds.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _localFilterController.dispose();
+    super.dispose();
+  }
+
+  List<WorkSummaryView> _filterWorks(List<WorkSummaryView> works) {
+    final query = _localFilterQuery.trim().toLowerCase();
+    return works.where((work) {
+      if (_hideDownloaded && work.isDownloaded) {
+        return false;
+      }
+      if (query.isEmpty) {
+        return true;
+      }
+      return work.workId.toLowerCase().contains(query) ||
+          work.title.toLowerCase().contains(query) ||
+          work.circle.toLowerCase().contains(query);
+    }).toList(growable: false);
+  }
+
+  void _toggleWorkSelected(String workId) {
+    final key = workId.toUpperCase();
+    setState(() {
+      if (!_selectedWorkIds.remove(key)) {
+        _selectedWorkIds.add(key);
+      }
+    });
+  }
+
+  Future<void> _downloadSelectedBatch() async {
+    if (_selectedWorkIds.isEmpty) {
+      return;
+    }
+    final result = await widget.controller.quickDownloadWorks(
+      _selectedWorkIds.toList(growable: false),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _selectedWorkIds.clear();
+      _batchMode = false;
+    });
+    final message = result.failed > 0
+        ? '批量下载：已加入 ${result.started} 个，失败 ${result.failed} 个。'
+        : '批量下载：已将 ${result.started} 个作品加入队列（音频优先）。';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _quickDownloadOne(String workId) async {
+    final ok = await widget.controller.quickDownloadWork(workId);
+    if (!mounted) {
+      return;
+    }
+    final message = ok
+        ? '已将 $workId 加入下载队列（音频优先）。'
+        : (widget.controller.state.downloadError ?? '一键下载 $workId 失败。');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final filteredWorks = _filterWorks(widget.results);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -976,33 +1075,152 @@ class _SearchResults extends StatelessWidget {
           child: Row(
             children: [
               Text(
-                '搜索结果 · ${results.length} 个作品',
+                '搜索结果 · ${widget.results.length} 个作品',
                 style: theme.textTheme.titleMedium,
               ),
               const Spacer(),
               TextButton.icon(
-                onPressed: controller.clearDiscoverySearch,
+                onPressed: widget.controller.clearDiscoverySearch,
                 icon: const Icon(Icons.arrow_back),
                 label: const Text('返回发现列表'),
               ),
             ],
           ),
         ),
-        Expanded(
-          child: _PaginatedWorkList(
-            resetKey: '$query-${results.length}',
-            works: results,
-            busy: false,
-            hasMore: false,
-            error: null,
-            onLoadMore: null,
-            onOpenWork: controller.openWorkResult,
-            quickDownloadingWorkIds: state.quickDownloadingWorkIds,
-            onQuickDownload: (workId) {
-              controller.quickDownloadWork(workId);
-            },
-            padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+        if (widget.results.isNotEmpty)
+          Padding(
+            key: const Key('searchLocalFilterBar'),
+            padding: const EdgeInsets.fromLTRB(32, 0, 32, 8),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  key: const Key('searchHideDownloadedChip'),
+                  label: const Text('隐藏已下载'),
+                  selected: _hideDownloaded,
+                  onSelected: (selected) {
+                    setState(() => _hideDownloaded = selected);
+                  },
+                ),
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    key: const Key('searchLocalFilterField'),
+                    controller: _localFilterController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(Icons.filter_list, size: 18),
+                      hintText: '筛选当前结果（标题/社团/RJ号）',
+                      suffixIcon: _localFilterQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: '清空筛选',
+                              onPressed: () {
+                                _localFilterController.clear();
+                                setState(() => _localFilterQuery = '');
+                              },
+                              icon: const Icon(Icons.clear, size: 16),
+                            )
+                          : null,
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _localFilterQuery = value),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('searchBatchModeButton'),
+                  onPressed: () {
+                    setState(() {
+                      _batchMode = !_batchMode;
+                      if (!_batchMode) {
+                        _selectedWorkIds.clear();
+                      }
+                    });
+                  },
+                  icon: Icon(
+                    _batchMode ? Icons.close : Icons.checklist_outlined,
+                    size: 18,
+                  ),
+                  label: Text(_batchMode ? '退出批量' : '批量选择'),
+                ),
+              ],
+            ),
           ),
+        if (_batchMode && filteredWorks.isNotEmpty)
+          Container(
+            key: const Key('searchBatchActionBar'),
+            margin: const EdgeInsets.fromLTRB(32, 0, 32, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '已选 ${_selectedWorkIds.length} 个作品',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('searchBatchSelectPageButton'),
+                  onPressed: () {
+                    setState(() {
+                      for (final work in filteredWorks.take(10)) {
+                        _selectedWorkIds.add(work.workId.toUpperCase());
+                      }
+                    });
+                  },
+                  child: const Text('全选当前页'),
+                ),
+                TextButton(
+                  key: const Key('searchBatchClearSelectionButton'),
+                  onPressed: () => setState(_selectedWorkIds.clear),
+                  child: const Text('清空选择'),
+                ),
+                FilledButton.icon(
+                  key: const Key('searchBatchDownloadSelectedButton'),
+                  onPressed: _selectedWorkIds.isEmpty
+                      ? null
+                      : _downloadSelectedBatch,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: const Text('批量下载（音频优先）'),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: widget.results.isNotEmpty && filteredWorks.isEmpty
+              ? Center(
+                  child: Text(
+                    '没有符合当前筛选条件的作品。',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              : _PaginatedWorkList(
+                  resetKey:
+                      '${widget.query}|$_hideDownloaded|$_localFilterQuery',
+                  works: filteredWorks,
+                  busy: widget.state.searchLoadingMore,
+                  hasMore: widget.state.searchHasMore,
+                  error: widget.state.discoveryError,
+                  onLoadMore: widget.controller.loadMoreSearchResults,
+                  onOpenWork: widget.controller.openWorkResult,
+                  batchMode: _batchMode,
+                  selectedWorkIds: _selectedWorkIds,
+                  onToggleSelect: _toggleWorkSelected,
+                  quickDownloadingWorkIds: widget.state.quickDownloadingWorkIds,
+                  onQuickDownload: _quickDownloadOne,
+                  padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+                ),
         ),
       ],
     );
@@ -1576,18 +1794,33 @@ class _DownloadPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final globalTask = state.downloadTask;
-    final task = globalTask?.workId.toUpperCase() == work.workId.toUpperCase()
-        ? globalTask
-        : null;
+    final workIdUpper = work.workId.toUpperCase();
+    DownloadTaskView? task;
+    for (final candidate in state.downloadTasks) {
+      if (candidate.workId.toUpperCase() == workIdUpper) {
+        task = candidate;
+      }
+    }
+    if (task == null &&
+        state.downloadTask?.workId.toUpperCase() == workIdUpper) {
+      task = state.downloadTask;
+    }
+    final isGlobalTask = task != null && state.downloadTask?.taskId == task.taskId;
     final overlayDownload = task?.overlayDownload ?? false;
     final active = task?.isActive ?? false;
-    final otherWorkActive = globalTask?.isActive == true && task == null;
+    final otherWorkActive =
+        !active &&
+        (state.downloadTasks.any(
+              (candidate) =>
+                  candidate.isActive &&
+                  candidate.workId.toUpperCase() != workIdUpper,
+            ) ||
+            (state.downloadTask?.isActive == true &&
+                state.downloadTask!.workId.toUpperCase() != workIdUpper));
     final emptySelection = state.selectionReady && state.selectedFileCount == 0;
     final disabled =
         state.downloadStarting ||
         active ||
-        otherWorkActive ||
         state.selectionBusy ||
         emptySelection;
     final statusColor = switch (task?.state) {
@@ -1639,7 +1872,7 @@ class _DownloadPanel extends StatelessWidget {
             if (otherWorkActive) ...[
               const SizedBox(height: 10),
               Text(
-                '其他作品正在下载，暂停或完成该任务后才能下载当前作品。',
+                '当前有其他作品正在下载，点击后将自动加入下载队列。',
                 key: const Key('otherWorkDownloadActive'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.tertiary,
@@ -1658,7 +1891,11 @@ class _DownloadPanel extends StatelessWidget {
                   : const Icon(Icons.download),
               label: Text(
                 active
-                    ? (overlayDownload ? '正在覆盖下载' : '正在下载')
+                    ? (task?.state == DownloadTaskState.queued
+                          ? '已加入队列'
+                          : (overlayDownload ? '正在覆盖下载' : '正在下载'))
+                    : otherWorkActive
+                    ? (overlayDownload ? '加入覆盖队列' : '加入下载队列')
                     : (overlayDownload ? '覆盖选中文件' : '下载选中文件'),
               ),
             ),
@@ -1736,15 +1973,28 @@ class _DownloadPanel extends StatelessWidget {
                   spacing: 10,
                   runSpacing: 8,
                   children: [
-                    OutlinedButton.icon(
-                      key: const Key('pauseDownloadButton'),
-                      onPressed: controller.pauseActiveDownload,
-                      icon: const Icon(Icons.pause_circle_outline),
-                      label: const Text('暂停下载'),
-                    ),
+                    if (task.canPause)
+                      OutlinedButton.icon(
+                        key: const Key('pauseDownloadButton'),
+                        onPressed: () {
+                          if (isGlobalTask) {
+                            controller.pauseActiveDownload();
+                          } else {
+                            controller.pauseDownload(task!.taskId);
+                          }
+                        },
+                        icon: const Icon(Icons.pause_circle_outline),
+                        label: const Text('暂停下载'),
+                      ),
                     OutlinedButton.icon(
                       key: const Key('cancelDownloadButton'),
-                      onPressed: controller.cancelActiveDownload,
+                      onPressed: () {
+                        if (isGlobalTask) {
+                          controller.cancelActiveDownload();
+                        } else {
+                          controller.cancelDownload(task!.taskId);
+                        }
+                      },
                       icon: const Icon(Icons.cancel_outlined),
                       label: const Text('取消下载'),
                     ),
@@ -1769,14 +2019,26 @@ class _DownloadPanel extends StatelessWidget {
                   children: [
                     FilledButton.icon(
                       key: const Key('resumeDownloadButton'),
-                      onPressed: controller.resumeActiveDownload,
+                      onPressed: () {
+                        if (isGlobalTask) {
+                          controller.resumeActiveDownload();
+                        } else {
+                          controller.resumeDownload(task!.taskId);
+                        }
+                      },
                       icon: const Icon(Icons.play_arrow),
                       label: const Text('继续下载'),
                     ),
                     if (task.stagingPath != null)
                       OutlinedButton.icon(
                         key: const Key('cleanupDownloadStagingButton'),
-                        onPressed: controller.cleanupActiveDownloadStaging,
+                        onPressed: () {
+                          if (isGlobalTask) {
+                            controller.cleanupActiveDownloadStaging();
+                          } else {
+                            controller.cleanupDownloadStaging(task!.taskId);
+                          }
+                        },
                         icon: const Icon(Icons.cleaning_services_outlined),
                         label: const Text('清理暂存'),
                       ),
@@ -1792,14 +2054,26 @@ class _DownloadPanel extends StatelessWidget {
                   children: [
                     FilledButton.icon(
                       key: const Key('restartDownloadButton'),
-                      onPressed: controller.restartActiveDownload,
+                      onPressed: () {
+                        if (isGlobalTask) {
+                          controller.restartActiveDownload();
+                        } else {
+                          controller.restartDownload(task!.taskId);
+                        }
+                      },
                       icon: const Icon(Icons.refresh),
                       label: const Text('重试下载'),
                     ),
                     if (task.stagingPath != null)
                       OutlinedButton.icon(
                         key: const Key('cleanupDownloadStagingButton'),
-                        onPressed: controller.cleanupActiveDownloadStaging,
+                        onPressed: () {
+                          if (isGlobalTask) {
+                            controller.cleanupActiveDownloadStaging();
+                          } else {
+                            controller.cleanupDownloadStaging(task!.taskId);
+                          }
+                        },
                         icon: const Icon(Icons.cleaning_services_outlined),
                         label: const Text('清理暂存'),
                       ),

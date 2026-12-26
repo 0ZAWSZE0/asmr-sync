@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:asmr_sync/app/app_controller.dart';
 import 'package:asmr_sync/desktop/desktop_integration_coordinator.dart';
 import 'package:asmr_sync/desktop/desktop_ports.dart';
 
@@ -55,6 +56,7 @@ class FakeTrayPort implements TrayPort {
   int initializeCalls = 0;
   int disposeCalls = 0;
   bool failInitialize = false;
+  final List<String> tooltips = <String>[];
 
   @override
   Stream<TrayCommand> get commands => controller.stream;
@@ -65,6 +67,11 @@ class FakeTrayPort implements TrayPort {
     if (failInitialize) {
       throw StateError('tray unavailable');
     }
+  }
+
+  @override
+  Future<void> updateTooltip(String tooltip) async {
+    tooltips.add(tooltip);
   }
 
   @override
@@ -117,6 +124,8 @@ class FakeDesktopLifecycle implements DesktopLifecycle {
   final List<String>? events;
   int shutdownCalls = 0;
   int syncNowCalls = 0;
+  int pauseAllCalls = 0;
+  int resumeAllCalls = 0;
 
   @override
   Future<void> shutdown() async {
@@ -133,6 +142,18 @@ class FakeDesktopLifecycle implements DesktopLifecycle {
   Future<void> syncNow() async {
     syncNowCalls++;
     events?.add('syncNow');
+  }
+
+  @override
+  Future<void> pauseAllDownloads() async {
+    pauseAllCalls++;
+    events?.add('pauseAll');
+  }
+
+  @override
+  Future<void> resumeAllDownloads() async {
+    resumeAllCalls++;
+    events?.add('resumeAll');
   }
 }
 
@@ -161,6 +182,8 @@ DesktopIntegrationCoordinator coordinator({
   required FakeNotificationPort notifications,
   required FakeDesktopLifecycle lifecycle,
   required FakeLogRepository logs,
+  Future<void> Function()? onCheckForUpdates,
+  void Function(NotificationAction action)? onNotificationAction,
 }) {
   return DesktopIntegrationCoordinator(
     window: window,
@@ -169,6 +192,8 @@ DesktopIntegrationCoordinator coordinator({
     lifecycle: lifecycle,
     logs: logs,
     executablePath: r'C:\Program Files\ASMR Sync\asmr_sync.exe',
+    onCheckForUpdates: onCheckForUpdates,
+    onNotificationAction: onNotificationAction,
   );
 }
 
@@ -319,5 +344,92 @@ void main() {
     expect(window.disposeCalls, 1);
     expect(tray.disposeCalls, 1);
     expect(notifications.disposeCalls, 1);
+  });
+
+  test(
+    'tray pauseAll, resumeAll, checkUpdates, tooltip dedupe, and notification action routing work',
+    () async {
+      final window = FakeWindowPort();
+      final tray = FakeTrayPort();
+      final notifications = FakeNotificationPort();
+      final lifecycle = FakeDesktopLifecycle();
+      final logs = FakeLogRepository();
+      var updateCheckCalls = 0;
+      NotificationAction? routedAction;
+      final subject = coordinator(
+        window: window,
+        tray: tray,
+        notifications: notifications,
+        lifecycle: lifecycle,
+        logs: logs,
+        onCheckForUpdates: () async {
+          updateCheckCalls++;
+        },
+        onNotificationAction: (action) {
+          routedAction = action;
+        },
+      );
+
+      await subject.initialize();
+      tray.send(TrayCommand.pauseAll);
+      tray.send(TrayCommand.resumeAll);
+      tray.send(TrayCommand.checkUpdates);
+      notifications.sendAction(
+        const NotificationAction(target: NotificationTarget.updates),
+      );
+      await pumpEventQueue();
+
+      expect(lifecycle.pauseAllCalls, 1);
+      expect(lifecycle.resumeAllCalls, 1);
+      expect(updateCheckCalls, 1);
+      expect(window.showAndFocusCalls, 2);
+      expect(routedAction?.target, NotificationTarget.updates);
+
+      await subject.updateTrayStatus('ASMR Sync · 下载中 1 个');
+      await subject.updateTrayStatus('ASMR Sync · 下载中 1 个');
+      await subject.updateTrayStatus('ASMR Sync');
+      expect(tray.tooltips, ['ASMR Sync · 下载中 1 个', 'ASMR Sync']);
+    },
+  );
+
+  test('formatTrayTooltip summarizes active, queued, failed, and update states within limit', () {
+    expect(formatTrayTooltip(state: const AppState()), 'ASMR Sync');
+    expect(
+      formatTrayTooltip(
+        state: const AppState(),
+        availableUpdateVersion: '1.1.0',
+      ),
+      'ASMR Sync · 发现新版本 v1.1.0',
+    );
+    const downloading = DownloadTaskView(
+      taskId: 't1',
+      workId: 'RJ001',
+      state: DownloadTaskState.downloading,
+      completedFiles: 0,
+      totalFiles: 1,
+      transferredBytes: 10,
+      totalBytes: 100,
+      currentFileBytes: 10,
+      currentFileSizeBytes: 100,
+      activeFiles: 1,
+      retryAttempt: 0,
+      maxRetries: 3,
+      speedBytesPerSecond: 1024 * 1024,
+    );
+    expect(
+      formatTrayTooltip(
+        state: const AppState(downloadTasks: [downloading]),
+        availableUpdateVersion: '1.1.0',
+      ),
+      contains('下载中 1 个'),
+    );
+    final longVersion = '9' * 200;
+    expect(
+      formatTrayTooltip(
+        state: const AppState(),
+        availableUpdateVersion: longVersion,
+      ).length,
+      lessThanOrEqualTo(120),
+    );
   });
 }

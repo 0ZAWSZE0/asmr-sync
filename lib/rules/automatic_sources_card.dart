@@ -13,11 +13,13 @@ class AutomaticSourcesCard extends StatefulWidget {
     required this.controller,
     required this.state,
     this.fixedKind,
+    this.onOpenWork,
   });
 
   final AppController controller;
   final AppState state;
   final AutomaticSourceKind? fixedKind;
+  final Future<void> Function(String workId)? onOpenWork;
 
   @override
   State<AutomaticSourcesCard> createState() => _AutomaticSourcesCardState();
@@ -40,6 +42,55 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   Set<String> _ageCategories = <String>{};
   List<ExclusionRuleInputView> _exclusionRules = <ExclusionRuleInputView>[];
   String _loadedSignature = '';
+  String _loadedFormSignature = '';
+  bool _lastDirty = false;
+
+  String _currentFormSignature() {
+    final sortedAges = _ageCategories.toList()..sort();
+    return [
+      _enabled,
+      _topNController.text.trim(),
+      _pageStartController.text.trim(),
+      _pageEndController.text.trim(),
+      _subtitleOnly,
+      sortedAges.join('|'),
+      _releaseFromController.text.trim(),
+      _releaseToController.text.trim(),
+      _circlesController.text.trim(),
+      _voiceActorsController.text.trim(),
+      _tagsController.text.trim(),
+      _minRatingController.text.trim(),
+      _minSalesController.text.trim(),
+      for (final rule in _exclusionRules) '${rule.kind}:${rule.value}',
+    ].join(';');
+  }
+
+  bool get _isDirty => _currentFormSignature() != _loadedFormSignature;
+
+  void _onFieldChanged() {
+    final dirty = _isDirty;
+    if (dirty != _lastDirty && mounted) {
+      setState(() {
+        _lastDirty = dirty;
+      });
+    }
+  }
+
+  Future<void> _pickDate(TextEditingController target) async {
+    final parsed = DateTime.tryParse(target.text.trim());
+    final initial = parsed ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    String two(int value) => value.toString().padLeft(2, '0');
+    target.text = '${picked.year}-${two(picked.month)}-${two(picked.day)}';
+  }
 
   @override
   void initState() {
@@ -56,6 +107,20 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
     _minRatingController = TextEditingController();
     _minSalesController = TextEditingController();
     _loadSelectedSource();
+    for (final controller in [
+      _topNController,
+      _pageStartController,
+      _pageEndController,
+      _releaseFromController,
+      _releaseToController,
+      _circlesController,
+      _voiceActorsController,
+      _tagsController,
+      _minRatingController,
+      _minSalesController,
+    ]) {
+      controller.addListener(_onFieldChanged);
+    }
   }
 
   @override
@@ -137,11 +202,48 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
     _enabled = config.enabled;
     _subtitleOnly = config.filters.subtitleOnly;
     _loadedSignature = _signature(config);
+    _loadedFormSignature = _currentFormSignature();
+    _lastDirty = false;
   }
 
-  void _selectKind(AutomaticSourceKind kind) {
+  Future<void> _selectKind(AutomaticSourceKind kind) async {
     if (_kind == kind) {
       return;
+    }
+    if (_isDirty) {
+      final decision = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const Key('unsavedSourceSwitchDialog'),
+          title: const Text('当前来源有未保存的更改'),
+          content: const Text('切换来源前是否保存当前修改？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('cancel'),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              key: const Key('unsavedSourceDiscardButton'),
+              onPressed: () => Navigator.of(dialogContext).pop('discard'),
+              child: const Text('放弃并切换'),
+            ),
+            FilledButton(
+              key: const Key('unsavedSourceSaveButton'),
+              onPressed: () => Navigator.of(dialogContext).pop('save'),
+              child: const Text('保存并切换'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || decision == null || decision == 'cancel') {
+        return;
+      }
+      if (decision == 'save') {
+        await _save();
+        if (!mounted) {
+          return;
+        }
+      }
     }
     setState(() {
       _kind = kind;
@@ -176,7 +278,17 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
   }
 
   Future<void> _save() async {
-    await widget.controller.saveAutomaticSource(_draft());
+    final saved = _draft();
+    await widget.controller.saveAutomaticSource(saved);
+    if (!mounted) {
+      return;
+    }
+    if (widget.state.automaticSourcesError == null) {
+      setState(() {
+        _loadedFormSignature = _currentFormSignature();
+        _lastDirty = false;
+      });
+    }
   }
 
   void _toggleEnabled(bool enabled) {
@@ -228,6 +340,43 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
               ],
             ),
             const SizedBox(height: 16),
+            if (_isDirty) ...[
+              Container(
+                key: const Key('automaticSourceUnsavedBanner'),
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.edit_note_outlined,
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '当前来源有未保存的更改',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSecondaryContainer,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      key: const Key('automaticSourceQuickSaveButton'),
+                      onPressed: state.automaticSourcesBusy ? null : _save,
+                      child: const Text('立即保存'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (widget.fixedKind == null)
               SegmentedButton<AutomaticSourceKind>(
                 key: const Key('automaticSourceKindSelector'),
@@ -364,10 +513,16 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
                   child: TextField(
                     key: const Key('releaseFromField'),
                     controller: _releaseFromController,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
                       labelText: '发布日期从',
                       hintText: 'YYYY-MM-DD',
+                      suffixIcon: IconButton(
+                        key: const Key('pickReleaseFromDateButton'),
+                        tooltip: '选择开始日期',
+                        onPressed: () => _pickDate(_releaseFromController),
+                        icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                      ),
                     ),
                   ),
                 ),
@@ -376,10 +531,16 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
                   child: TextField(
                     key: const Key('releaseToField'),
                     controller: _releaseToController,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
                       labelText: '发布日期到',
                       hintText: 'YYYY-MM-DD',
+                      suffixIcon: IconButton(
+                        key: const Key('pickReleaseToDateButton'),
+                        tooltip: '选择结束日期',
+                        onPressed: () => _pickDate(_releaseToController),
+                        icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                      ),
                     ),
                   ),
                 ),
@@ -523,6 +684,21 @@ class _AutomaticSourcesCardState extends State<AutomaticSourcesCard> {
                       AutomaticSourceKind.recommended,
                     }
                   : {widget.fixedKind!},
+              onOpenWork: widget.onOpenWork,
+              quickDownloadingWorkIds: state.quickDownloadingWorkIds,
+              onQuickDownload: (workId) async {
+                final ok = await widget.controller.quickDownloadWork(workId);
+                if (!context.mounted) {
+                  return;
+                }
+                final message = ok
+                    ? '已将 $workId 加入下载队列（音频优先）。'
+                    : (widget.controller.state.downloadError ??
+                          '一键下载 $workId 失败。');
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text(message)));
+              },
             ),
           ],
         ),
@@ -536,12 +712,18 @@ class AutomaticCandidatePreview extends StatefulWidget {
     super.key,
     required this.preview,
     this.sourceKinds,
+    this.onOpenWork,
+    this.onQuickDownload,
+    this.quickDownloadingWorkIds = const <String>{},
   });
 
   static const int pageSize = 10;
 
   final AutomaticSourcePreview? preview;
   final Set<AutomaticSourceKind>? sourceKinds;
+  final Future<void> Function(String workId)? onOpenWork;
+  final Future<void> Function(String workId)? onQuickDownload;
+  final Set<String> quickDownloadingWorkIds;
 
   @override
   State<AutomaticCandidatePreview> createState() =>
@@ -648,7 +830,14 @@ class _AutomaticCandidatePreviewState extends State<AutomaticCandidatePreview> {
           )
         else ...[
           for (final candidate in pageCandidates) ...[
-            _CandidateCard(candidate: candidate),
+            _CandidateCard(
+              candidate: candidate,
+              onOpenWork: widget.onOpenWork,
+              onQuickDownload: widget.onQuickDownload,
+              quickDownloading: widget.quickDownloadingWorkIds.contains(
+                candidate.workId.toUpperCase(),
+              ),
+            ),
             const SizedBox(height: 10),
           ],
           if (totalPages > 1)
@@ -713,9 +902,17 @@ class _AutomaticCandidatePreviewState extends State<AutomaticCandidatePreview> {
 }
 
 class _CandidateCard extends StatelessWidget {
-  const _CandidateCard({required this.candidate});
+  const _CandidateCard({
+    required this.candidate,
+    this.onOpenWork,
+    this.onQuickDownload,
+    this.quickDownloading = false,
+  });
 
   final AutomaticCandidate candidate;
+  final Future<void> Function(String workId)? onOpenWork;
+  final Future<void> Function(String workId)? onQuickDownload;
+  final bool quickDownloading;
 
   Future<void> _showDetails(BuildContext context) {
     final theme = Theme.of(context);
@@ -940,6 +1137,41 @@ class _CandidateCard extends StatelessWidget {
                         icon: const Icon(Icons.info_outline, size: 16),
                         label: const Text('查看详情'),
                       ),
+                      if (onOpenWork != null)
+                        TextButton.icon(
+                          key: Key('candidateOpenWork-${candidate.workId}'),
+                          onPressed: () => onOpenWork!(candidate.workId),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          icon: const Icon(Icons.open_in_new, size: 16),
+                          label: const Text('在发现页打开'),
+                        ),
+                      if (onQuickDownload != null)
+                        TextButton.icon(
+                          key: Key(
+                            'candidateQuickDownload-${candidate.workId}',
+                          ),
+                          onPressed: quickDownloading
+                              ? null
+                              : () => onQuickDownload!(candidate.workId),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          icon: quickDownloading
+                              ? const SizedBox.square(
+                                  dimension: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download_outlined, size: 16),
+                          label: const Text('立即下载'),
+                        ),
                     ],
                   ),
                 ],

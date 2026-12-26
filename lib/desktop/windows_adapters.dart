@@ -131,6 +131,10 @@ class WindowsTrayAdapter implements TrayPort {
     _addCommandItem(menu, '打开 ASMR Sync', TrayCommand.open);
     _addCommandItem(menu, '立即同步', TrayCommand.syncNow);
     menu.addSeparator();
+    _addCommandItem(menu, '暂停全部下载', TrayCommand.pauseAll);
+    _addCommandItem(menu, '继续全部下载', TrayCommand.resumeAll);
+    menu.addSeparator();
+    _addCommandItem(menu, '检查更新', TrayCommand.checkUpdates);
     _addCommandItem(menu, '退出 ASMR Sync', TrayCommand.quit);
     trayIcon.setContextMenu(menu);
     trayIcon.setContextMenuTrigger(tray.ContextMenuTrigger.rightClicked);
@@ -163,6 +167,11 @@ class WindowsTrayAdapter implements TrayPort {
     if (!_commands.isClosed) {
       _commands.add(command);
     }
+  }
+
+  @override
+  Future<void> updateTooltip(String tooltip) async {
+    _trayIcon?.setTooltip(tooltip);
   }
 
   @override

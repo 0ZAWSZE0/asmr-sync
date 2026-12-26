@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1540967647;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -294999582;
 
 // Section: executor
 
@@ -1140,6 +1140,59 @@ fn wire__crate__api__ApplicationApi_initialize_impl(
             move |context| {
                 transform_result_sse::<_, crate::api::AppError>((move || {
                     let output_ok = crate::api::ApplicationApi::initialize(api_program_directory)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_library_storage_info_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_library_storage_info",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::ApplicationApi::library_storage_info(
+                        &*api_that_guard,
+                        api_path,
+                    ))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2415,6 +2468,68 @@ fn wire__crate__api__ApplicationApi_search_works_impl(
                         let output_ok =
                             crate::api::ApplicationApi::search_works(&*api_that_guard, api_query)
                                 .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__ApplicationApi_search_works_page_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ApplicationApi_search_works_page",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApplicationApi>,
+            >>::sse_decode(&mut deserializer);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            let api_page = <i32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::AppError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::ApplicationApi::search_works_page(
+                            &*api_that_guard,
+                            api_query,
+                            api_page,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3828,6 +3943,20 @@ impl SseDecode for i64 {
     }
 }
 
+impl SseDecode for crate::api::LibraryStorageInfoView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_exists = <bool>::sse_decode(deserializer);
+        let mut var_availableBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_downloadedWorkCount = <i32>::sse_decode(deserializer);
+        return crate::api::LibraryStorageInfoView {
+            exists: var_exists,
+            available_bytes: var_availableBytes,
+            downloaded_work_count: var_downloadedWorkCount,
+        };
+    }
+}
+
 impl SseDecode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4459,43 +4588,45 @@ fn pde_ffi_dispatcher_primary_impl(
 19 => wire__crate__api__ApplicationApi_exclusion_rules_impl(port, ptr, rust_vec_len, data_len),
 20 => wire__crate__api__ApplicationApi_flush_logs_impl(port, ptr, rust_vec_len, data_len),
 21 => wire__crate__api__ApplicationApi_initialize_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__ApplicationApi_list_playlists_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__ApplicationApi_mark_notification_delivered_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__ApplicationApi_mark_notification_suppressed_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__ApplicationApi_notification_delivery_contains_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__ApplicationApi_query_logs_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__ApplicationApi_refresh_automatic_candidates_impl(port, ptr, rust_vec_len, data_len),
-36 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
-39 => wire__crate__api__ApplicationApi_save_automatic_schedule_impl(port, ptr, rust_vec_len, data_len),
-40 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
-41 => wire__crate__api__ApplicationApi_save_desktop_preferences_impl(port, ptr, rust_vec_len, data_len),
-42 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
-43 => wire__crate__api__ApplicationApi_save_playlist_sources_impl(port, ptr, rust_vec_len, data_len),
-44 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
-45 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
-46 => wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
-47 => wire__crate__api__ApplicationApi_shutdown_impl(port, ptr, rust_vec_len, data_len),
-48 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
-49 => wire__crate__api__ApplicationApi_start_automatic_candidate_impl(port, ptr, rust_vec_len, data_len),
-50 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
-51 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
-52 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
-53 => wire__crate__api__ApplicationApi_sync_now_impl(port, ptr, rust_vec_len, data_len),
-54 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__ApplicationApi_update_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__automatic_schedule_config_view_default_impl(port, ptr, rust_vec_len, data_len),
-57 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__ApplicationApi_library_storage_info_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__ApplicationApi_list_playlists_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__ApplicationApi_login_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__ApplicationApi_logout_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__ApplicationApi_mark_notification_delivered_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__ApplicationApi_mark_notification_suppressed_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__ApplicationApi_notification_delivery_contains_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__ApplicationApi_pause_download_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__ApplicationApi_plan_audio_priority_download_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__ApplicationApi_plan_audio_priority_download_with_supplemental_rules_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__ApplicationApi_plan_manual_download_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__ApplicationApi_plan_manual_download_defaults_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__ApplicationApi_preview_automatic_sources_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__ApplicationApi_query_logs_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__ApplicationApi_refresh_automatic_candidates_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__ApplicationApi_resolve_work_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__ApplicationApi_restart_download_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__ApplicationApi_resume_download_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__ApplicationApi_save_automatic_schedule_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__ApplicationApi_save_automatic_source_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__ApplicationApi_save_desktop_preferences_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__ApplicationApi_save_download_settings_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__ApplicationApi_save_playlist_sources_impl(port, ptr, rust_vec_len, data_len),
+45 => wire__crate__api__ApplicationApi_save_settings_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__ApplicationApi_search_works_impl(port, ptr, rust_vec_len, data_len),
+47 => wire__crate__api__ApplicationApi_search_works_page_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__ApplicationApi_set_saved_search_rule_enabled_impl(port, ptr, rust_vec_len, data_len),
+49 => wire__crate__api__ApplicationApi_shutdown_impl(port, ptr, rust_vec_len, data_len),
+50 => wire__crate__api__ApplicationApi_snapshot_impl(port, ptr, rust_vec_len, data_len),
+51 => wire__crate__api__ApplicationApi_start_automatic_candidate_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__ApplicationApi_start_manual_download_impl(port, ptr, rust_vec_len, data_len),
+53 => wire__crate__api__ApplicationApi_start_selected_manual_download_impl(port, ptr, rust_vec_len, data_len),
+54 => wire__crate__api__ApplicationApi_subscribe_download_tasks_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__ApplicationApi_sync_now_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__ApplicationApi_update_exclusion_rule_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__ApplicationApi_update_saved_search_rule_impl(port, ptr, rust_vec_len, data_len),
+58 => wire__crate__api__automatic_schedule_config_view_default_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__automatic_source_filter_view_default_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__download_settings_view_default_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -5398,6 +5529,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ExclusionRuleView>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::LibraryStorageInfoView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.exists.into_into_dart().into_dart(),
+            self.available_bytes.into_into_dart().into_dart(),
+            self.downloaded_work_count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::LibraryStorageInfoView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::LibraryStorageInfoView>
+    for crate::api::LibraryStorageInfoView
+{
+    fn into_into_dart(self) -> crate::api::LibraryStorageInfoView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::LogEntryView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6285,6 +6438,15 @@ impl SseEncode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_i64::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for crate::api::LibraryStorageInfoView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.exists, serializer);
+        <Option<i64>>::sse_encode(self.available_bytes, serializer);
+        <i32>::sse_encode(self.downloaded_work_count, serializer);
     }
 }
 

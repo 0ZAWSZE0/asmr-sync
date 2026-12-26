@@ -568,7 +568,7 @@ void main() {
   });
 
   testWidgets(
-    'work detail blocks a second work while another download is active',
+    'work detail allows queuing a second work while another download is active',
     (tester) async {
       const unrelatedTask = DownloadTaskView(
         taskId: 'task-other',
@@ -589,6 +589,7 @@ void main() {
           initialized: true,
           selectedWork: detail,
           downloadTask: unrelatedTask,
+          downloadTasks: [unrelatedTask],
         ),
       );
       addTearDown(controller.dispose);
@@ -599,11 +600,19 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('otherWorkDownloadActive')), findsOneWidget);
+      expect(find.text('加入下载队列'), findsOneWidget);
       expect(find.byKey(const Key('downloadOverallProgress')), findsNothing);
       final button = tester.widget<FilledButton>(
         find.byKey(const Key('downloadWorkButton')),
       );
-      expect(button.onPressed, isNull);
+      expect(button.onPressed, isNotNull);
+
+      final downloadButton = find.byKey(const Key('downloadWorkButton'));
+      await tester.ensureVisible(downloadButton);
+      await tester.pump();
+      await tester.tap(downloadButton);
+      await tester.pump();
+      expect(controller.downloadStarted, isTrue);
     },
   );
 

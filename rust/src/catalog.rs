@@ -14,6 +14,14 @@ pub(crate) trait CatalogService: Send + Sync {
     async fn resolve_work(&self, input: &str) -> Result<WorkDetail, AppError>;
     async fn search_works(&self, query: &str) -> Result<Vec<WorkSummary>, AppError>;
 
+    async fn search_works_page(
+        &self,
+        query: &str,
+        _page: i32,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.search_works(query).await
+    }
+
     async fn browse_all_works(
         &self,
         _page: i32,
@@ -84,7 +92,7 @@ impl CatalogClient {
 impl CatalogService for CatalogClient {
     async fn resolve_work(&self, input: &str) -> Result<WorkDetail, AppError> {
         let reference = WorkReference::parse(input)?;
-        let search_url = self.search_url(&reference.canonical_id)?;
+        let search_url = self.search_url(&reference.canonical_id, 1)?;
         let search: ApiSearchResponse = self.get_json(search_url).await?;
         let summary = search
             .works
@@ -135,6 +143,14 @@ impl CatalogService for CatalogClient {
     }
 
     async fn search_works(&self, query: &str) -> Result<Vec<WorkSummary>, AppError> {
+        self.search_works_page(query, 1).await
+    }
+
+    async fn search_works_page(
+        &self,
+        query: &str,
+        page: i32,
+    ) -> Result<Vec<WorkSummary>, AppError> {
         let query = query.trim();
         if query.is_empty() {
             return Err(AppError::new(
@@ -142,7 +158,7 @@ impl CatalogService for CatalogClient {
                 "Enter a Work ID, ASMR.one Work URL, or title.",
             ));
         }
-        let search_url = self.search_url(query)?;
+        let search_url = self.search_url(query, page.max(1))?;
         let search: ApiSearchResponse = self.get_json(search_url).await?;
         search
             .works
@@ -209,7 +225,7 @@ impl CatalogClient {
         Ok(url)
     }
 
-    fn search_url(&self, query: &str) -> Result<Url, AppError> {
+    fn search_url(&self, query: &str, page: i32) -> Result<Url, AppError> {
         let mut url = self.endpoint_url("api/search/")?;
         url.path_segments_mut()
             .map_err(|_| {
@@ -223,7 +239,7 @@ impl CatalogClient {
         url.query_pairs_mut()
             .append_pair("order", "release")
             .append_pair("sort", "desc")
-            .append_pair("page", "1")
+            .append_pair("page", &page.max(1).to_string())
             .append_pair("pageSize", "20")
             .append_pair("subtitle", "0")
             .append_pair("includeTranslationWorks", "true");
@@ -916,6 +932,28 @@ mod tests {
                 .expect_err("empty Remote File Tree")
                 .code,
             "empty_remote_tree"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_works_page_passes_requested_page_and_page_size() {
+        let (client, transport) = client_with_responses([(
+            "https://fixture.asmr.test/api/search/asmr?order=release&sort=desc&page=2&pageSize=20&subtitle=0&includeTranslationWorks=true",
+            r#"{"works":[],"pagination":{"currentPage":2,"pageSize":20,"totalCount":0}}"#,
+        )]);
+
+        let results = client
+            .search_works_page("asmr", 2)
+            .await
+            .expect("page 2 search should succeed");
+
+        assert!(results.is_empty());
+        assert_eq!(
+            transport.requests(),
+            vec![
+                "https://fixture.asmr.test/api/search/asmr?order=release&sort=desc&page=2&pageSize=20&subtitle=0&includeTranslationWorks=true"
+                    .to_owned()
+            ]
         );
     }
 }

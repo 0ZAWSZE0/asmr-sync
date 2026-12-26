@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -61,12 +62,14 @@ class _FakeUpdateGateway implements AppUpdateGateway {
   AppUpdateRelease? releaseToReturn;
   AppUpdateException? fetchError;
   AppUpdateException? downloadError;
+  Completer<void>? downloadGate;
   int fetchCalls = 0;
   int downloadCalls = 0;
   int installCalls = 0;
   String? openedUrl;
   String? lastTokenSeen;
   StagedUpdatePackage? lastInstalledPackage;
+  UpdateCancellationToken? lastCancellationToken;
 
   @override
   Future<AppUpdateRelease> fetchLatestRelease({
@@ -86,16 +89,29 @@ class _FakeUpdateGateway implements AppUpdateGateway {
     required AppUpdateRelease release,
     required String tempDirectory,
     String? githubToken,
+    UpdateCancellationToken? cancellationToken,
     void Function(int receivedBytes, int totalBytes)? onDownloadProgress,
     void Function(AppUpdateStatus stage)? onStageChanged,
   }) async {
     downloadCalls++;
     lastTokenSeen = githubToken;
+    lastCancellationToken = cancellationToken;
     if (downloadError != null) {
       throw downloadError!;
     }
     onStageChanged?.call(AppUpdateStatus.downloading);
     onDownloadProgress?.call(512, 1024);
+    if (downloadGate != null) {
+      cancellationToken?.addListener(() {
+        if (!downloadGate!.isCompleted) {
+          downloadGate!.completeError(const AppUpdateCancelledException());
+        }
+      });
+      await downloadGate!.future;
+    }
+    if (cancellationToken?.isCancelled == true) {
+      throw const AppUpdateCancelledException();
+    }
     onDownloadProgress?.call(1024, 1024);
     onStageChanged?.call(AppUpdateStatus.verifying);
     onStageChanged?.call(AppUpdateStatus.extracting);
@@ -256,6 +272,7 @@ void main() {
           autoCheckOnStartup: false,
           githubToken: 'ghp_secret123',
           repository: 'owner/repo',
+          skippedVersion: '1.2.3',
         ),
       );
       final loaded = await store.load();
@@ -263,6 +280,7 @@ void main() {
       expect(loaded.githubToken, 'ghp_secret123');
       expect(loaded.hasGitHubToken, isTrue);
       expect(loaded.repository, 'owner/repo');
+      expect(loaded.skippedVersion, '1.2.3');
 
       final rawFile = File(
         '${dir.path}${Platform.pathSeparator}update_preferences.json',
@@ -720,6 +738,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(updateController.state.autoCheckOnStartup, isFalse);
 
+      // Expand the optional private-repo token section.
+      final tokenExpansion = find.byKey(
+        const Key('advancedUpdateTokenExpansion'),
+      );
+      await tester.ensureVisible(tokenExpansion);
+      await tester.tap(tokenExpansion);
+      await tester.pumpAndSettle();
+
       final tokenField = find.byKey(const Key('updateGithubTokenField'));
       await tester.ensureVisible(tokenField);
       await tester.enterText(tokenField, 'ghp_ui_token');
@@ -747,5 +773,152 @@ void main() {
       expect(gateway.installCalls, 1);
       expect(exitCallbackCalled, isTrue);
     });
+
+    testWidgets(
+      'supports skipping a version, unskipping, cancelling download, and background update toast callback',
+      (tester) async {
+        final release = AppUpdateRelease(
+          version: '1.3.0',
+          tagName: 'v1.3.0',
+          name: 'ASMR Sync v1.3.0',
+          releaseNotes: '性能优化',
+          publishedAt: DateTime.utc(2026, 12, 26, 2, 0),
+          htmlUrl: 'https://github.com/0ZAWSZE0/asmr-sync/releases/tag/v1.3.0',
+          assetName: 'asmr-sync-1.3.0-windows-x64.zip',
+          assetDownloadUrl:
+              'https://github.com/0ZAWSZE0/asmr-sync/releases/download/v1.3.0/asmr-sync-1.3.0-windows-x64.zip',
+          assetApiUrl:
+              'https://api.github.com/repos/0ZAWSZE0/asmr-sync/releases/assets/2',
+          assetSizeBytes: 1024,
+        );
+        final gateway = _FakeUpdateGateway()..releaseToReturn = release;
+        final notifiedVersions = <String>[];
+        final store = _InMemoryUpdatePreferenceStore();
+        final updateController = AppUpdateController(
+          gateway: gateway,
+          preferenceStore: store,
+          programDirectory: r'C:\asmr-sync-test',
+          executablePath: r'C:\asmr-sync-test\asmr_sync.exe',
+          currentVersion: '1.0.0',
+          enableAutoCheckOnStartup: true,
+          onBackgroundUpdateAvailable: (r) async {
+            notifiedVersions.add(r.version);
+          },
+        );
+        final appController = _MinimalAppController();
+        addTearDown(updateController.dispose);
+        addTearDown(appController.dispose);
+
+        await tester.pumpWidget(
+          AsmrSyncApp(
+            controller: appController,
+            updateController: updateController,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(notifiedVersions, ['1.3.0']);
+        expect(find.byKey(const Key('updateAvailableBanner')), findsOneWidget);
+
+        // Skip from top banner.
+        await tester.tap(find.byKey(const Key('skipUpdateVersionButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('updateAvailableBanner')), findsNothing);
+        expect(updateController.state.isCurrentUpdateSkipped, isTrue);
+
+        // Silent re-check does not re-notify or restore banner for skipped version.
+        await updateController.checkForUpdates(silent: true);
+        await tester.pumpAndSettle();
+        expect(notifiedVersions, ['1.3.0']);
+        expect(find.byKey(const Key('updateAvailableBanner')), findsNothing);
+
+        // Navigate to Settings -> Updates and unskip.
+        await tester.tap(find.text('设置'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('版本更新'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('updateSkippedChip')), findsOneWidget);
+
+        final unskipButton = find.byKey(const Key('unskipUpdateButton'));
+        await tester.ensureVisible(unskipButton);
+        await tester.tap(unskipButton);
+        await tester.pumpAndSettle();
+        expect(updateController.state.isCurrentUpdateSkipped, isFalse);
+        expect(find.byKey(const Key('updateAvailableBanner')), findsOneWidget);
+
+        // Start a download and cancel it mid-flight.
+        gateway.downloadGate = Completer<void>();
+        final downloadButton = find.byKey(const Key('downloadUpdateButton'));
+        await tester.ensureVisible(downloadButton);
+        await tester.tap(downloadButton);
+        await tester.pump();
+        expect(
+          find.byKey(const Key('cancelUpdateDownloadButton')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('cancelUpdateDownloadButton')));
+        await tester.pumpAndSettle();
+        expect(updateController.state.status, AppUpdateStatus.available);
+        expect(gateway.lastCancellationToken?.isCancelled, isTrue);
+      },
+    );
+
+    test(
+      'GitHubReleaseUpdateGateway cancels streaming download and cleans staging directory',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'asmr-sync-cancel-',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final server = await HttpServer.bind('127.0.0.1', 0);
+        addTearDown(server.close);
+        final token = UpdateCancellationToken();
+        server.listen((request) async {
+          request.response.contentLength = 1024 * 1024;
+          request.response.add(List<int>.filled(4096, 1));
+          await request.response.flush();
+          // Trigger cancellation after first chunk is written.
+          token.cancel();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          try {
+            request.response.add(List<int>.filled(4096, 2));
+            await request.response.close();
+          } catch (_) {}
+        });
+
+        final gateway = GitHubReleaseUpdateGateway(
+          apiBaseUri: Uri.parse('http://127.0.0.1:${server.port}'),
+        );
+        final release = AppUpdateRelease(
+          version: '1.9.9',
+          tagName: 'v1.9.9',
+          name: 'ASMR Sync v1.9.9',
+          releaseNotes: 'cancel test',
+          htmlUrl: 'https://github.com/0ZAWSZE0/asmr-sync/releases/tag/v1.9.9',
+          assetName: 'asmr-sync-1.9.9-windows-x64.zip',
+          assetDownloadUrl: 'http://127.0.0.1:${server.port}/asset.zip',
+          assetApiUrl: '',
+          assetSizeBytes: 1024 * 1024,
+        );
+
+        await HttpOverrides.runWithHttpOverrides(() async {
+          await expectLater(
+            () => gateway.downloadAndStageRelease(
+              release: release,
+              tempDirectory: tempDir.path,
+              cancellationToken: token,
+            ),
+            throwsA(isA<AppUpdateCancelledException>()),
+          );
+        }, _PassThroughHttpOverrides());
+
+        final stageDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}_update${Platform.pathSeparator}1.9.9',
+        );
+        expect(await stageDir.exists(), isFalse);
+      },
+    );
   });
 }

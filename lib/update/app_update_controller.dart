@@ -1,5 +1,6 @@
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -16,12 +17,14 @@ class AppUpdateController extends ChangeNotifier {
     required String executablePath,
     String currentVersion = kAppVersion,
     Future<void> Function()? onBeforeExitForUpdate,
+    Future<void> Function(AppUpdateRelease release)? onBackgroundUpdateAvailable,
     this.enableAutoCheckOnStartup = false,
   }) : _gateway = gateway,
        _preferenceStore = preferenceStore,
        _programDirectory = programDirectory,
        _executablePath = executablePath,
        _onBeforeExitForUpdate = onBeforeExitForUpdate,
+       _onBackgroundUpdateAvailable = onBackgroundUpdateAvailable,
        _state = AppUpdateState(currentVersion: currentVersion);
 
   final AppUpdateGateway _gateway;
@@ -29,10 +32,13 @@ class AppUpdateController extends ChangeNotifier {
   final String _programDirectory;
   final String _executablePath;
   final Future<void> Function()? _onBeforeExitForUpdate;
+  final Future<void> Function(AppUpdateRelease release)?
+  _onBackgroundUpdateAvailable;
   final bool enableAutoCheckOnStartup;
 
   UpdatePreferences _preferences = const UpdatePreferences();
   AppUpdateState _state;
+  UpdateCancellationToken? _activeDownloadCancellation;
   bool _bannerDismissed = false;
   bool _initialized = false;
   bool _disposed = false;
@@ -57,6 +63,8 @@ class AppUpdateController extends ChangeNotifier {
         autoCheckOnStartup: loaded.autoCheckOnStartup,
         repository: loaded.repository,
         hasGitHubToken: loaded.hasGitHubToken,
+        skippedVersion: loaded.skippedVersion,
+        clearSkippedVersion: loaded.skippedVersion == null,
       ),
     );
     if (enableAutoCheckOnStartup && loaded.autoCheckOnStartup) {
@@ -82,18 +90,22 @@ class AppUpdateController extends ChangeNotifier {
         current: _state.currentVersion,
         candidate: release.version,
       )) {
-        _bannerDismissed = false;
-        _emit(
-          _state.copyWith(
-            status: AppUpdateStatus.available,
-            latestRelease: release,
-            downloadedBytes: 0,
-            totalBytes: release.assetSizeBytes,
-            clearStagedPackage: true,
-            clearError: true,
-            lastCheckedAt: now,
-          ),
+        final nextState = _state.copyWith(
+          status: AppUpdateStatus.available,
+          latestRelease: release,
+          downloadedBytes: 0,
+          totalBytes: release.assetSizeBytes,
+          clearStagedPackage: true,
+          clearError: true,
+          lastCheckedAt: now,
         );
+        _bannerDismissed = nextState.isCurrentUpdateSkipped;
+        _emit(nextState);
+        if (silent &&
+            !nextState.isCurrentUpdateSkipped &&
+            _onBackgroundUpdateAvailable != null) {
+          unawaited(_onBackgroundUpdateAvailable(release));
+        }
       } else {
         _emit(
           _state.copyWith(
@@ -137,6 +149,8 @@ class AppUpdateController extends ChangeNotifier {
     if (release == null || _state.isBusy) {
       return;
     }
+    final cancellationToken = UpdateCancellationToken();
+    _activeDownloadCancellation = cancellationToken;
     _emit(
       _state.copyWith(
         status: AppUpdateStatus.downloading,
@@ -151,7 +165,11 @@ class AppUpdateController extends ChangeNotifier {
         release: release,
         tempDirectory: '$_programDirectory${Platform.pathSeparator}temp',
         githubToken: _preferences.githubToken,
+        cancellationToken: cancellationToken,
         onDownloadProgress: (received, total) {
+          if (cancellationToken.isCancelled) {
+            return;
+          }
           _emit(
             _state.copyWith(
               status: AppUpdateStatus.downloading,
@@ -161,6 +179,9 @@ class AppUpdateController extends ChangeNotifier {
           );
         },
         onStageChanged: (stage) {
+          if (cancellationToken.isCancelled) {
+            return;
+          }
           _emit(_state.copyWith(status: stage, clearError: true));
         },
       );
@@ -172,21 +193,63 @@ class AppUpdateController extends ChangeNotifier {
           clearError: true,
         ),
       );
+    } on AppUpdateCancelledException {
+      _emit(
+        _state.copyWith(
+          status: AppUpdateStatus.available,
+          downloadedBytes: 0,
+          totalBytes: release.assetSizeBytes,
+          clearStagedPackage: true,
+          clearError: true,
+        ),
+      );
     } on AppUpdateException catch (error) {
-      _emit(
-        _state.copyWith(
-          status: AppUpdateStatus.error,
-          errorMessage: error.message,
-        ),
-      );
+      if (cancellationToken.isCancelled) {
+        _emit(
+          _state.copyWith(
+            status: AppUpdateStatus.available,
+            downloadedBytes: 0,
+            totalBytes: release.assetSizeBytes,
+            clearStagedPackage: true,
+            clearError: true,
+          ),
+        );
+      } else {
+        _emit(
+          _state.copyWith(
+            status: AppUpdateStatus.error,
+            errorMessage: error.message,
+          ),
+        );
+      }
     } catch (_) {
-      _emit(
-        _state.copyWith(
-          status: AppUpdateStatus.error,
-          errorMessage: '下载或准备更新包失败，请稍后重试。',
-        ),
-      );
+      if (cancellationToken.isCancelled) {
+        _emit(
+          _state.copyWith(
+            status: AppUpdateStatus.available,
+            downloadedBytes: 0,
+            totalBytes: release.assetSizeBytes,
+            clearStagedPackage: true,
+            clearError: true,
+          ),
+        );
+      } else {
+        _emit(
+          _state.copyWith(
+            status: AppUpdateStatus.error,
+            errorMessage: '下载或准备更新包失败，请稍后重试。',
+          ),
+        );
+      }
+    } finally {
+      if (identical(_activeDownloadCancellation, cancellationToken)) {
+        _activeDownloadCancellation = null;
+      }
     }
+  }
+
+  void cancelUpdateDownload() {
+    _activeDownloadCancellation?.cancel();
   }
 
   Future<void> installStagedUpdate() async {
@@ -279,6 +342,24 @@ class AppUpdateController extends ChangeNotifier {
     _emit(_state.copyWith(hasGitHubToken: false));
   }
 
+  Future<void> skipAvailableVersion() async {
+    final version = _state.latestRelease?.version.trim();
+    if (version == null || version.isEmpty) {
+      return;
+    }
+    _preferences = _preferences.copyWith(skippedVersion: version);
+    _bannerDismissed = true;
+    await _preferenceStore.save(_preferences);
+    _emit(_state.copyWith(skippedVersion: version));
+  }
+
+  Future<void> clearSkippedVersion() async {
+    _preferences = _preferences.copyWith(clearSkippedVersion: true);
+    _bannerDismissed = false;
+    await _preferenceStore.save(_preferences);
+    _emit(_state.copyWith(clearSkippedVersion: true));
+  }
+
   void dismissBanner() {
     if (_bannerDismissed) {
       return;
@@ -291,6 +372,7 @@ class AppUpdateController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _activeDownloadCancellation?.cancel();
     _disposed = true;
     super.dispose();
   }

@@ -260,6 +260,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
       _startAutomaticSchedulePolling();
+      unawaited(refreshLibraryStorageInfo());
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
@@ -1424,6 +1425,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
         ),
       );
       await _refreshDownloadedMarkers();
+      unawaited(refreshLibraryStorageInfo());
     } on bridge.AppError catch (error) {
       _setState(
         _state.copyWith(
@@ -1450,6 +1452,36 @@ class RustAppController extends AppController implements DesktopLifecycle {
   }
 
   @override
+  Future<void> refreshLibraryStorageInfo() async {
+    final application = _application;
+    if (application == null || _shuttingDown) {
+      return;
+    }
+    final path = _state.libraryRoot.trim();
+    if (path.isEmpty) {
+      _setState(_state.copyWith(clearLibraryStorageInfo: true));
+      return;
+    }
+    try {
+      final raw = await application.libraryStorageInfo(path: path);
+      if (_shuttingDown) {
+        return;
+      }
+      _setState(
+        _state.copyWith(
+          libraryStorageInfo: LibraryStorageInfo(
+            exists: raw.exists,
+            availableBytes: raw.availableBytes?.toInt(),
+            downloadedWorkCount: raw.downloadedWorkCount,
+          ),
+        ),
+      );
+    } catch (_) {
+      // Storage info is informational only and must not break core workflows.
+    }
+  }
+
+  @override
   void clearDiscoverySearch() {
     _setState(
       _state.copyWith(
@@ -1457,6 +1489,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
         discoveryBusy: false,
         discoverySearchPerformed: false,
         searchResults: const [],
+        searchPage: 0,
+        searchHasMore: false,
+        searchLoadingMore: false,
         clearDiscoveryError: true,
         clearSelectedWork: true,
       ),
@@ -1539,6 +1574,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
         discoveryBusy: true,
         discoverySearchPerformed: false,
         searchResults: const [],
+        searchPage: 0,
+        searchHasMore: false,
+        searchLoadingMore: false,
         clearDiscoveryError: true,
         clearSelectedWork: true,
       ),
@@ -1842,7 +1880,14 @@ class RustAppController extends AppController implements DesktopLifecycle {
       _setState(_state.copyWith(downloadError: '请至少选择一个文件后再下载。'));
       return;
     }
-    if (_state.downloadStarting || (_state.downloadTask?.isActive ?? false)) {
+    final workIdUpper = work.workId.toUpperCase();
+    final sameWorkActive =
+        _state.downloadTasks.any(
+          (task) => task.isActive && task.workId.toUpperCase() == workIdUpper,
+        ) ||
+        (_state.downloadTask?.isActive == true &&
+            _state.downloadTask!.workId.toUpperCase() == workIdUpper);
+    if (_state.downloadStarting || sameWorkActive) {
       return;
     }
     final gateway = _downloadGateway ??= _application == null
@@ -1857,7 +1902,6 @@ class RustAppController extends AppController implements DesktopLifecycle {
     _setState(
       _state.copyWith(
         downloadStarting: true,
-        clearDownloadTask: true,
         clearDownloadError: true,
       ),
     );
@@ -1873,6 +1917,17 @@ class RustAppController extends AppController implements DesktopLifecycle {
           downloadStarting: false,
           downloadTasks: _upsertDownloadTask(_state.downloadTasks, current),
           downloadTask: current,
+          workMetadataById: _mergeWorkMetadata(_state.workMetadataById, [
+            WorkMetadataBrief(
+              workId: work.workId,
+              title: work.title,
+              coverUrl: work.coverUrl,
+              circle: work.circle,
+            ),
+          ]),
+          notice: current.state == DownloadTaskState.queued
+              ? '已将 ${work.workId} 加入下载队列。'
+              : null,
           clearDownloadError: true,
         ),
       );
@@ -2371,6 +2426,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
         (previousTask?.taskId != task.taskId ||
             previousTask?.state != DownloadTaskState.completed)) {
       unawaited(_refreshDownloadedMarkers());
+      unawaited(refreshLibraryStorageInfo());
     }
     final candidateQueue = _applyAutomaticCandidateTask(task);
     final current = _state.downloadTask;
@@ -2710,7 +2766,7 @@ class RustAppController extends AppController implements DesktopLifecycle {
     String query,
   ) async {
     try {
-      final works = await application.searchWorks(query: query);
+      final works = await application.searchWorksPage(query: query, page: 1);
       final results = await _markDownloadedWorks(
         works.map(_summaryView).toList(growable: false),
       );
@@ -2719,6 +2775,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: results,
+          searchPage: 1,
+          searchHasMore: results.length >= 20,
+          searchLoadingMore: false,
           clearDiscoveryError: true,
           clearSelectedWork: true,
         ),
@@ -2729,6 +2788,9 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: const [],
+          searchPage: 0,
+          searchHasMore: false,
+          searchLoadingMore: false,
           discoveryError: discoveryBridgeErrorMessage(error),
           clearSelectedWork: true,
         ),
@@ -2739,9 +2801,75 @@ class RustAppController extends AppController implements DesktopLifecycle {
           discoveryBusy: false,
           discoverySearchPerformed: true,
           searchResults: const [],
+          searchPage: 0,
+          searchHasMore: false,
+          searchLoadingMore: false,
           discoveryError: unexpectedOperationMessage(
             error,
             fallback: '查询作品失败，请稍后重试。',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> loadMoreSearchResults() async {
+    final application = _application;
+    final query = _state.discoveryQuery.trim();
+    if (application == null ||
+        query.isEmpty ||
+        _state.discoveryBusy ||
+        _state.searchLoadingMore ||
+        !_state.searchHasMore) {
+      return;
+    }
+    final nextPage = _state.searchPage <= 0 ? 1 : _state.searchPage + 1;
+    _setState(
+      _state.copyWith(
+        searchLoadingMore: true,
+        clearDiscoveryError: true,
+      ),
+    );
+    try {
+      final works = await application.searchWorksPage(
+        query: query,
+        page: nextPage,
+      );
+      final mapped = await _markDownloadedWorks(
+        works.map(_summaryView).toList(growable: false),
+      );
+      final seenIds = _state.searchResults
+          .map((item) => item.workId.toUpperCase())
+          .toSet();
+      final merged = <WorkSummaryView>[
+        ..._state.searchResults,
+        for (final item in mapped)
+          if (seenIds.add(item.workId.toUpperCase())) item,
+      ];
+      _setState(
+        _state.copyWith(
+          searchResults: List<WorkSummaryView>.unmodifiable(merged),
+          searchPage: nextPage,
+          searchHasMore: mapped.length >= 20,
+          searchLoadingMore: false,
+          clearDiscoveryError: true,
+        ),
+      );
+    } on bridge.AppError catch (error) {
+      _setState(
+        _state.copyWith(
+          searchLoadingMore: false,
+          discoveryError: discoveryBridgeErrorMessage(error),
+        ),
+      );
+    } catch (error) {
+      _setState(
+        _state.copyWith(
+          searchLoadingMore: false,
+          discoveryError: unexpectedOperationMessage(
+            error,
+            fallback: '加载更多搜索结果失败，请稍后重试。',
           ),
         ),
       );

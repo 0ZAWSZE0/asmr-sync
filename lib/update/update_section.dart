@@ -279,8 +279,9 @@ class _UpdateSectionState extends State<UpdateSection> {
                   Wrap(
                     spacing: 12,
                     runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (state.status == AppUpdateStatus.available)
+                      if (state.status == AppUpdateStatus.available) ...[
                         FilledButton.icon(
                           key: const Key('downloadUpdateButton'),
                           onPressed: controller == null || state.isBusy
@@ -288,6 +289,35 @@ class _UpdateSectionState extends State<UpdateSection> {
                               : controller.downloadAndStageUpdate,
                           icon: const Icon(Icons.download_outlined),
                           label: const Text('下载并准备更新'),
+                        ),
+                        if (state.isCurrentUpdateSkipped) ...[
+                          const Chip(
+                            key: Key('updateSkippedChip'),
+                            label: Text('已跳过此版本'),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          OutlinedButton(
+                            key: const Key('unskipUpdateButton'),
+                            onPressed: controller == null || state.isBusy
+                                ? null
+                                : controller.clearSkippedVersion,
+                            child: const Text('取消跳过'),
+                          ),
+                        ] else
+                          OutlinedButton(
+                            key: const Key('skipUpdateInSettingsButton'),
+                            onPressed: controller == null || state.isBusy
+                                ? null
+                                : controller.skipAvailableVersion,
+                            child: const Text('跳过此版本'),
+                          ),
+                      ],
+                      if (state.status == AppUpdateStatus.downloading)
+                        OutlinedButton.icon(
+                          key: const Key('cancelUpdateDownloadButton'),
+                          onPressed: controller?.cancelUpdateDownload,
+                          icon: const Icon(Icons.close),
+                          label: const Text('取消下载'),
                         ),
                       if (state.status == AppUpdateStatus.readyToInstall)
                         FilledButton.icon(
@@ -335,77 +365,85 @@ class _UpdateSectionState extends State<UpdateSection> {
                 ),
                 const SizedBox(height: 12),
                 const Divider(),
-                const SizedBox(height: 12),
-                Text('私有仓库访问配置（可选）', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  '仅当更新源仓库 $kDefaultUpdateRepository 为私有仓库时需要填写具有只读 Contents/Release 权限的 GitHub Token。Token 仅保存在本地 data/update_preferences.json，不会写入日志。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                ExpansionTile(
+                  key: const Key('advancedUpdateTokenExpansion'),
+                  initiallyExpanded: state.hasGitHubToken,
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 6, bottom: 4),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  title: Text(
+                    '高级配置：私有仓库 GitHub Token（可选）',
+                    style: theme.textTheme.titleMedium,
                   ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  state.hasGitHubToken ? '当前状态：已配置 GitHub Token' : '当前状态：未配置',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: state.hasGitHubToken
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
+                  subtitle: Text(
+                    state.hasGitHubToken ? '已配置 Token' : '公开仓库无需配置；展开后可填入只读 Token。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: state.hasGitHubToken
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    SizedBox(
-                      width: 340,
-                      child: TextField(
-                        key: const Key('updateGithubTokenField'),
-                        controller: _tokenController,
-                        enabled: controller != null && !state.isBusy,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        decoration: InputDecoration(
-                          border: const OutlineInputBorder(),
-                          labelText: 'GitHub Token',
-                          hintText: state.hasGitHubToken
-                              ? '输入新 Token 以覆盖现有配置'
-                              : 'github_pat_... 或 ghp_...',
+                    Text(
+                      '仅当更新源仓库 $kDefaultUpdateRepository 为私有仓库时需要填写具有只读 Contents/Release 权限的 GitHub Token。Token 仅保存在本地 data/update_preferences.json，不会写入日志。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 340,
+                          child: TextField(
+                            key: const Key('updateGithubTokenField'),
+                            controller: _tokenController,
+                            enabled: controller != null && !state.isBusy,
+                            obscureText: true,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            decoration: InputDecoration(
+                              border: const OutlineInputBorder(),
+                              labelText: 'GitHub Token',
+                              hintText: state.hasGitHubToken
+                                  ? '输入新 Token 以覆盖现有配置'
+                                  : 'github_pat_... 或 ghp_...',
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          key: const Key('saveUpdateTokenButton'),
+                          onPressed: controller == null || state.isBusy
+                              ? null
+                              : () => _saveToken(controller),
+                          icon: const Icon(Icons.key_outlined),
+                          label: const Text('保存 Token'),
+                        ),
+                        if (state.hasGitHubToken)
+                          OutlinedButton.icon(
+                            key: const Key('clearUpdateTokenButton'),
+                            onPressed: controller == null || state.isBusy
+                                ? null
+                                : () => _clearToken(controller),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('清除 Token'),
+                          ),
+                      ],
+                    ),
+                    if (_tokenNotice != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _tokenNotice!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.primary,
                         ),
                       ),
-                    ),
-                    FilledButton.tonalIcon(
-                      key: const Key('saveUpdateTokenButton'),
-                      onPressed: controller == null || state.isBusy
-                          ? null
-                          : () => _saveToken(controller),
-                      icon: const Icon(Icons.key_outlined),
-                      label: const Text('保存 Token'),
-                    ),
-                    if (state.hasGitHubToken)
-                      OutlinedButton.icon(
-                        key: const Key('clearUpdateTokenButton'),
-                        onPressed: controller == null || state.isBusy
-                            ? null
-                            : () => _clearToken(controller),
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('清除 Token'),
-                      ),
+                    ],
                   ],
                 ),
-                if (_tokenNotice != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _tokenNotice!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),

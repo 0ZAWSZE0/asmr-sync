@@ -1133,6 +1133,19 @@ class AutomaticScheduleStatus {
       Object.hash(config, nextRunAtEpochSeconds, lastRun, usage);
 }
 
+@immutable
+class LibraryStorageInfo {
+  const LibraryStorageInfo({
+    required this.exists,
+    this.availableBytes,
+    required this.downloadedWorkCount,
+  });
+
+  final bool exists;
+  final int? availableBytes;
+  final int downloadedWorkCount;
+}
+
 enum DiscoveryFeedKind { popular, recommended, allWorks }
 
 @immutable
@@ -1144,6 +1157,7 @@ class AppState {
     this.settingsError,
     this.notice,
     this.libraryRoot = '',
+    this.libraryStorageInfo,
     this.finalizeDirectory = '',
     this.dataDirectory = '',
     this.tempDirectory = '',
@@ -1173,6 +1187,9 @@ class AppState {
     this.discoveryError,
     this.discoverySearchPerformed = false,
     this.searchResults = const [],
+    this.searchPage = 0,
+    this.searchHasMore = false,
+    this.searchLoadingMore = false,
     this.discoveryFeed = DiscoveryFeedKind.popular,
     this.discoverySubtitleOnly = false,
     this.popularWorks = const [],
@@ -1241,6 +1258,7 @@ class AppState {
   final String? settingsError;
   final String? notice;
   final String libraryRoot;
+  final LibraryStorageInfo? libraryStorageInfo;
   final String finalizeDirectory;
   final String dataDirectory;
   final String tempDirectory;
@@ -1270,6 +1288,9 @@ class AppState {
   final String? discoveryError;
   final bool discoverySearchPerformed;
   final List<WorkSummaryView> searchResults;
+  final int searchPage;
+  final bool searchHasMore;
+  final bool searchLoadingMore;
   final DiscoveryFeedKind discoveryFeed;
   final bool discoverySubtitleOnly;
   final List<WorkSummaryView> popularWorks;
@@ -1352,6 +1373,7 @@ class AppState {
     String? settingsError,
     String? notice,
     String? libraryRoot,
+    LibraryStorageInfo? libraryStorageInfo,
     String? finalizeDirectory,
     String? dataDirectory,
     String? tempDirectory,
@@ -1381,6 +1403,9 @@ class AppState {
     String? discoveryError,
     bool? discoverySearchPerformed,
     List<WorkSummaryView>? searchResults,
+    int? searchPage,
+    bool? searchHasMore,
+    bool? searchLoadingMore,
     DiscoveryFeedKind? discoveryFeed,
     bool? discoverySubtitleOnly,
     List<WorkSummaryView>? popularWorks,
@@ -1442,6 +1467,7 @@ class AppState {
     Map<String, WorkMetadataBrief>? workMetadataById,
     Set<String>? quickDownloadingWorkIds,
     bool clearAccountUserName = false,
+    bool clearLibraryStorageInfo = false,
     bool clearAccountError = false,
     bool clearMessages = false,
     bool clearDiscoveryError = false,
@@ -1474,6 +1500,9 @@ class AppState {
       settingsError: clearMessages ? null : settingsError ?? this.settingsError,
       notice: clearMessages ? null : notice ?? this.notice,
       libraryRoot: libraryRoot ?? this.libraryRoot,
+      libraryStorageInfo: clearLibraryStorageInfo
+          ? null
+          : (libraryStorageInfo ?? this.libraryStorageInfo),
       finalizeDirectory: finalizeDirectory ?? this.finalizeDirectory,
       dataDirectory: dataDirectory ?? this.dataDirectory,
       tempDirectory: tempDirectory ?? this.tempDirectory,
@@ -1517,6 +1546,9 @@ class AppState {
       discoverySearchPerformed:
           discoverySearchPerformed ?? this.discoverySearchPerformed,
       searchResults: searchResults ?? this.searchResults,
+      searchPage: searchPage ?? this.searchPage,
+      searchHasMore: searchHasMore ?? this.searchHasMore,
+      searchLoadingMore: searchLoadingMore ?? this.searchLoadingMore,
       discoveryFeed: discoveryFeed ?? this.discoveryFeed,
       discoverySubtitleOnly:
           discoverySubtitleOnly ?? this.discoverySubtitleOnly,
@@ -1637,6 +1669,8 @@ abstract class AppController extends ChangeNotifier {
 
   void setLibraryRootDraft(String value);
 
+  Future<void> refreshLibraryStorageInfo() async {}
+
   void setFinalizeDirectoryDraft(String value);
 
   Future<void> saveSettings();
@@ -1688,6 +1722,8 @@ abstract class AppController extends ChangeNotifier {
   Future<void> submitDiscovery();
 
   void clearDiscoverySearch() {}
+
+  Future<void> loadMoreSearchResults() async {}
 
   void setDiscoveryFeed(DiscoveryFeedKind feed) {}
 

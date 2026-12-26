@@ -10,6 +10,13 @@
 
 #include "win32_window.h"
 
+inline constexpr wchar_t kSingleInstanceMutexName[] =
+    L"Local\\ASMRSync_SingleInstance_Mutex_v1";
+inline constexpr wchar_t kShowExistingWindowMessageName[] =
+    L"ASMRSync_ShowExistingWindow_v1";
+
+UINT RegisterShowExistingWindowMessage();
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -34,6 +41,8 @@ class FlutterWindow : public Win32Window {
   // Channel for native Windows dialogs such as folder selection.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       dialog_channel_;
+
+  UINT show_window_message_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

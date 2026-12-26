@@ -113,11 +113,13 @@ Future<void> main(List<String> args) async {
         'flutter_assets${Platform.pathSeparator}assets${Platform.pathSeparator}app_icon.ico',
   );
   final logs = RustLogRepository();
+  final navigationController = StreamController<NotificationAction>.broadcast();
   final controller = RustAppController(
     autoStartPort: NativeApiAutoStartAdapter(),
     notificationPort: notifications,
     logRepository: logs,
   );
+  late final AppUpdateController updateController;
   final desktopIntegration = DesktopIntegrationCoordinator(
     window: WindowsWindowAdapter(),
     tray: WindowsTrayAdapter(
@@ -130,8 +132,17 @@ Future<void> main(List<String> args) async {
     logs: logs,
     executablePath: Platform.resolvedExecutable,
     startHidden: args.contains('--autostart'),
+    onCheckForUpdates: () async {
+      navigationController.add(
+        const NotificationAction(target: NotificationTarget.updates),
+      );
+      await updateController.checkForUpdates();
+    },
+    onNotificationAction: (action) {
+      navigationController.add(action);
+    },
   );
-  final updateController = AppUpdateController(
+  updateController = AppUpdateController(
     gateway: GitHubReleaseUpdateGateway(),
     preferenceStore: UpdatePreferenceStore(
       dataDirectory: '$programDirectory${Platform.pathSeparator}data',
@@ -139,7 +150,26 @@ Future<void> main(List<String> args) async {
     programDirectory: programDirectory,
     executablePath: Platform.resolvedExecutable,
     enableAutoCheckOnStartup: true,
+    onBackgroundUpdateAvailable: (release) async {
+      if (!controller.state.notificationsEnabled) {
+        return;
+      }
+      try {
+        await notifications.show(
+          AppNotification(
+            dedupeKey: 'update-available-${release.version}',
+            kind: NotificationKind.updateAvailable,
+            title: '发现 ASMR Sync 新版本 v${release.version}',
+            body: '点击查看更新日志并一键升级。',
+            target: NotificationTarget.updates,
+          ),
+        );
+      } catch (_) {
+        // Update notifications are best-effort only.
+      }
+    },
     onBeforeExitForUpdate: () async {
+      await navigationController.close();
       await desktopIntegration.quit();
       exit(0);
     },
@@ -149,6 +179,7 @@ Future<void> main(List<String> args) async {
       controller: controller,
       desktopIntegration: desktopIntegration,
       updateController: updateController,
+      navigationRequests: navigationController.stream,
       initialThemeMode: initialThemeMode,
       onThemeModeChanged: themeStore.save,
       onWindowDarkModeChanged: windowTheme.setDarkMode,
@@ -177,6 +208,7 @@ class AsmrSyncApp extends StatefulWidget {
     required this.controller,
     this.desktopIntegration,
     this.updateController,
+    this.navigationRequests,
     this.pickDirectory,
     this.openFolder,
     this.openExternalUrl,
@@ -189,6 +221,7 @@ class AsmrSyncApp extends StatefulWidget {
   final AppController controller;
   final DesktopIntegrationCoordinator? desktopIntegration;
   final AppUpdateController? updateController;
+  final Stream<NotificationAction>? navigationRequests;
   final DirectoryPickerCallback? pickDirectory;
   final OpenFolderCallback? openFolder;
   final OpenExternalUrlCallback? openExternalUrl;
@@ -202,6 +235,8 @@ class AsmrSyncApp extends StatefulWidget {
 }
 
 class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
+  final GlobalKey<_AppHomeState> _homeKey = GlobalKey<_AppHomeState>();
+  StreamSubscription<NotificationAction>? _navigationSubscription;
   late ThemeMode _themeMode;
   late Brightness _systemBrightness;
 
@@ -214,15 +249,45 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_onControllerChanged);
     widget.updateController?.addListener(_onControllerChanged);
+    _navigationSubscription = widget.navigationRequests?.listen(
+      _handleNavigationAction,
+    );
     _initialize();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _applyWindowDarkMode();
     });
   }
 
+  void _handleNavigationAction(NotificationAction action) {
+    _homeKey.currentState?.navigateToTarget(action.target);
+  }
+
+  void _syncTrayTooltip() {
+    final integration = widget.desktopIntegration;
+    if (integration == null) {
+      return;
+    }
+    final updateState = widget.updateController?.state;
+    final availableVersion =
+        updateState != null &&
+            updateState.hasAvailableUpdate &&
+            !updateState.isCurrentUpdateSkipped
+        ? updateState.latestRelease?.version
+        : null;
+    unawaited(
+      integration.updateTrayStatus(
+        formatTrayTooltip(
+          state: widget.controller.state,
+          availableUpdateVersion: availableVersion,
+        ),
+      ),
+    );
+  }
+
   Future<void> _initialize() async {
     await widget.controller.initialize();
     await widget.desktopIntegration?.initialize();
+    _syncTrayTooltip();
     final updateController = widget.updateController;
     if (updateController != null && !updateController.initialized) {
       unawaited(updateController.initialize());
@@ -244,6 +309,12 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
       if (updateController != null && !updateController.initialized) {
         unawaited(updateController.initialize());
       }
+    }
+    if (oldWidget.navigationRequests != widget.navigationRequests) {
+      _navigationSubscription?.cancel();
+      _navigationSubscription = widget.navigationRequests?.listen(
+        _handleNavigationAction,
+      );
     }
     if (oldWidget.initialThemeMode != widget.initialThemeMode &&
         widget.initialThemeMode != _themeMode) {
@@ -269,12 +340,14 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _navigationSubscription?.cancel();
     widget.controller.removeListener(_onControllerChanged);
     widget.updateController?.removeListener(_onControllerChanged);
     super.dispose();
   }
 
   void _onControllerChanged() {
+    _syncTrayTooltip();
     if (mounted) {
       setState(() {});
     }
@@ -318,6 +391,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
       darkTheme: _buildAppTheme(Brightness.dark),
       themeMode: _themeMode,
       home: _AppHome(
+        key: _homeKey,
         controller: widget.controller,
         updateController: widget.updateController,
         pickDirectory: widget.pickDirectory,
@@ -333,6 +407,7 @@ class _AsmrSyncAppState extends State<AsmrSyncApp> with WidgetsBindingObserver {
 
 class _AppHome extends StatefulWidget {
   const _AppHome({
+    super.key,
     required this.controller,
     this.updateController,
     this.pickDirectory,
@@ -374,6 +449,34 @@ class _AppHomeState extends State<_AppHome> {
     });
   }
 
+  void navigateToTarget(NotificationTarget target) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      switch (target) {
+        case NotificationTarget.home:
+          _selectedIndex = 0;
+        case NotificationTarget.downloads:
+          _selectedIndex = 2;
+        case NotificationTarget.settings:
+        case NotificationTarget.account:
+          _selectedIndex = 4;
+          _settingsSubPage = _SettingsSubPage.storageAndAccount;
+        case NotificationTarget.updates:
+          _selectedIndex = 4;
+          _settingsSubPage = _SettingsSubPage.aboutAndUpdate;
+      }
+    });
+  }
+
+  Future<void> _openWorkInDiscovery(String workId) async {
+    setState(() {
+      _selectedIndex = 1;
+    });
+    await widget.controller.openWorkResult(workId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.controller.state;
@@ -398,8 +501,12 @@ class _AppHomeState extends State<_AppHome> {
     final updateController = widget.updateController;
     final hasAvailableUpdate =
         updateController?.state.hasAvailableUpdate == true;
+    final updateSkipped =
+        updateController?.state.isCurrentUpdateSkipped == true;
     final showUpdateBanner =
-        hasAvailableUpdate && !updateController!.bannerDismissed;
+        hasAvailableUpdate &&
+        !updateController!.bannerDismissed &&
+        !updateSkipped;
     final availableVersion = updateController?.state.latestRelease?.version;
     final downloadActiveOrQueuedCount = state.downloadTasks
         .where((task) => task.isActive)
@@ -410,7 +517,7 @@ class _AppHomeState extends State<_AppHome> {
     final downloadsBadgeCount =
         downloadActiveOrQueuedCount + downloadFailedCount;
     final showSettingsBadge =
-        hasAvailableUpdate ||
+        (hasAvailableUpdate && !updateSkipped) ||
         state.accountStatus == AccountStatus.loginExpired ||
         state.libraryRoot.trim().isEmpty;
     final theme = Theme.of(context);
@@ -519,6 +626,11 @@ class _AppHomeState extends State<_AppHome> {
                           child: const Text('前往更新'),
                         ),
                         TextButton(
+                          key: const Key('skipUpdateVersionButton'),
+                          onPressed: updateController.skipAvailableVersion,
+                          child: const Text('跳过此版本'),
+                        ),
+                        TextButton(
                           key: const Key('dismissUpdateBannerButton'),
                           onPressed: updateController.dismissBanner,
                           child: const Text('稍后'),
@@ -547,6 +659,8 @@ class _AppHomeState extends State<_AppHome> {
                           _selectedIndex = 3;
                         });
                       },
+                      onOpenFolder: widget.openFolder,
+                      onOpenWork: _openWorkInDiscovery,
                     ),
                     1 => DiscoveryPage(
                       controller: widget.controller,
@@ -559,7 +673,12 @@ class _AppHomeState extends State<_AppHome> {
                       state: state,
                       onOpenFolder: widget.openFolder,
                     ),
-                    3 => _RulesPage(controller: widget.controller, state: state),
+                    3 => _RulesPage(
+                      controller: widget.controller,
+                      state: state,
+                      onOpenAccountSettings: _openAccountSettings,
+                      onOpenWork: _openWorkInDiscovery,
+                    ),
                     4 => _SettingsPage(
                       controller: widget.controller,
                       state: state,
@@ -637,10 +756,17 @@ enum _RulesSubPage {
 }
 
 class _RulesPage extends StatefulWidget {
-  const _RulesPage({required this.controller, required this.state});
+  const _RulesPage({
+    required this.controller,
+    required this.state,
+    this.onOpenAccountSettings,
+    this.onOpenWork,
+  });
 
   final AppController controller;
   final AppState state;
+  final VoidCallback? onOpenAccountSettings;
+  final Future<void> Function(String workId)? onOpenWork;
 
   @override
   State<_RulesPage> createState() => _RulesPageState();
@@ -824,16 +950,20 @@ class _RulesPageState extends State<_RulesPage> {
                 _RulesSubPage.popularAndRecommended => AutomaticSourcesCard(
                   controller: widget.controller,
                   state: widget.state,
+                  onOpenWork: widget.onOpenWork,
                 ),
                 _RulesSubPage.allWorks => AutomaticSourcesCard(
                   key: const Key('allWorksAutomaticSourcesCard'),
                   controller: widget.controller,
                   state: widget.state,
                   fixedKind: AutomaticSourceKind.allWorks,
+                  onOpenWork: widget.onOpenWork,
                 ),
                 _RulesSubPage.playlistAndSearch => PlaylistSavedSearchCard(
                   controller: widget.controller,
                   state: widget.state,
+                  onOpenAccountSettings: widget.onOpenAccountSettings,
+                  onOpenWork: widget.onOpenWork,
                 ),
               },
             ),
@@ -1590,7 +1720,7 @@ class _SettingsPageState extends State<_SettingsPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '便携版未使用 MSIX 包身份：通知历史查询和撤销受 Windows 限制；应用退出后点击遗留 toast 的拉起行为需人工 smoke。',
+                  '系统通知依赖 Windows 通知中心权限；如果在系统设置中关闭了通知，应用提醒将不会弹出。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -2048,8 +2178,68 @@ class _SettingsPageState extends State<_SettingsPage> {
                                   label: const Text('选择目录'),
                                 ),
                               ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                height: 52,
+                                child: OutlinedButton.icon(
+                                  key: const Key('openLibraryRootButton'),
+                                  onPressed:
+                                      state.busy ||
+                                          _libraryRootController.text
+                                              .trim()
+                                              .isEmpty
+                                      ? null
+                                      : () async {
+                                          final opener =
+                                              widget.openFolder ??
+                                              defaultOpenFolderInExplorer;
+                                          try {
+                                            await opener(
+                                              _libraryRootController.text
+                                                  .trim(),
+                                            );
+                                          } catch (error) {
+                                            if (!context.mounted) {
+                                              return;
+                                            }
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  '无法打开媒体库目录：$error',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                  icon: const Icon(Icons.launch_outlined),
+                                  label: const Text('打开目录'),
+                                ),
+                              ),
                             ],
                           ),
+                          if (state.libraryStorageInfo != null &&
+                              state.libraryRoot.trim().isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Builder(
+                              builder: (context) {
+                                final info = state.libraryStorageInfo!;
+                                return Text(
+                                  info.exists
+                                      ? '目录可用 · 已收录 ${info.downloadedWorkCount} 部作品'
+                                            '${info.availableBytes != null ? ' · 磁盘剩余 ${formatByteCount(info.availableBytes!)}' : ''}'
+                                      : '当前路径不存在，请检查磁盘或重新选择目录。',
+                                  key: const Key('settingsLibraryStorageSummary'),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: info.exists
+                                        ? theme.colorScheme.onSurfaceVariant
+                                        : theme.colorScheme.error,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                           const SizedBox(height: 24),
                           Text('下载资源限制', style: theme.textTheme.titleMedium),
                           const SizedBox(height: 8),

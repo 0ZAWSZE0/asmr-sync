@@ -1622,7 +1622,7 @@ fn format_byte_count(bytes: u64) -> String {
 }
 
 #[cfg(windows)]
-fn available_space(path: &Path) -> Result<u64, std::io::Error> {
+pub(crate) fn available_space(path: &Path) -> Result<u64, std::io::Error> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
@@ -1648,7 +1648,7 @@ fn available_space(path: &Path) -> Result<u64, std::io::Error> {
 }
 
 #[cfg(unix)]
-fn available_space(path: &Path) -> Result<u64, std::io::Error> {
+pub(crate) fn available_space(path: &Path) -> Result<u64, std::io::Error> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 

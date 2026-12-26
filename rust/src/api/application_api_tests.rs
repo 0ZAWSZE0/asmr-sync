@@ -205,3 +205,31 @@ fn saving_settings_rejects_library_root_that_contains_app_data() {
 
     assert_eq!(error.code, "invalid_library_root");
 }
+
+#[test]
+fn library_storage_info_counts_work_roots_and_reports_available_space() {
+    let program_dir = TempDir::new().expect("program directory");
+    let api = initialize_test_api(program_dir.path()).expect("application should initialize");
+
+    let missing = api.library_storage_info(
+        program_dir
+            .path()
+            .join("missing")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    assert!(!missing.exists);
+    assert_eq!(missing.available_bytes, None);
+    assert_eq!(missing.downloaded_work_count, 0);
+
+    let library_root = program_dir.path().join("library");
+    std::fs::create_dir_all(library_root.join("RJ012345")).expect("RJ dir");
+    std::fs::create_dir_all(library_root.join("vj999")).expect("vj dir");
+    std::fs::create_dir_all(library_root.join("misc")).expect("misc dir");
+    std::fs::write(library_root.join("RJ888888.txt"), b"not a folder").expect("work-like file");
+
+    let info = api.library_storage_info(library_root.to_string_lossy().into_owned());
+    assert!(info.exists);
+    assert_eq!(info.downloaded_work_count, 2);
+    assert!(info.available_bytes.is_some());
+}

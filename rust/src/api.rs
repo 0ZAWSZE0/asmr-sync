@@ -609,6 +609,13 @@ pub struct DownloadTaskView {
     pub error_message: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryStorageInfoView {
+    pub exists: bool,
+    pub available_bytes: Option<i64>,
+    pub downloaded_work_count: i32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppSnapshot {
     pub data_directory: String,
@@ -849,6 +856,18 @@ impl ApplicationApi {
 
     pub async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
         self.inner.search_works(query).await
+    }
+
+    pub async fn search_works_page(
+        &self,
+        query: String,
+        page: i32,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.inner.search_works_page(query, page).await
+    }
+
+    pub fn library_storage_info(&self, path: String) -> LibraryStorageInfoView {
+        self.inner.library_storage_info(&path)
     }
 
     pub async fn browse_all_works(

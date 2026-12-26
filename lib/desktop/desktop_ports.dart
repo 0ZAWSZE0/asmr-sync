@@ -1,15 +1,16 @@
 import 'dart:async';
 
-enum TrayCommand { open, syncNow, quit }
+enum TrayCommand { open, syncNow, pauseAll, resumeAll, checkUpdates, quit }
 
 enum NotificationKind {
   dailySummary,
   downloadFailure,
   insufficientSpace,
   authExpired,
+  updateAvailable,
 }
 
-enum NotificationTarget { home, downloads, settings, account }
+enum NotificationTarget { home, downloads, settings, account, updates }
 
 class AppNotification {
   const AppNotification({
@@ -52,6 +53,8 @@ abstract interface class TrayPort {
   Stream<TrayCommand> get commands;
 
   Future<void> initialize();
+
+  Future<void> updateTooltip(String tooltip);
 
   Future<void> dispose();
 }
@@ -157,4 +160,8 @@ abstract interface class DesktopLifecycle {
   Future<void> shutdown();
 
   Future<void> syncNow();
+
+  Future<void> pauseAllDownloads();
+
+  Future<void> resumeAllDownloads();
 }

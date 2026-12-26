@@ -17,10 +17,10 @@ use crate::api::{
     AutomaticCandidateView, AutomaticSourceConfigView, AutomaticSourceFilterView,
     AutomaticSourceKind, AutomaticSourcePreviewState, AutomaticSourcePreviewView,
     AutomaticSourceResultView, CandidateExcludedFileView, CandidateSizeBasis, DownloadSettingsView,
-    DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView, LogLevelView,
-    LogPageView, LogQueryView, PlaylistOptionView, PlaylistSourceConfigView, RemoteFileEntry,
-    SavedSearchRuleInputView, SavedSearchRuleView, SettingsView, ShutdownReportView, WorkDetail,
-    WorkSummary,
+    DownloadTaskView, ExclusionRuleInput, ExclusionRuleKind, ExclusionRuleView,
+    LibraryStorageInfoView, LogLevelView, LogPageView, LogQueryView, PlaylistOptionView,
+    PlaylistSourceConfigView, RemoteFileEntry, SavedSearchRuleInputView, SavedSearchRuleView,
+    SettingsView, ShutdownReportView, WorkDetail, WorkSummary,
 };
 use crate::asmr_one::AsmrOneApi;
 use crate::automatic_budget::{
@@ -2175,6 +2175,67 @@ impl ApplicationCore {
 
     pub(crate) async fn search_works(&self, query: String) -> Result<Vec<WorkSummary>, AppError> {
         self.catalog.search_works(&query).await
+    }
+
+    pub(crate) async fn search_works_page(
+        &self,
+        query: String,
+        page: i32,
+    ) -> Result<Vec<WorkSummary>, AppError> {
+        self.catalog.search_works_page(&query, page.max(1)).await
+    }
+
+    pub(crate) fn library_storage_info(&self, path: &str) -> LibraryStorageInfoView {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return LibraryStorageInfoView {
+                exists: false,
+                available_bytes: None,
+                downloaded_work_count: 0,
+            };
+        }
+        let dir = Path::new(trimmed);
+        if !dir.is_dir() {
+            return LibraryStorageInfoView {
+                exists: false,
+                available_bytes: None,
+                downloaded_work_count: 0,
+            };
+        }
+        let available_bytes = crate::download::available_space(dir)
+            .ok()
+            .and_then(|bytes| i64::try_from(bytes).ok());
+        let mut count: usize = 0;
+        let is_work_root_folder_name = |name: &str| -> bool {
+            let bytes = name.as_bytes();
+            if bytes.len() < 3 {
+                return false;
+            }
+            let prefix_ok = (bytes[0].eq_ignore_ascii_case(&b'R')
+                || bytes[0].eq_ignore_ascii_case(&b'V')
+                || bytes[0].eq_ignore_ascii_case(&b'B'))
+                && bytes[1].eq_ignore_ascii_case(&b'J');
+            prefix_ok && bytes[2..].iter().all(|b| b.is_ascii_digit())
+        };
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                let name = entry.file_name();
+                if let Some(text) = name.to_str()
+                    && is_work_root_folder_name(text)
+                {
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        let downloaded_work_count = i32::try_from(count).unwrap_or(i32::MAX);
+        LibraryStorageInfoView {
+            exists: true,
+            available_bytes,
+            downloaded_work_count,
+        }
     }
 
     pub(crate) async fn browse_all_works(
