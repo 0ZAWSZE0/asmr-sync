@@ -8,6 +8,28 @@ Ticket 15 的端到端自动验收与便携发布结果见
 [`docs/acceptance-report.md`](docs/acceptance-report.md)。真实 Windows 系统行为仍需按
 [`docs/windows-smoke-checklist.md`](docs/windows-smoke-checklist.md) 人工验证。
 
+## 界面预览
+
+以下截图由真实 `AsmrSyncApp` Flutter 界面渲染生成（使用示例数据，无真实账号或本地路径）。每次修改界面后，可通过 `.\tool\capture-screenshots.ps1` 重新捕获；GitHub Actions CI 也会在每次推送时自动重绘并更新 `docs/screenshots/`。
+
+### 首页（浅色模式）
+![ASMR Sync 首页](docs/screenshots/01-home.png)
+
+### 发现作品
+![ASMR Sync 发现作品](docs/screenshots/02-discovery.png)
+
+### 下载管理
+![ASMR Sync 下载管理](docs/screenshots/03-downloads.png)
+
+### 规则与自动来源
+![ASMR Sync 规则与自动来源](docs/screenshots/04-rules.png)
+
+### 设置：目录与账号
+![ASMR Sync 设置：目录与账号](docs/screenshots/05-settings-storage.png)
+
+### 设置：版本更新（深色模式）
+![ASMR Sync 设置：版本更新（深色模式）](docs/screenshots/06-settings-update-dark.png)
+
 ## 已实现能力
 
 - Flutter Windows 桌面壳和 Rust `ApplicationApi`（`flutter_rust_bridge` 2.13.0）
